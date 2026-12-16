@@ -1,5 +1,7 @@
 """独立平台桌面目录预览。此入口不安装或执行未获信任的制品。"""
 import argparse
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 import json
 import os
 from pathlib import Path
@@ -18,11 +20,10 @@ def load_catalog(root):
     return validate_catalog(read_json(local_file(root, "catalog.json")))
 
 
-def load_trusted_catalog(feed, root, cache):
-    """Read only metadata from an independently configured HTTPS/TUF feed."""
+@contextmanager
+def trusted_updater(feed, root, cache):
+    """Use the same exclusive TUF cache lock for catalog and release reads."""
     from platform_core.https_transport import _private_directory, build_https_updater
-    from platform_core.signed_release import read_signed_catalog
-
     if root.is_symlink() or not root.is_file():
         raise ValueError("需要单独提供的受信任根文件。")
     with root.open("rb") as stream:
@@ -37,10 +38,31 @@ def load_trusted_catalog(feed, root, cache):
         raise ValueError("目录缓存正在使用；请退出其他实例后重试。") from error
     try:
         os.close(fd)
-        return read_signed_catalog(build_https_updater(
-            base_url=feed, bootstrap=bootstrap, cache_dir=cache))
+        yield build_https_updater(base_url=feed, bootstrap=bootstrap, cache_dir=cache)
     finally:
         lock.unlink()
+
+
+def load_trusted_catalog(feed, root, cache):
+    from platform_core.signed_release import read_signed_catalog
+
+    with trusted_updater(feed, root, cache) as updater:
+        return read_signed_catalog(updater)
+
+
+def download_fixture_into_store(store, slot, *, feed, root, cache):
+    """Stage in a disposable directory before changing the active install."""
+    from zipfile import BadZipFile
+    from tuf.api.exceptions import DownloadError, RepositoryError
+    from platform_core.fixture_download import stage_fixture
+
+    try:
+        with TemporaryDirectory(prefix="mira-fixture-download-") as work:
+            with trusted_updater(feed, root, cache) as updater:
+                path = stage_fixture(updater, slot, Path(work))
+            store.install(slot, path)
+    except (BadZipFile, DownloadError, RepositoryError, RuntimeError) as error:
+        raise ValueError("无法下载或验证所选测试版本；没有切换已安装版本。") from error
 
 
 def details(row):
@@ -52,7 +74,7 @@ def read_model(rows):
              "installable": False, "launchable": False} for r in rows]
 
 
-def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None):
+def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None, fixture_download=None):
     import tkinter as tk
     from tkinter import ttk
 
@@ -81,12 +103,12 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if mod_import_root is not None:
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
-    ttk.Label(shell, text=("签名目录已验证 · 仅供浏览，不会安装或运行应用" if trusted else
+    ttk.Label(shell, text=("签名目录已验证 · 仅测试面板允许安装已知制品" if trusted else
                            "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
 
-    if platform_check_dir is not None:
+    if platform_check_dir is not None or fixture_download is not None:
         from desktop.fixture_ui import add_fixture_panel
-        add_fixture_panel(shell, platform_check_dir).grid(
+        add_fixture_panel(shell, platform_check_dir, download=fixture_download).grid(
             row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
     def refresh(_=None):
@@ -144,8 +166,17 @@ def main(argv=None, *, default_catalog=None):
     if args.headless:
         print(json.dumps(read_model(rows), ensure_ascii=False))
     else:
+        import platform
+        from functools import partial
+
+        fixture_download = None
+        if (trusted and platform.system() == "Windows" and any(
+            row["app_id"] == "platform-check" and row["channel"] == "preview" for row in rows
+        )):
+            fixture_download = partial(download_fixture_into_store, feed=args.feed,
+                                       root=args.feed_root, cache=args.feed_cache)
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
-                               platform_check_dir=args.platform_check_dir)
+                               platform_check_dir=args.platform_check_dir, fixture_download=fixture_download)
         root.mainloop()
 
 
