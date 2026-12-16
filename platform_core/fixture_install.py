@@ -108,6 +108,28 @@ class FixtureStore:
             self._write(self._pointer, (previous + active).encode("ascii"))
             return previous
 
+    def uninstall(self):
+        """Deactivate first, then remove only known fixture payloads.
+
+        An interrupted cleanup may leave verified files behind, but no active
+        version. Repeating this operation after lock recovery removes them.
+        """
+        with self._locked():
+            self.state()  # Reject invalid pointer type/content before removing files.
+            verified = []
+            for slot in ("A", "B"):
+                path = self._binary(slot)
+                try:
+                    _verified(path, slot)
+                except FileNotFoundError:
+                    continue
+                verified.append(path)
+
+            # One atomic namespace operation deactivates both versions.
+            self._pointer.unlink(missing_ok=True)
+            for path in verified:
+                path.unlink()
+
     def launch(self, *, action="display", state_dir=None):
         with self._locked():
             active, _ = self.state()

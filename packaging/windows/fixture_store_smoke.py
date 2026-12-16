@@ -58,6 +58,23 @@ def main():
     verify(manager.launch(action="read", state_dir=saves) == 0, "Rolled-back A launch failed")
     verify(marker.read_bytes() == original, "Rollback changed fixture save")
     record("MIRA rejected wrong bytes, rolled back to A, and preserved fixture save")
+    unrelated = store / "keep.txt"
+    unrelated.write_bytes(b"Do not remove unrelated files")
+    manager.uninstall()
+    verify(FixtureStore(store).state() == (None, None), "Uninstall did not deactivate the fixture")
+    verify(not list(store.glob("*-[AB].bin")), "Uninstall left pinned binaries")
+    verify(unrelated.read_bytes() == b"Do not remove unrelated files", "Uninstall changed an unrelated file")
+    verify(marker.read_bytes() == original, "Uninstall changed the fixture save")
+    try:
+        manager.launch()
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("Uninstalled fixture could still be launched")
+    manager.install("A", a)
+    verify(manager.launch(action="read", state_dir=saves) == 0, "Reinstall could not read retained save")
+    verify(marker.read_bytes() == original, "Reinstall changed the fixture save")
+    record("MIRA uninstalled the fixture and reinstalled A without changing the fixture save or unrelated file")
 
 
 if __name__ == "__main__":

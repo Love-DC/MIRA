@@ -43,3 +43,6 @@ python fixtures/windows-app/build.py --target windows --output out/platform-chec
 在 MIRA 的测试面板中，先点「安装 / 切换 A」，再点「启动已安装版本」。
 然后安装 B 并启动，最后用「回退上个版本」切回 A。导入仅接受固定摘要，
 版本存放在当前账户的 MIRA 专用目录，测试面板不读取或修改任何游戏数据。
+
+最后点击「卸载测试应用」并确认。版本会从 MIRA 中移除，启动和回退入口会停用；
+测试存档会保留，且不影响 MIRA 自身或其他游戏。
