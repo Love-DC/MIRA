@@ -129,7 +129,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     return root, listing, title, actions
 
 
-def main(argv=None, *, default_catalog=None):
+def main(argv=None, *, default_catalog=None, default_fixture_dir=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--catalog", type=Path, help="读取本地离线预览目录")
@@ -175,8 +175,11 @@ def main(argv=None, *, default_catalog=None):
         )):
             fixture_download = partial(download_fixture_into_store, feed=args.feed,
                                        root=args.feed_root, cache=args.feed_cache)
+        fixture_dir = args.platform_check_dir
+        if fixture_dir is None and not trusted and args.catalog is None:
+            fixture_dir = default_fixture_dir
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
-                               platform_check_dir=args.platform_check_dir, fixture_download=fixture_download)
+                               platform_check_dir=fixture_dir, fixture_download=fixture_download)
         root.mainloop()
 
 

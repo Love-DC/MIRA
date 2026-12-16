@@ -2,7 +2,33 @@ import sys
 from pathlib import Path
 
 from desktop.app import main
+from platform_core.fixture_install import _verified
+
+
+def bundled_fixture(root):
+    """Expose only both unmodified preview fixtures shipped beside this executable."""
+    directory = root / "fixtures" / "platform-check-preview"
+    try:
+        for slot in ("A", "B"):
+            if directory.is_symlink() or (directory / slot).is_symlink():
+                return None
+            _verified(directory / slot / "platform-check.exe", slot)
+    except (OSError, ValueError):
+        return None
+    return directory
+
+
+def run(argv):
+    frozen_root = getattr(sys, "_MEIPASS", None)
+    root = Path(frozen_root) if frozen_root is not None else Path(__file__).resolve().parents[2]
+    fixture = bundled_fixture(root) if frozen_root is not None else None
+    if argv == ["--check-bundled-fixtures"]:
+        if fixture is None:
+            raise SystemExit("Missing or invalid bundled Platform Check preview fixtures")
+        print("Bundled Platform Check A/B pins verified")
+        return
+    main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture)
+
 
 if __name__ == "__main__":
-    root = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
-    main(sys.argv[1:], default_catalog=root / "fixtures" / "preview")
+    run(sys.argv[1:])
