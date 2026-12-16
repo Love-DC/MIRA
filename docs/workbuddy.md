@@ -17,3 +17,5 @@
 4. 检查 APK 清单没有网络/申请安装/全应用查询等宽权限；仅精确查询测试应用。只给 debug 测试身份，切勿拿正式游戏 APK 来覆盖验证。
 
 使用三包批次时，按 [Android 真机 A/B](android-fixture-update.md) 验证系统取消、有效覆盖更新和测试数据保留。如果旧预览批次已装，不要强盖或清数据，换新测试空间。绝不删除 Unbroken Frontier。
+
+新版四包交接优先执行[启动器内的系统安装实验](android-installer-preview.md)。它与默认无安装权限的版本独立，同批 APK 不混用。
