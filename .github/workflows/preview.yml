@@ -16,32 +16,53 @@ jobs:
       - run: pip install -r requirements-release.txt
       - uses: actions/setup-go@v5
         with:
-          go-version-file: fixtures/windows-app/go.mod
+          go-version: '1.27.5'
           cache: false
       - run: python -m unittest discover -s tests -v
         env:
           FRONTIER_FIXTURE_GO: go
+      - name: Cross-build the pinned Windows test fixtures
+        shell: bash
+        run: |
+          destination="$RUNNER_TEMP/mira-pinned-windows"
+          python fixtures/windows-app/build.py --target windows --output "$destination"
+          PYTHONPATH=. python - "$destination" <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import sys
+          from platform_core.preview_launch import PINS
+          for slot, expected in PINS["Windows"].items():
+              path = Path(sys.argv[1]) / slot / "platform-check.exe"
+              actual = sha256(path.read_bytes()).hexdigest()
+              if actual != expected:
+                  raise SystemExit(f"{slot}: expected {expected}, got {actual}")
+              print(f"{slot}: verified {actual}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mira-pinned-windows-fixtures-test-only
+          path: ${{ runner.temp }}/mira-pinned-windows/*/platform-check.exe
+          if-no-files-found: error
   windows-preview:
+    needs: checks
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12', architecture: x64}
-      - uses: actions/setup-go@v5
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: fixtures/windows-app/go.mod
-          cache: false
+          name: mira-pinned-windows-fixtures-test-only
+          path: ${{ runner.temp }}/mira-pinned-windows
       - name: Run native Windows Platform Check A/B/A with isolated state
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $work = Join-Path $env:RUNNER_TEMP ("frontier-win-fixture-" + [guid]::NewGuid().ToString('N'))
-          $fixture = Join-Path $work 'fixtures'
+          $fixture = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
           $state = Join-Path $work 'state'
           New-Item -Path $work,$state -ItemType Directory | Out-Null
           $log = Join-Path $work 'fixture.log'
-          python fixtures/windows-app/build.py --target windows --output $fixture
-          if ($LASTEXITCODE -ne 0) { throw 'Native fixture build failed' }
           $a = Join-Path $fixture 'A/platform-check.exe'
           $b = Join-Path $fixture 'B/platform-check.exe'
           $marker = Join-Path $state 'platform-check-fixture-v1.marker'
@@ -66,6 +87,9 @@ jobs:
           Assert-Fixture $a 'Platform Check 0.1.0: fixture state read OK' @('--test-state','read',$state)
           if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Return to A changed marker bytes' }
           "marker-SHA256=$before native A/B/A passed" | Tee-Object -FilePath $log -Append
+          $env:PYTHONPATH = $PWD.Path
+          python packaging/windows/fixture_store_smoke.py --fixtures $fixture --work $work
+          if ($LASTEXITCODE -ne 0) { throw 'MIRA FixtureStore lifecycle failed' }
       - run: pip install pyinstaller==6.12.0 -r requirements-release.txt
       - name: Create offline launcher distribution
         run: python -m PyInstaller --noconfirm --onedir --collect-submodules securesystemslib --name FrontierHub --paths . --add-data "fixtures/preview:fixtures/preview" packaging/windows/entrypoint.py
@@ -114,6 +138,7 @@ jobs:
             ${{ runner.temp }}/frontier-win-smoke-*/*.log
             ${{ runner.temp }}/frontier-win-smoke-*/launch.json
             ${{ runner.temp }}/frontier-win-fixture-*/fixture.log
+            ${{ runner.temp }}/frontier-win-fixture-*/fixture-store.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with: {name: frontier-hub-windows-preview-test-only, path: packaging/windows/output/*.exe, if-no-files-found: error}
