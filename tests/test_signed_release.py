@@ -1,4 +1,5 @@
 """Sign in-memory TUF roles using ephemeral keys; no network or external programs."""
+import asyncio
 import hashlib
 import io
 import json
@@ -10,6 +11,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 from platform_core.signed_release import stage_signed_release
+from platform_core.version_store import VersionStore
 
 try:
     from securesystemslib.signer import CryptoSigner
@@ -48,19 +50,20 @@ class LocalFixture(FetcherInterface):
 
 @unittest.skipIf(CryptoSigner is None, "install requirements-release.txt")
 class SignedReleaseTests(unittest.TestCase):
-    def fixture(self, *, wrong_digest=False, expired=False, executable_field=False):
+    def fixture(self, *, wrong_digest=False, expired=False, executable_field=False, sequence=2):
         buf = io.BytesIO()
         with ZipFile(buf, "w") as package:
-            package.writestr("readme.txt", "Independent fixture; no executable.")
+            package.writestr("readme.txt", f"Independent fixture {sequence}; no executable.")
         blob = buf.getvalue()
         row = {"app_id": APP, "channel": CHANNEL, "manifest": MANIFEST}
-        artifact = {"target": PACKAGE, "platform": "windows", "arch": "x86_64", "kind": "zip",
+        package_path = f"artifacts/{APP}/{CHANNEL}/{sequence}/check.zip"
+        artifact = {"target": package_path, "platform": "windows", "arch": "x86_64", "kind": "zip",
                     "size": len(blob), "sha256": "0" * 64 if wrong_digest else hashlib.sha256(blob).hexdigest()}
-        release = {"schema": 1, "app_id": APP, "channel": CHANNEL, "sequence": 2,
+        release = {"schema": 1, "app_id": APP, "channel": CHANNEL, "sequence": sequence,
                    "version": "0.2-test", "artifacts": [artifact]}
         if executable_field:
             release["command"] = "do-not-run"
-        data = {"catalog.json": encode({"schema": 1, "apps": [row]}), MANIFEST: encode(release), PACKAGE: blob}
+        data = {"catalog.json": encode({"schema": 1, "apps": [row]}), MANIFEST: encode(release), package_path: blob}
         key = CryptoSigner.generate_ed25519()
         now = datetime.now(timezone.utc).replace(microsecond=0)
         future = now + timedelta(days=2)
@@ -126,3 +129,38 @@ class SignedReleaseTests(unittest.TestCase):
         files["/metadata/timestamp.json"] = alien_files["/metadata/timestamp.json"]
         with self.assertRaises(RepositoryError), self.run_stage(files):
             self.fail("wrong publisher reached caller")
+
+
+    def test_real_signed_a_to_b_then_health_rejects_and_restores_a(self):
+        async def scenario():
+            with tempfile.TemporaryDirectory() as work:
+                store = VersionStore(Path(work) / "private", APP, CHANNEL)
+                player_file = Path(work) / "player-save.txt"
+                player_file.write_bytes(b"unrelated user data")
+                artifact_a = artifact_b = None
+                for seq in (1, 2):
+                    files, payload = self.fixture(sequence=seq)
+                    with self.run_stage(files, highest_sequence=store.state()["highest"]) as staged:
+                        await store.activate(staged, validate=lambda p, r: p.read_bytes() == payload,
+                                             health=lambda _p, _r: True)
+                    if seq == 1:
+                        artifact_a = store.state()["current"]
+                    else:
+                        artifact_b = store.state()["current"]
+                self.assertEqual(store.state(), {"current": artifact_b, "previous": artifact_a, "highest": 2})
+                stable = store.pointer.read_bytes()
+                files, _ = self.fixture(sequence=3)
+
+                async def rejected(_p, _r):
+                    await asyncio.sleep(0)
+                    raise RuntimeError("fixture health failure")
+
+                with self.run_stage(files, highest_sequence=2) as staged:
+                    with self.assertRaisesRegex(RuntimeError, "health failure"):
+                        await store.activate(staged, validate=lambda _p, _r: True, health=rejected)
+                self.assertEqual(store.pointer.read_bytes(), stable)
+                self.assertEqual(await store.rollback(validate=lambda _p, _r: True, health=lambda _p, _r: True), artifact_a)
+                self.assertEqual(store.state(), {"current": artifact_a, "previous": artifact_b, "highest": 2})
+                self.assertEqual(player_file.read_bytes(), b"unrelated user data")
+
+        asyncio.run(scenario())
