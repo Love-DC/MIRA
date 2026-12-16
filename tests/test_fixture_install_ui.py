@@ -11,7 +11,7 @@ class FixtureInstallUi(unittest.TestCase):
     def test_installs_only_on_click_and_refreshes_after_rollback(self):
         frame, status = Mock(), Mock()
         store = Mock()
-        store.state.side_effect = [(None, None), ("A", None), ("B", "A"), ("B", "A"), ("A", "B")]
+        store.state.side_effect = [(None, None), ("A", None), ("B", "A"), ("B", "A"), ("A", "B"), (None, None)]
         store.launch.return_value = 0
         store.rollback.return_value = "A"
         with ExitStack() as ctx:
@@ -21,16 +21,17 @@ class FixtureInstallUi(unittest.TestCase):
             mocked("tkinter.ttk.LabelFrame", return_value=frame)
             mocked("tkinter.StringVar", return_value=status)
             mocked("tkinter.ttk.Label")
-            button = mocked("tkinter.ttk.Button", side_effect=[Mock() for _ in range(4)])
+            button = mocked("tkinter.ttk.Button", side_effect=[Mock() for _ in range(5)])
             mocked("desktop.fixture_ui.FixtureStore", return_value=store)
             mocked("desktop.fixture_ui.default_store", return_value=Path("private"))
             mocked("desktop.fixture_ui.platform.system", return_value="Windows")
+            ask = mocked("tkinter.messagebox.askyesno", side_effect=[False, True])
             thread = mocked("desktop.fixture_ui.Thread")
             add_fixture_panel(Mock(), Path("fixture"))
             thread.assert_not_called()
             store.install.assert_not_called()
             commands = [call.kwargs["command"] for call in button.call_args_list]
-            for command in commands:
+            for command in commands[:4]:
                 command()
                 thread.call_args.kwargs["target"]()
                 frame.after.call_args.args[1]()
@@ -40,3 +41,12 @@ class FixtureInstallUi(unittest.TestCase):
             store.launch.assert_called_once_with()
             store.rollback.assert_called_once_with()
             self.assertIn("当前：A；可回退：B", status.set.call_args.args[0])
+            commands[4]()
+            store.uninstall.assert_not_called()
+            commands[4]()
+            thread.call_args.kwargs["target"]()
+            frame.after.call_args.args[1]()
+            store.uninstall.assert_called_once_with()
+            self.assertEqual(ask.call_count, 2)
+            self.assertIn("当前：未安装；可回退：无", status.set.call_args.args[0])
+            self.assertIn("保留测试存档", status.set.call_args.args[0])
