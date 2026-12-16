@@ -1,8 +1,8 @@
 [Setup]
-AppName=Frontier Hub Preview
+AppName=MIRA Preview
 AppVersion=0.1.0
-DefaultDirName={localappdata}\Programs\Frontier Hub Preview
-DefaultGroupName=Frontier Hub Preview
+DefaultDirName={localappdata}\Programs\MIRA Preview
+DefaultGroupName=MIRA Preview
 OutputDir=output
 OutputBaseFilename=FrontierHub-Preview-Windows-x64
 PrivilegesRequired=lowest
@@ -17,4 +17,4 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "..\..\dist\FrontierHub\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Frontier Hub Preview"; Filename: "{app}\FrontierHub.exe"
+Name: "{group}\MIRA Preview"; Filename: "{app}\FrontierHub.exe"

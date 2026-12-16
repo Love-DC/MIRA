@@ -57,7 +57,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     from tkinter import ttk
 
     root = tk.Tk()
-    root.title("Frontier Hub · 应用库")
+    root.title("MIRA · 应用库")
     root.geometry("780x440")
     root.minsize(545, 320)
     shell = ttk.Frame(root, padding=18)

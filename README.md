@@ -31,7 +31,7 @@ Linux 用系统 Python/Tk，若某运行时的 Tk 9 找不到字体，请用系�
 
 ## 两端的构建及试装
 
-[Windows / Android 验收任务](docs/workbuddy.md) · [Android A/B](docs/android-fixture-update.md) · [Windows 测试应用](docs/windows-fixture.md) · [共享协议](docs/protocol.md) · [已有成果复用](docs/integration.md)
+[Windows / Android 验收任务](docs/workbuddy.md) · [Android A/B](docs/android-fixture-update.md) · [Windows 测试应用](docs/windows-fixture.md) · [共享协议](docs/protocol.md) · [架构与边界](docs/mira-architecture.md)
 
 GitHub Actions `Launcher previews (not published)` 生成独立测试制品，不上传发行频道，也不要求正式密钥。未实际运行成功之前，不将其描述为可安装版本。
 

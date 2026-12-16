@@ -1,6 +1,6 @@
 # 创作者快速入门：本地清单与预览包
 
-在 Frontier Hub 项目根目录使用 Python 3.10 或以上；无需 Godot，也不需要安装游戏。Windows PowerShell 5.1 重定向默认不是 UTF-8，请用支持 UTF-8 的终端，或直接把下方模板另存为 UTF-8。
+在 MIRA 项目根目录使用 Python 3.10 或以上；无需 Godot，也不需要安装游戏。Windows PowerShell 5.1 重定向默认不是 UTF-8，请用支持 UTF-8 的终端，或直接把下方模板另存为 UTF-8。
 
 ```text
 python -m tools.mod_creator template studio.flax > flax.json

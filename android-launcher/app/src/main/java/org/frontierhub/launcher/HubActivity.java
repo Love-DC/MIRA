@@ -79,7 +79,7 @@ public final class HubActivity extends Activity {
         });
         setContentView(scroll);
         scroll.requestApplyInsets();
-        text(list, "Frontier Hub", 26);
+        text(list, "MIRA", 26);
         text(list, FixtureInstaller.DEMO.equals(getPackageName()) ? "离线安装实验 · 仅限内置测试应用" : "离线目录预览 · 未接入可信安装源", 15);
         try {
             List<Entry> entries = readCatalog();
