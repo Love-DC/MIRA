@@ -34,3 +34,9 @@ python fixtures/windows-app/build.py --target windows --output out/platform-chec
 
 单独执行构建与验证测试时，将 `FRONTIER_FIXTURE_GO` 设为 Go 编译器绝对路径，
 然后运行 `python -m unittest discover -s tests -p test_windows_fixture.py -v`。
+
+
+可用 `python -m desktop.app --platform-check-dir 已解包目录` 显示 A/B 测试入口，
+目录内放置 `A/platform-check.exe` 与 `B/platform-check.exe`（Linux 无 .exe）。
+入口只启动集成时固定 SHA-256 的原版测试制品；自行重新编译的未知制品不会自动受信。
+A 与 B 按钮是手动选择，不代表本机已安装或平台自动执行了回滚。
