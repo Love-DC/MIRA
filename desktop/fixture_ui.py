@@ -1,21 +1,45 @@
-"""Opt-in controls for the integration-pinned desktop test fixture."""
+"""Explicit local install controls for the integration-pinned test fixture."""
+import os
 from pathlib import Path
 import platform
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from platform_core.preview_launch import launch
+from platform_core.fixture_install import FixtureStore
+
+
+def default_store() -> Path:
+    if platform.system() == "Windows":
+        base = os.environ.get("LOCALAPPDATA")
+        home = Path(base) if base and Path(base).is_absolute() else Path.home() / "AppData" / "Local"
+    else:
+        home = Path.home() / ".local" / "share"
+    return home / "MIRA" / "platform-check"
 
 
 def add_fixture_panel(parent, fixture_dir: Path):
     from tkinter import StringVar, ttk
 
     frame = ttk.LabelFrame(parent, text="Platform Check（仅测试）", padding=8)
-    status = StringVar(master=frame, value="请选择要验证并启动的版本。")
-    ttk.Label(frame, textvariable=status, wraplength=365).grid(row=1, column=0, columnspan=2, sticky="w")
+    status = StringVar(master=frame)
+    ttk.Label(frame, textvariable=status, wraplength=425).grid(row=2, column=0, columnspan=2, sticky="w")
     responses = SimpleQueue()
-    controls = []
+    controls = {}
     name = "platform-check.exe" if platform.system() == "Windows" else "platform-check"
+    root = default_store()
+
+    def refresh(message=""):
+        try:
+            active, previous = FixtureStore(root).state()
+            info = f"当前：{active or '未安装'}；可回退：{previous or '无'}"
+        except (OSError, ValueError) as error:
+            active = previous = None
+            info = f"无法读取安装状态：{error}"
+        status.set(f"{message}\n{info}" if message else info)
+        for action, button in controls.items():
+            enabled = action != active and (action != "launch" or active is not None)
+            enabled = enabled and (action != "rollback" or previous is not None)
+            button.state(["!disabled" if enabled else "disabled"])
 
     def poll():
         try:
@@ -23,21 +47,25 @@ def add_fixture_panel(parent, fixture_dir: Path):
         except Empty:
             frame.after(100, poll)
             return
-        status.set(message)
-        for button in controls:
-            button.state(["!disabled"])
+        refresh(message)
 
-    def click(slot):
-        for button in controls:
+    def click(action):
+        for button in controls.values():
             button.state(["disabled"])
-        status.set(f"正在验证并运行测试版本 {slot}…")
+        status.set("正在处理测试应用…")
 
         def worker():
             try:
-                result = launch(Path(fixture_dir) / slot / name, slot)
-                message = f"测试版本 {slot} 已退出（状态 {result}）。"
+                store = FixtureStore(root)
+                if action == "launch":
+                    message = f"测试应用已退出（状态 {store.launch()}）。"
+                elif action == "rollback":
+                    message = f"已回退到测试版本 {store.rollback()}。"
+                else:
+                    store.install(action, fixture_dir / action / name)
+                    message = f"已安装测试版本 {action}。"
             except (OSError, ValueError) as error:
-                message = f"未能启动测试版本 {slot}：{error}"
+                message = f"操作未完成：{error}"
             responses.put(message)
 
         try:
@@ -46,8 +74,12 @@ def add_fixture_panel(parent, fixture_dir: Path):
             responses.put("未能启动测试任务。")
         frame.after(100, poll)
 
-    for column, slot in enumerate(("A", "B")):
-        button = ttk.Button(frame, text=f"启动测试版 {slot}", command=lambda v=slot: click(v), name=f"launch_{slot.lower()}")
-        button.grid(row=0, column=column, padx=(0, 8), sticky="w")
-        controls.append(button)
+    for i, (action, label, widget) in enumerate((
+        ("A", "安装 / 切换 A", "install_a"), ("B", "安装 / 切换 B", "install_b"),
+        ("launch", "启动已安装版本", "launch_installed"), ("rollback", "回退上个版本", "rollback"),
+    )):
+        button = ttk.Button(frame, text=label, command=lambda v=action: click(v), name=widget)
+        button.grid(row=i // 2, column=i % 2, padx=(0, 8), sticky="w")
+        controls[action] = button
+    refresh()
     return frame

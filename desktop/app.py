@@ -115,7 +115,7 @@ def main(argv=None, *, default_catalog=None):
     parser.add_argument("--feed-root", type=Path, help="另行获取且已受信的 TUF 根文件")
     parser.add_argument("--feed-cache", type=Path, help="已存在的仅当前用户可访问的专用缓存目录")
     parser.add_argument("--mod-import-root", type=Path, help="仅当前用户可用的预览 MOD 导入目录")
-    parser.add_argument("--platform-check-dir", type=Path, help="选择已知 A/B 测试应用所在目录")
+    parser.add_argument("--platform-check-dir", type=Path, help="选择已知 A/B 测试制品的目录，开启离线安装演示")
     parser.add_argument("--headless", action="store_true", help="输出应用库视图 JSON")
     args = parser.parse_args(argv)
     trusted = args.feed is not None
