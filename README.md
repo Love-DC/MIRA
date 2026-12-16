@@ -1,6 +1,6 @@
-# Frontier Hub · 独立游戏平台预览
+# MIRA · 独立游戏平台预览
 
-Frontier Hub 的代码、应用目录和安装边界与游戏分离。不需要 Godot 或任何游戏即可打开。Unbroken Frontier 是第一个真实项目接入，当前只接入目录展示；另有分别在 Windows 与 Android 上构建的独立测试应用 Platform Check。两个预览条目都不是已公开发行的游戏包。
+MIRA 的代码、应用目录和安装边界与游戏分离。不需要 Godot 或任何游戏即可打开。Unbroken Frontier 是拟接入的首个正式游戏，目前只在目录中展示；另有分别在 Windows 与 Android 上构建的独立测试应用 Platform Check。两个预览条目都不是已公开发行的游戏包。
 
 ## 当前可以实际验证
 
@@ -34,3 +34,11 @@ Linux 用系统 Python/Tk，若某运行时的 Tk 9 找不到字体，请用系�
 [Windows / Android 验收任务](docs/workbuddy.md) · [Android A/B](docs/android-fixture-update.md) · [Windows 测试应用](docs/windows-fixture.md) · [共享协议](docs/protocol.md) · [已有成果复用](docs/integration.md)
 
 GitHub Actions `Launcher previews (not published)` 生成独立测试制品，不上传发行频道，也不要求正式密钥。未实际运行成功之前，不将其描述为可安装版本。
+
+## 项目入口
+
+- [架构与信任边界](docs/mira-architecture.md)
+- [开发与验证规范](CONTRIBUTING.md)
+- [GitHub Issues](https://github.com/Love-DC/MIRA/issues) · [GitHub Actions](https://github.com/Love-DC/MIRA/actions)
+
+下一批验证目标：Windows 原生试装和启动 → Android 真机安装、取消和覆盖升级 → Unbroken Frontier 游戏接入 → MOD 下载、启停、配置及游戏实际加载 → 创作者发布闭环。MIRA 是早期预览的正式项目名；现有测试包标识不因文档改名而变化。
