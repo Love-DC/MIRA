@@ -21,7 +21,13 @@ python -m pip install -r requirements-release.txt
 python -m unittest discover -s tests -v
 ```
 
-无显示设备可在桌面命令后加 `--headless`。Linux 用系统 Python/Tk，若某运行时的 Tk 9 找不到字体，请用系统 Tk 8.6。预览目录没有假装存在游戏包，因此不要把 `fixtures/preview` 当完整发行源交给离线完整性工具。
+无显示设备可在桌面命令后加 `--headless`。
+
+- 已获独立信任根和私有缓存时，用 `python -m desktop.app --feed HTTPS地址 --feed-root 根文件 --feed-cache 私有缓存目录` 浏览签名目录。信任或连接失败不会打开原离线列表，成功也只浏览，不下载制品。
+- 用 `python -m desktop.app --mod-import-root 私有目录` 显示「导入 MOD」。请选择由创作者工具打出的 ZIP。导入只进入私有预览库，不启用、不写游戏；也可运行 `python -m mods.import_package 包.zip 私有库目录`。
+- `python -m tools.version_status 版本仓目录 应用ID 渠道` 校验当前缓存制品。通过不代表操作系统已安装。
+
+Linux 用系统 Python/Tk，若某运行时的 Tk 9 找不到字体，请用系统 Tk 8.6。预览目录没有假装存在游戏包，因此不要把 `fixtures/preview` 当完整发行源交给离线完整性工具。
 
 ## 两端的构建及试装
 
