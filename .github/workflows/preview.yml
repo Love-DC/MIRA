@@ -1,0 +1,58 @@
+name: Launcher previews (not published)
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: pip install -r requirements-release.txt
+      - run: python -m unittest discover -s tests -v
+  windows-preview:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - run: pip install pyinstaller==6.12.0
+      - name: Create offline launcher distribution
+        run: python -m PyInstaller --noconfirm --onedir --name FrontierHub --paths . --add-data "fixtures/preview:fixtures/preview" packaging/windows/entrypoint.py
+      - name: Smoke boot the packaged CLI
+        run: |
+          $output = & dist/FrontierHub/FrontierHub.exe --headless
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged binary failed' }
+          $apps = $output | ConvertFrom-Json
+          if ($apps.Count -ne 2 -or $apps[0].installable -or $apps[1].launchable) { throw 'Unexpected preview state' }
+      - name: Create installer (unsigned test only)
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if ($iscc) { $exe = $iscc.Source }
+          else { $exe = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $exe)) { throw 'Inno Setup 6 is missing from this runner' }
+          & $exe packaging/windows/FrontierHub.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+      - uses: actions/upload-artifact@v4
+        with: {name: frontier-hub-windows-preview-test-only, path: packaging/windows/output/*.exe, if-no-files-found: error}
+  android-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.11.1'}
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: gradle --no-daemon :app:assembleDebug :fixture:assembleDebug
+        working-directory: android-launcher
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontier-hub-android-debug-test-only
+          path: |
+            android-launcher/app/build/outputs/apk/debug/app-debug.apk
+            android-launcher/fixture/build/outputs/apk/debug/fixture-debug.apk
+          if-no-files-found: error

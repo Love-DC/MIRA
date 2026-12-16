@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "states": {
+    "garden.mill": true,
+    "garden.flax": true,
+    "garden.alt": false
+  }
+}

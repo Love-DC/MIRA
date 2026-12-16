@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "garden.flax",
+  "version": 1,
+  "default_enabled": false,
+  "provider": "content",
+  "requires": {},
+  "plants": [
+    {
+      "id": 3,
+      "name": "Flax",
+      "color": "#AABB50",
+      "weight": 0.1,
+      "harvest": "crop.flax"
+    }
+  ]
+}

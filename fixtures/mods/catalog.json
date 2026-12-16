@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "modules": [
+    {
+      "id": "garden.flax",
+      "version": 1,
+      "sha256": "e1cea2b612363540d2d7e2f46ab8040de315c48462d9d09ae099d77729f76c1d",
+      "requires": {},
+      "conflicts": []
+    },
+    {
+      "id": "garden.mill",
+      "version": 1,
+      "sha256": "02cf371b82a44108b30b41410b0e1a947c427b4537c3806e428c7cb62b237063",
+      "requires": {
+        "garden.flax": 1
+      },
+      "conflicts": [
+        "garden.alt"
+      ]
+    },
+    {
+      "id": "garden.alt",
+      "version": 1,
+      "sha256": "95f0f80a96638c4fb77cdeff731085d5850779edfbb9bafcb896cee7419ffe50",
+      "requires": {},
+      "conflicts": []
+    }
+  ]
+}

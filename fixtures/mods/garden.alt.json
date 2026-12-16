@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "id": "garden.alt",
+  "version": 1,
+  "default_enabled": false,
+  "provider": "content",
+  "requires": {},
+  "work_time_factor": 0.95
+}

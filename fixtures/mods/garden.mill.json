@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "garden.mill",
+  "version": 1,
+  "default_enabled": false,
+  "provider": "content",
+  "requires": {
+    "garden.flax": 1
+  },
+  "recipes": [
+    {
+      "id": "garden.flaxmeal",
+      "name": "Flax meal",
+      "seconds": 4,
+      "input": {
+        "crop.flax": 3
+      },
+      "output": {
+        "food.meal": 1
+      }
+    }
+  ]
+}
