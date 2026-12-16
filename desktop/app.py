@@ -1,6 +1,7 @@
 """独立平台桌面目录预览。此入口不安装或执行未获信任的制品。"""
 import argparse
 import json
+import os
 from pathlib import Path
 
 from platform_core.catalog import local_file, read_json, validate_catalog
@@ -17,6 +18,31 @@ def load_catalog(root):
     return validate_catalog(read_json(local_file(root, "catalog.json")))
 
 
+def load_trusted_catalog(feed, root, cache):
+    """Read only metadata from an independently configured HTTPS/TUF feed."""
+    from platform_core.https_transport import _private_directory, build_https_updater
+    from platform_core.signed_release import read_signed_catalog
+
+    if root.is_symlink() or not root.is_file():
+        raise ValueError("需要单独提供的受信任根文件。")
+    with root.open("rb") as stream:
+        bootstrap = stream.read(512 * 1024 + 1)
+    cache = cache.absolute()
+    _private_directory(cache)
+    # A cache is private and must not have two simultaneous TUF writers.
+    lock = cache / ".frontier-desktop.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as error:
+        raise ValueError("目录缓存正在使用；请退出其他实例后重试。") from error
+    try:
+        os.close(fd)
+        return read_signed_catalog(build_https_updater(
+            base_url=feed, bootstrap=bootstrap, cache_dir=cache))
+    finally:
+        lock.unlink()
+
+
 def details(row):
     return DISPLAY.get(row["app_id"], (row["app_id"], "目录条目：制品尚未经平台认证。"))
 
@@ -26,7 +52,7 @@ def read_model(rows):
              "installable": False, "launchable": False} for r in rows]
 
 
-def make_window(rows):
+def make_window(rows, *, trusted=False):
     import tkinter as tk
     from tkinter import ttk
 
@@ -52,7 +78,8 @@ def make_window(rows):
                for n, t in [("install", "安装"), ("launch", "启动")]]
     for control in actions:
         control.pack(side="left", padx=(0, 10))
-    ttk.Label(shell, text="离线目录预览 · 还未接入可信安装源").grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
+    ttk.Label(shell, text=("签名目录已验证 · 仅供浏览，不会安装或运行应用" if trusted else
+                           "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
 
     def refresh(_=None):
         picked = listing.curselection()
@@ -72,19 +99,42 @@ def make_window(rows):
     return root, listing, title, actions
 
 
-def main(argv=None):
+def main(argv=None, *, default_catalog=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--catalog", type=Path)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--catalog", type=Path, help="读取本地离线预览目录")
+    source.add_argument("--feed", help="读取 HTTPS 签名目录")
+    parser.add_argument("--feed-root", type=Path, help="另行获取且已受信的 TUF 根文件")
+    parser.add_argument("--feed-cache", type=Path, help="已存在的仅当前用户可访问的专用缓存目录")
     parser.add_argument("--headless", action="store_true", help="输出应用库视图 JSON")
     args = parser.parse_args(argv)
-    try:
-        rows = load_catalog(args.catalog)
-    except (OSError, ValueError, RecursionError) as error:
-        parser.exit(2, f"无法读取应用目录：{error}\n")
+    trusted = args.feed is not None
+    if trusted and (args.feed_root is None or args.feed_cache is None):
+        parser.error("--feed 需要同时设置 --feed-root 与 --feed-cache。")
+    if not trusted and (args.feed_root is not None or args.feed_cache is not None):
+        parser.error("--feed-root 与 --feed-cache 只能与 --feed 一起使用。")
+    if trusted:
+        try:
+            from tuf.api.exceptions import DownloadError, RepositoryError
+        except ImportError:
+            parser.exit(2, "缺少签名目录支持，请安装 requirements-release.txt 中的依赖。\n")
+        try:
+            rows = load_trusted_catalog(args.feed, args.feed_root, args.feed_cache)
+        except DownloadError:
+            parser.exit(2, "无法通过 HTTPS 读取签名目录。没有使用缓存目录条目或离线预览替代。\n")
+        except RepositoryError:
+            parser.exit(2, "签名目录未通过校验。没有使用缓存目录条目或离线预览替代。\n")
+        except (OSError, ValueError, RecursionError):
+            parser.exit(2, "无法读取签名目录。请检查源地址、受信任根和可用的私有缓存目录。\n")
+    else:
+        try:
+            rows = load_catalog(args.catalog if args.catalog is not None else default_catalog)
+        except (OSError, ValueError, RecursionError) as error:
+            parser.exit(2, f"无法读取应用目录：{error}\n")
     if args.headless:
         print(json.dumps(read_model(rows), ensure_ascii=False))
     else:
-        root, *_ = make_window(rows)
+        root, *_ = make_window(rows, trusted=trusted)
         root.mainloop()
 
 
