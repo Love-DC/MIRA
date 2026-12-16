@@ -72,7 +72,7 @@ public final class HubActivity extends Activity {
         setContentView(scroll);
         scroll.requestApplyInsets();
         text(list, "Frontier Hub", 26);
-        text(list, "离线目录预览 · 未接入可信安装源", 15);
+        text(list, FixtureInstaller.DEMO.equals(getPackageName()) ? "离线安装实验 · 仅限内置测试应用" : "离线目录预览 · 未接入可信安装源", 15);
         try {
             List<Entry> entries = readCatalog();
             if (entries.isEmpty()) text(list, "空应用库 · 平台可独立运行", 18);
@@ -103,6 +103,20 @@ public final class HubActivity extends Activity {
             open.setOnClickListener(v -> openApp(trustedFixturePackage));
             list.addView(open);
         }
+        int next = trustedFixturePackage == null ? 0 : FixtureInstaller.next(this);
+        if (next > 0) {
+            Button install = new Button(this);
+            install.setText(next == 1 ? "安装内置测试应用 A" : "将测试应用升级到 B");
+            install.setOnClickListener(v -> {
+                try {
+                    Toast.makeText(this, FixtureInstaller.request(this, next), Toast.LENGTH_LONG).show();
+                } catch (Exception invalid) {
+                    Toast.makeText(this, "无法交给系统安装器：" + invalid.getMessage(), Toast.LENGTH_LONG).show();
+                }
+            });
+            list.addView(install);
+        }
+
     }
 
     private List<Entry> readCatalog() throws IOException {
