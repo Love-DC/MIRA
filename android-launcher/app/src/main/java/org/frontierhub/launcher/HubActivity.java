@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Insets;
 import android.os.Build;
 import android.util.JsonReader;
@@ -169,7 +170,12 @@ public final class HubActivity extends Activity {
 
     private Intent launchIntent(String expectedPackage) {
         try {
-            Intent intent = getPackageManager().getLaunchIntentForPackage(expectedPackage);
+            PackageManager packages = getPackageManager();
+            // Both test APKs in one batch share a signer. An unrelated APK
+            // with the same package name must never gain a launch button.
+            if (packages.checkSignatures(getPackageName(), expectedPackage)
+                    != PackageManager.SIGNATURE_MATCH) return null;
+            Intent intent = packages.getLaunchIntentForPackage(expectedPackage);
             ComponentName component = intent == null ? null : intent.getComponent();
             return component != null && expectedPackage.equals(component.getPackageName()) ? intent : null;
         } catch (SecurityException denied) { return null; }
