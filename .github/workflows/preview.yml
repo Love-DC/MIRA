@@ -12,7 +12,13 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: '3.12'}
       - run: pip install -r requirements-release.txt
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: fixtures/windows-app/go.mod
+          cache: false
       - run: python -m unittest discover -s tests -v
+        env:
+          FRONTIER_FIXTURE_GO: go
   windows-preview:
     runs-on: windows-2025
     steps:
@@ -27,7 +33,7 @@ jobs:
           $output = & dist/FrontierHub/FrontierHub.exe --headless
           if ($LASTEXITCODE -ne 0) { throw 'Packaged binary failed' }
           $apps = $output | ConvertFrom-Json
-          if ($apps.Count -ne 2 -or $apps[0].installable -or $apps[1].launchable) { throw 'Unexpected preview state' }
+          if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw 'Unexpected preview state' }
       - name: Create installer (unsigned test only)
         run: |
           $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
@@ -53,7 +59,7 @@ jobs:
           $output = & $launcher --headless
           if ($LASTEXITCODE -ne 0) { throw "Installed preview did not start" }
           $apps = $output | ConvertFrom-Json
-          if ($apps.Count -ne 2 -or $apps[0].installable -or $apps[1].launchable) { throw "Unexpected installed preview state" }
+          if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw "Unexpected installed preview state" }
           $output | Set-Content (Join-Path $work 'launch.json') -Encoding UTF8
           $remove = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + (Join-Path $work 'remove.log') + '"')
