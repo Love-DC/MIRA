@@ -46,3 +46,5 @@ python fixtures/windows-app/build.py --target windows --output out/platform-chec
 
 最后点击「卸载测试应用」并确认。版本会从 MIRA 中移除，启动和回退入口会停用；
 测试存档会保留，且不影响 MIRA 自身或其他游戏。
+
+Windows CI 的 MIRA Preview 安装包自带 A、B 两个 Platform Check 测试版本。正常从开始菜单打开 MIRA，测试面板会显示「安装 / 切换 A」和「安装 / 切换 B」；安装后必须另点「启动已安装版本」才会运行。不需要 Python、命令行或网络。内置制品校验不通过时不显示此面板。它不是正式游戏发布源，不会下载或安装 Unbroken Frontier。

@@ -92,9 +92,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'MIRA FixtureStore lifecycle failed' }
       - run: pip install pyinstaller==6.12.0 -r requirements-release.txt
       - name: Create offline launcher distribution
-        run: python -m PyInstaller --noconfirm --onedir --collect-submodules securesystemslib --name FrontierHub --paths . --add-data "fixtures/preview:fixtures/preview" packaging/windows/entrypoint.py
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
+          python -m PyInstaller --noconfirm --onedir --collect-submodules securesystemslib --name FrontierHub --paths . --add-data "fixtures/preview:fixtures/preview" --add-data ("${fixture}:fixtures/platform-check-preview") packaging/windows/entrypoint.py
+          if ($LASTEXITCODE -ne 0) { throw 'Preview packaging failed' }
       - name: Smoke boot the packaged CLI
         run: |
+          & dist/FrontierHub/FrontierHub.exe --check-bundled-fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged preview fixtures failed verification' }
           $output = & dist/FrontierHub/FrontierHub.exe --headless
           if ($LASTEXITCODE -ne 0) { throw 'Packaged binary failed' }
           $apps = $output | ConvertFrom-Json
@@ -121,6 +127,8 @@ jobs:
           ) -Wait -PassThru
           if ($start.ExitCode -ne 0) { throw "Install failed: $($start.ExitCode)" }
           $launcher = Join-Path $installed "FrontierHub.exe"
+          & $launcher --check-bundled-fixtures | Tee-Object -FilePath (Join-Path $work 'bundle.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed preview fixtures failed verification' }
           $output = & $launcher --headless
           if ($LASTEXITCODE -ne 0) { throw "Installed preview did not start" }
           $apps = $output | ConvertFrom-Json
