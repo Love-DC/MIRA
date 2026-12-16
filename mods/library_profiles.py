@@ -1,0 +1,65 @@
+"""Resolve exact local MOD pins into a preview plan, without activating anything."""
+import argparse
+import json
+import os
+from pathlib import Path
+import stat
+from tempfile import TemporaryDirectory
+
+from mods import profile
+from tools.mod_creator import canonical, validate
+
+
+def plan_library(library, selection):
+    library = Path(library)
+    attrs = library.lstat()
+    profile.need(stat.S_ISDIR(attrs.st_mode)
+                 and not getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                 "expected a real private library directory")
+    if os.name == "posix":
+        profile.need(attrs.st_uid == os.geteuid() and not attrs.st_mode & 0o077, "library must be private")
+    selected, _ = profile.read(Path(selection))
+    profile.fields(selected, "schema pins", "selection")
+    pins = selected["pins"]
+    profile.need(type(selected["schema"]) is int and selected["schema"] == 1
+                 and isinstance(pins, dict) and len(pins) <= 256, "invalid profile")
+    with TemporaryDirectory(prefix="mod-profile-") as folder:
+        bundle = Path(folder)
+        descriptors, states = [], {}
+        for mod_id, pin in sorted(pins.items()):
+            profile.fields(pin, "version sha256 enabled", "pin")
+            digest = pin["sha256"]
+            profile.need(profile.identity(mod_id) and profile.version(pin["version"])
+                         and isinstance(digest, str) and profile.DIGEST.fullmatch(digest)
+                         and type(pin["enabled"]) is bool, "invalid pin")
+            manifest = library / (digest + ".json")
+            content, actual = profile.read(manifest)
+            profile.need(actual == digest and content.get("id") == mod_id, "library pin SHA or identity mismatch")
+            copy = bundle / (mod_id + ".json")
+            copy.write_bytes(canonical(content))
+            _, descriptor = validate(copy)
+            profile.need(descriptor["sha256"] == digest and descriptor["version"] == pin["version"],
+                         "library pin version or canonical hash mismatch")
+            descriptors.append(descriptor)
+            states[mod_id] = pin["enabled"]
+        (bundle / "catalog.json").write_bytes(canonical({"schema": 1, "modules": descriptors}))
+        (bundle / "profile.json").write_bytes(canonical({"schema": 1, "states": states}))
+        result = profile.plan(bundle)
+        for item in result["ordered"]:
+            item["file"] = item["sha256"] + ".json"
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("library", type=Path)
+    parser.add_argument("selection", type=Path, help="JSON: schema=1, pins={id: {version, sha256, enabled}}")
+    args = parser.parse_args()
+    try:
+        print(json.dumps(plan_library(args.library, args.selection), ensure_ascii=False, indent=2))
+    except (OSError, ValueError, RecursionError) as error:
+        parser.exit(1, f"无法生成 MOD 预览计划：{error}\n")
+
+
+if __name__ == "__main__":
+    main()
