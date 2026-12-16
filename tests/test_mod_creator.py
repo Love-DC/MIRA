@@ -1,0 +1,75 @@
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+
+from mods.profile import plan
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ModCreatorTests(unittest.TestCase):
+    def invoke(self, *args):
+        return subprocess.run([sys.executable, "-m", "tools.mod_creator", *map(str, args)],
+                              cwd=ROOT, capture_output=True, check=False)
+
+    def test_cli_package_is_reproducible_and_compatible_with_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "draft.json"
+            template = self.invoke("template", "farm.flax")
+            self.assertEqual(template.returncode, 0, template.stderr)
+            data = json.loads(template.stdout)
+            data["plants"] = [{"id": 3, "name": "亚麻", "color": "#AABB50", "weight": 0.1,
+                                "harvest": "crop.flax"}]
+            source.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            first = root / "a.zip"
+            second = root / "b.zip"
+            self.assertEqual(self.invoke("pack", source, first).returncode, 0)
+            source.write_text(json.dumps(data, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(self.invoke("pack", source, second).returncode, 0)
+            self.assertEqual(first.read_bytes(), second.read_bytes())
+            entry = json.loads(self.invoke("validate", source).stdout)
+            with zipfile.ZipFile(first) as bundle:
+                self.assertEqual(bundle.namelist(), ["catalog.json", "farm.flax.json"])
+                content = bundle.read("farm.flax.json")
+                self.assertEqual(hashlib.sha256(content).hexdigest(), entry["sha256"])
+                self.assertEqual(json.loads(content), data)
+                for name in bundle.namelist():
+                    (root / name).write_bytes(bundle.read(name))
+            (root / "profile.json").write_text('{"schema":1,"states":{"farm.flax":true}}')
+            self.assertEqual(plan(root)["ordered"][0]["id"], "farm.flax")
+
+    def test_exact_external_dependency_is_recorded_not_installed(self):
+        validated = self.invoke("validate", ROOT / "fixtures/mods/garden.mill.json")
+        self.assertEqual(validated.returncode, 0, validated.stderr)
+        self.assertEqual(json.loads(validated.stdout)["requires"], {"garden.flax": 1})
+
+    def test_invalid_input_cannot_create_or_overwrite_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "draft.json"
+            target = root / "test.zip"
+            template = self.invoke("template", "farm.flax").stdout
+            for bad in (b'{"id":"farm.flax","id":"farm.other"}',
+                        template.replace(b"false", b"true"),
+                        template.replace(b'"version":1', b'"version":true'),
+                        template.replace(b'"requires":{}', b'"requires":{"farm.flax":1}'),
+                        template.replace(b'"version":1', b'"script":"external.exe","version":1'),
+                        template.replace(b'"version":1', b'"work_time_factor":1e999,"version":1')):
+                draft.write_bytes(bad)
+                result = self.invoke("pack", draft, target)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(target.exists())
+            draft.write_bytes(template)
+            target.write_bytes(b"keep existing")
+            self.assertEqual(self.invoke("pack", draft, target).returncode, 1)
+            self.assertEqual(target.read_bytes(), b"keep existing")
+
+
+if __name__ == "__main__":
+    unittest.main()
