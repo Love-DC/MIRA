@@ -2,7 +2,8 @@ package org.frontierhub.launcher;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.ComponentName;
+import android.app.PendingIntent;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -18,11 +19,11 @@ import java.security.MessageDigest;
 final class FixtureInstaller {
     static final String PKG = "org.frontierhub.fixture";
     static final String DEMO = "org.frontierhub.launcher.installpreview";
-    static final String MIME = "application/vnd.android.package-archive";
-    static String authority(Activity a) { return a.getPackageName() + ".fixtureapk"; }
+    static int activeSession = -1;
+    static HubActivity foreground;
 
     static int next(Activity a) {
-        if (Build.VERSION.SDK_INT < 28 || !DEMO.equals(a.getPackageName())) return 0;
+        if (Build.VERSION.SDK_INT < 31 || !DEMO.equals(a.getPackageName())) return 0;
         PackageManager pm = a.getPackageManager();
         try {
             PackageInfo p = pm.getPackageInfo(PKG, PackageManager.GET_SIGNING_CERTIFICATES);
@@ -85,17 +86,31 @@ final class FixtureInstaller {
                     || archive.getLongVersionCode() != version || !sameSigner(archive, self)
                     || version != next(a)) throw new IOException("内置包的身份、签名或版本无效");
 
-            Uri uri = Uri.parse("content://" + authority(a) + "/" + name);
-            Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-            install.setDataAndType(uri, MIME);
-            var target = pm.resolveActivity(install, PackageManager.MATCH_DEFAULT_ONLY | PackageManager.MATCH_SYSTEM_ONLY);
-            if (target == null || target.activityInfo == null) throw new IOException("无系统安装程序");
-            install.setComponent(new ComponentName(target.activityInfo.packageName, target.activityInfo.name));
-            if (!candidate.renameTo(new File(a.getCacheDir(), "handoff-" + name)))
-                throw new IOException("无法暂存内置包");
-            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            a.startActivity(install);
-            return "请在 Android 系统页面确认或取消。";
+            if (activeSession != -1) throw new IOException("已有安装会话");
+            PackageInstaller installer = pm.getPackageInstaller();
+            var params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setAppPackageName(PKG);
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+            params.setSize(bytes.length);
+            int id = installer.createSession(params);
+            activeSession = id;
+            try (var session = installer.openSession(id)) {
+                try (var out = session.openWrite("base.apk", 0, bytes.length)) {
+                    out.write(bytes);
+                    session.fsync(out);
+                }
+                if (version != next(a)) throw new IOException("测试应用状态已改变");
+                Intent callback = new Intent(a, FixtureInstallReceiver.class)
+                        .setAction(DEMO + ".SESSION_RESULT")
+                        .setData(Uri.parse("frontier-preview://session/" + id));
+                PendingIntent status = PendingIntent.getBroadcast(a, id, callback, PendingIntent.FLAG_MUTABLE);
+                session.commit(status.getIntentSender());
+            } catch (Exception failure) {
+                activeSession = -1;
+                installer.abandonSession(id);
+                throw failure;
+            }
+            return "等待 Android 系统确认。";
         } finally {
             candidate.delete();
         }

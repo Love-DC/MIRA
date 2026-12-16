@@ -39,8 +39,16 @@ public final class HubActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (FixtureInstaller.DEMO.equals(getPackageName())) FixtureInstaller.foreground = this;
         render();
     }
+
+    @Override protected void onPause() {
+        if (FixtureInstaller.foreground == this) FixtureInstaller.foreground = null;
+        super.onPause();
+    }
+
+    void installResult() { render(); }
 
     private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
 

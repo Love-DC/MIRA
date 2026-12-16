@@ -40,8 +40,8 @@ s = Path(src).read_text(encoding="utf-8").replace("<manifest ", f'<manifest pack
 # Direct aapt2 sees the final package, unlike Gradle's namespace-aware merger.
 s = s.replace('android:name=".HubActivity"', 'android:name="org.frontierhub.launcher.HubActivity"')
 if package == "org.frontierhub.launcher.installpreview":
-    s = s.replace('<queries>', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /><queries><intent><action android:name="android.intent.action.INSTALL_PACKAGE" /><data android:scheme="content" android:mimeType="application/vnd.android.package-archive" /></intent>')
-    s = s.replace('<activity', f'<provider android:name="org.frontierhub.launcher.FixtureApkProvider" android:authorities="{package}.fixtureapk" android:exported="false" android:grantUriPermissions="true" /><activity', 1)
+    s = s.replace('<queries>', '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" /><queries>')
+    s = s.replace('<activity', '<receiver android:name="org.frontierhub.launcher.FixtureInstallReceiver" android:exported="false" /><activity', 1)
 Path(dest).write_text(s, encoding="utf-8")
 PY
     assets=()
