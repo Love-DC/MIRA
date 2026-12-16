@@ -1,5 +1,9 @@
 """Real local TLS/RSA certificate, TUF and checksum verification."""
 import ipaddress
+import json
+import os
+from contextlib import redirect_stdout
+from io import StringIO
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -7,6 +11,9 @@ import ssl
 from tempfile import TemporaryDirectory
 import threading
 import unittest
+from unittest.mock import patch
+
+from desktop import app as desktop
 
 import test_signed_release as signed
 from test_signed_release import APP, CHANNEL, CryptoSigner
@@ -87,6 +94,21 @@ class LocalTlsTests(unittest.TestCase):
                     with stage_signed_release(updater, app_id=APP, channel=CHANNEL,
                                               platform="windows", arch="x86_64") as release:
                         self.assertEqual(release.path.read_bytes(), payload)
+                    requested.clear()
+                    bootstrap = directory / "test-root.json"
+                    bootstrap.write_bytes(files["/metadata/root.json"])
+                    with patch.dict(os.environ, {"SSL_CERT_FILE": str(cert_file)}):
+                        with redirect_stdout(StringIO()) as output:
+                            desktop.main(["--headless", "--feed", origin, "--feed-root", str(bootstrap),
+                                          "--feed-cache", str(cache)])
+                    result = json.loads(output.getvalue())
+                    self.assertEqual([row["app_id"] for row in result], [APP])
+                    self.assertFalse(result[0]["installable"])
+                    self.assertFalse(result[0]["launchable"])
+                    self.assertIn("/targets/catalog.json", requested)
+                    self.assertTrue(all(path == "/targets/catalog.json" for path in requested
+                                        if path.startswith("/targets/")))
+
                 finally:
                     server.shutdown()
                     thread.join()
