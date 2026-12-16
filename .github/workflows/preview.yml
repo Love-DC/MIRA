@@ -25,6 +25,45 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: '3.12', architecture: x64}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: fixtures/windows-app/go.mod
+          cache: false
+      - name: Run native Windows Platform Check A/B/A with isolated state
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP ("frontier-win-fixture-" + [guid]::NewGuid().ToString('N'))
+          $fixture = Join-Path $work 'fixtures'
+          $state = Join-Path $work 'state'
+          New-Item -Path $work,$state -ItemType Directory | Out-Null
+          $log = Join-Path $work 'fixture.log'
+          python fixtures/windows-app/build.py --target windows --output $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Native fixture build failed' }
+          $a = Join-Path $fixture 'A/platform-check.exe'
+          $b = Join-Path $fixture 'B/platform-check.exe'
+          $marker = Join-Path $state 'platform-check-fixture-v1.marker'
+          if (Test-Path -LiteralPath $marker) { throw 'Expected empty fixture state' }
+
+          function Assert-Fixture([string]$Exe, [string]$Expected, [string[]]$CommandArgs) {
+            $seen = & $Exe @CommandArgs
+            $code = $LASTEXITCODE
+            "exit=$code $seen" | Tee-Object -FilePath $log -Append
+            if ($code -ne 0 -or ($seen -join "`n") -cne $Expected) { throw "Expected: $Expected" }
+          }
+
+          $aHash = (Get-FileHash -LiteralPath $a -Algorithm SHA256).Hash
+          $bHash = (Get-FileHash -LiteralPath $b -Algorithm SHA256).Hash
+          "commit=$env:GITHUB_SHA A-SHA256=$aHash B-SHA256=$bHash" | Set-Content -LiteralPath $log
+          if ($aHash -eq $bHash) { throw 'Expected two different binaries' }
+          Assert-Fixture $a 'Platform Check 0.1.0' @('--version')
+          Assert-Fixture $a 'Platform Check 0.1.0: fixture state write OK' @('--test-state','write',$state)
+          $before = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+          Assert-Fixture $b 'Platform Check 0.2.0: fixture state read OK' @('--test-state','read',$state)
+          if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'B changed marker bytes' }
+          Assert-Fixture $a 'Platform Check 0.1.0: fixture state read OK' @('--test-state','read',$state)
+          if ((Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $before) { throw 'Return to A changed marker bytes' }
+          "marker-SHA256=$before native A/B/A passed" | Tee-Object -FilePath $log -Append
       - run: pip install pyinstaller==6.12.0 -r requirements-release.txt
       - name: Create offline launcher distribution
         run: python -m PyInstaller --noconfirm --onedir --collect-submodules securesystemslib --name FrontierHub --paths . --add-data "fixtures/preview:fixtures/preview" packaging/windows/entrypoint.py
@@ -72,6 +111,7 @@ jobs:
           path: |
             ${{ runner.temp }}/frontier-win-smoke-*/*.log
             ${{ runner.temp }}/frontier-win-smoke-*/launch.json
+            ${{ runner.temp }}/frontier-win-fixture-*/fixture.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with: {name: frontier-hub-windows-preview-test-only, path: packaging/windows/output/*.exe, if-no-files-found: error}
