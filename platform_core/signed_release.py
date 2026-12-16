@@ -37,6 +37,14 @@ def _metadata(updater, name, directory, filename):
     return read_json(path)
 
 
+def read_signed_catalog(updater):
+    """Refresh and read a trusted library listing without fetching any application."""
+    updater.refresh()
+    with TemporaryDirectory(prefix="frontier-catalog-") as temp:
+        catalog = _metadata(updater, "catalog.json", Path(temp), "catalog.json")
+        return validate_catalog(catalog)
+
+
 @contextmanager
 def stage_signed_release(updater, *, app_id, channel, platform, arch, highest_sequence=0):
     """Yield bytes in a private temporary directory after TUF validation.

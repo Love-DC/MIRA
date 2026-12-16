@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
-from platform_core.signed_release import stage_signed_release
+from platform_core.signed_release import read_signed_catalog, stage_signed_release
 from platform_core.version_store import VersionStore
 
 try:
@@ -96,6 +96,19 @@ class SignedReleaseTests(unittest.TestCase):
             self.assertEqual(release.path.read_bytes(), original)
             self.assertEqual(release.sequence, 2)
         self.assertFalse(release.path.exists())
+
+    def test_library_is_verified_without_downloading_manifest_or_artifact(self):
+        files, _ = self.fixture()
+        del files["/targets/" + MANIFEST], files["/targets/" + PACKAGE]
+        self.assertEqual(read_signed_catalog(self.updater(files)),
+                         [{"app_id": APP, "channel": CHANNEL, "manifest": MANIFEST}])
+
+    def test_invalid_signed_library_fails_instead_of_falling_back(self):
+        files, _ = self.fixture()
+        files["/targets/catalog.json"] = encode({"schema": 1, "apps": []})
+        with self.assertRaises(RepositoryError):
+            read_signed_catalog(self.updater(files))
+
 
     def test_artifact_tampering_at_same_length_fails(self):
         files, original = self.fixture()
