@@ -65,14 +65,16 @@ def _verify(path, release):
 
 class VersionStore:
     """One cooperating writer; a crashed writer leaves a lock for recovery."""
-    def __init__(self, home: Path, app_id: str, channel: str):
+    def __init__(self, home: Path, app_id: str, channel: str, *, create: bool = True):
         identity(app_id, channel)
         self.app_id, self.channel = app_id, channel
         self.home = Path(home)
-        self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if create:
+            self.home.mkdir(mode=0o700, parents=True, exist_ok=True)
         require(self.home.is_dir() and not self.home.is_symlink(), "版本仓不是普通目录")
         self.blobs = self.home / "blobs"
-        self.blobs.mkdir(mode=0o700, exist_ok=True)
+        if create:
+            self.blobs.mkdir(mode=0o700, exist_ok=True)
         require(self.blobs.is_dir() and not self.blobs.is_symlink(), "制品仓不是普通目录")
         self.pointer = self.home / "active.json"
 
@@ -101,6 +103,14 @@ class VersionStore:
         require(type(highest) is int and 1 <= highest <= MAX_SEQUENCE and current is not None
                 and current.sequence <= highest and (previous is None or previous.sequence <= highest), "活动版本指针无效")
         return {"current": current, "previous": previous, "highest": highest}
+
+    def verified_state(self):
+        """Read the pointer once and verify its current cached artifact."""
+        state = self.state()
+        current = state["current"]
+        if current is not None:
+            _verify(self.blobs / current.sha256, current)
+        return state
 
     def _commit(self, current, previous, highest, scratch):
         state = {"app_id": self.app_id, "channel": self.channel, "current": asdict(current),
