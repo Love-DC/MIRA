@@ -23,7 +23,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 public final class HubActivity extends Activity {
@@ -34,8 +33,8 @@ public final class HubActivity extends Activity {
     private static final int MAX_CATALOG_BYTES = 256 * 1024;
     // This baked-in test binding is not supplied by a catalog. There is
     // deliberately no default binding to UF's existing debug APK.
-    private static final Map<String, String> TEST_BINDINGS =
-        Map.of("platform-check", "org.frontierhub.fixture");
+    private static final String FIXTURE_PACKAGE =
+        "org.frontierhub.fixture";
 
     @Override protected void onResume() {
         super.onResume();
@@ -90,7 +89,8 @@ public final class HubActivity extends Activity {
         };
         text(list, title, 20);
         text(list, "渠道：" + (entry.channel.equals("stable") ? "稳定" : "测试"), 14);
-        String trustedFixturePackage = entry.channel.equals("preview") ? TEST_BINDINGS.get(entry.id) : null;
+        String trustedFixturePackage = entry.channel.equals("preview") && entry.id.equals("platform-check")
+            ? FIXTURE_PACKAGE : null;
         if (trustedFixturePackage == null) {
             text(list, "Android 发行身份尚未绑定", 15);
         } else if (launchIntent(trustedFixturePackage) == null) {
