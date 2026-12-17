@@ -67,7 +67,7 @@ def mod_player_changes(draft, updated):
 
 def dependency_hint(error):
     return (f"此 MOD 需要 {error.dependency_id} 版本 {error.version}。"
-            "创作器目前只试单个 MOD，不会替你选择或启用依赖包，也不会自动选取指纹。")
+            "若支持包已通过通用导入器存入同一库，可继续手选指纹；不会自动选择或启用。")
 
 
 def inspect(parent, catalog=CATALOG):
@@ -189,19 +189,23 @@ class ScoutNameDialog(simpledialog.Dialog):
 
 
 class LocalModDialog(simpledialog.Dialog):
-    def __init__(self, parent, choices, preview_effect):
+    def __init__(self, parent, choices, preview_effect, *, choose_dependency=False):
         self.choices = choices
         self.preview_effect = preview_effect
-        super().__init__(parent, title="从本地 MOD 应用到草稿")
+        self.choose_dependency = choose_dependency
+        title = "选取依赖的确切版本" if choose_dependency else "从本地 MOD 应用到草稿"
+        super().__init__(parent, title=title)
 
     def body(self, master):
-        ttk.Label(master, text="这里只列已导入版本，不代表已启用或使用。应用只改变草稿。").pack(
-            anchor="w", padx=8, pady=(4, 8))
+        hint = ("只核验依赖，不启用其内容；应用只改组装选项。" if self.choose_dependency
+                else "这里只列已导入版本，不代表已启用或使用。应用只改变草稿。")
+        ttk.Label(master, text=hint).pack(anchor="w", padx=8, pady=(4, 8))
         self.selector = ttk.Combobox(master, state="readonly", width=42, values=tuple(
             f"{choice.mod_id}  {choice.version}  ·  {choice.sha256[:12]}" for choice in self.choices
         ))
         self.selector.pack(fill="x", padx=8, pady=(0, 6))
-        self.selector.current(0)
+        if not self.choose_dependency:
+            self.selector.current(0)
         self.copy_status = tk.StringVar(master=master)
         self.effect = tk.StringVar(master=master)
         ttk.Label(master, textvariable=self.effect, wraplength=360, justify="left").pack(
@@ -218,7 +222,11 @@ class LocalModDialog(simpledialog.Dialog):
             self.effect.set("请选择要预览的版本。")
             return
         try:
-            self.effect.set(self.preview_effect(self.choices[index]))
+            text = self.preview_effect(self.choices[index])
+            if self.choose_dependency:
+                digest = self.choices[index].sha256
+                text = f"{text}\n依赖 SHA-256：{digest[:32]}\n{digest[32:]}"
+            self.effect.set(text)
         except (OSError, ValueError, RuntimeError, KeyError):
             self.effect.set("无法核验所选版本：文件缺失、指纹不符或组件不受支持。")
 
@@ -248,6 +256,12 @@ class LocalModDialog(simpledialog.Dialog):
         self.bind("<Return>", self.ok)
         self.bind("<Escape>", self.cancel)
         buttons.pack()
+
+    def validate(self):
+        if 0 <= self.selector.current() < len(self.choices):
+            return True
+        self.effect.set("请明确选取一个依赖指纹；没有默认项。")
+        return False
 
     def apply(self):
         self.result = self.choices[self.selector.current()]
@@ -701,11 +715,12 @@ class Composer(ttk.Frame):
             if not choices:
                 self.status.set("没有可用的组装 MOD。可点「导入本地 MOD ZIP…」。")
                 return
-            def inspect_choice(choice):
+            def inspect_choice(choice, dependency=None):
                 draft = self._draft_selection()
                 updated = library.apply_imported_choice(
                     self.mod_library, mod_id=choice.mod_id, version=choice.version,
                     sha256=choice.sha256, draft=draft,
+                    **({"dependency": dependency} if dependency is not None else {}),
                 )
                 route = updated["routes"]
                 fog = NO_FOG if updated["fog"] is None else updated["fog"]
@@ -726,8 +741,20 @@ class Composer(ttk.Frame):
             try:
                 _, updated = inspect_choice(selected)
             except DependencyNotSelected as error:
-                self.status.set("未应用：" + dependency_hint(error))
-                return
+                available = library.dependency_choices(self.mod_library, selected)
+                if not available:
+                    self.status.set("未应用：" + dependency_hint(error)
+                                    + "当前没有可试用的单层支持包；不支持嵌套依赖或第二套组装选项。")
+                    return
+                support = LocalModDialog(
+                    self, available,
+                    lambda choice: mod_player_changes(*inspect_choice(selected, choice)),
+                    choose_dependency=True,
+                ).result
+                if support is None:
+                    return
+                # Re-read both exact records after the user confirms the secondary picker.
+                _, updated = inspect_choice(selected, support)
             route = updated["routes"]
             fog = NO_FOG if updated["fog"] is None else updated["fog"]
         except (ImportError, OSError, ValueError, RuntimeError, KeyError, RecursionError) as exc:

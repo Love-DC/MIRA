@@ -239,8 +239,8 @@ class ComposerTest(unittest.TestCase):
             process.assert_not_called()
         self.assertFalse(self.child.exists())
 
-    def test_declared_dependency_is_not_chosen_from_any_number_of_local_zip_candidates(self):
-        from assembly_mod_profile import apply, import_assembly_mod
+    def test_single_dependency_requires_a_manually_chosen_exact_support_pin(self):
+        from assembly_mod_profile import ImportedChoice, apply, apply_imported_choice, import_assembly_mod
         from composer_ui import LocalModDialog
         from mods.import_package import import_package
         from tools import mod_creator
@@ -264,55 +264,105 @@ class ComposerTest(unittest.TestCase):
         root, ui = self.make_window(godot=self.engine, mod_library=library)
         earlier = ui._draft_selection()
         errors = []
-        compatible = None
+        digests = []
 
-        def check_dialog(apply_choice, attempt=0):
-            dialog = next((item for item in ui.winfo_children() if isinstance(item, LocalModDialog)), None)
+        def check_dialog(callback, is_support=False, attempt=0):
+            dialog = next((w for w in ui.winfo_children() if isinstance(w, LocalModDialog)
+                           and w.choose_dependency == is_support), None)
             if (dialog is None or not dialog.winfo_viewable()) and attempt < 30:
-                root.after(50, lambda: check_dialog(apply_choice, attempt + 1))
+                root.after(50, lambda: check_dialog(callback, is_support, attempt + 1))
                 return
             if dialog is None:
-                errors.append(AssertionError("the dependency dialog did not appear"))
+                errors.append(AssertionError("the expected MOD dialog did not appear"))
                 root.destroy()
                 return
             try:
                 self.assertTrue(dialog.winfo_viewable())
-                self.assertIn("需要 friends.core 版本 2", dialog.effect.get())
-                self.assertIn("目前只试单个 MOD", dialog.effect.get())
-                self.assertNotIn("未安装", dialog.effect.get())
-                self.assertEqual(dialog.choices, [main_pin])
+                callback(dialog)
             except Exception as exc:
                 errors.append(exc)
                 dialog.cancel()
-                return
-            if apply_choice:
-                dialog.ok()
-            else:
-                dialog.cancel()
 
+        def drive(main, dependency=None):
+            def confirm_main(dialog):
+                self.assertIn("需要 friends.core 版本 2", dialog.effect.get())
+                self.assertIn("通用导入器", dialog.effect.get())
+                self.assertNotIn("未安装", dialog.effect.get())
+                self.assertEqual(dialog.choices, [main_pin])
+                if dependency is not None:
+                    root.after(60, lambda: check_dialog(dependency, True))
+                main(dialog)
+            root.after(60, lambda: check_dialog(confirm_main))
+            ui.apply_mod_button.invoke()
+            if errors:
+                raise errors[0]
+
+        def no_default(dialog):
+            self.assertEqual([pin.sha256 for pin in dialog.choices], sorted(digests))
+            self.assertEqual(dialog.selector.current(), -1)
+            dialog.ok()
+            self.assertTrue(dialog.winfo_exists())
+            self.assertIn("没有默认项", dialog.effect.get())
+            self.assertEqual(ui._draft_selection(), earlier)
+
+        def try_support(digest, *, tamper=None, cancel=False):
+            def act(dialog):
+                no_default(dialog)
+                index = next(i for i, pin in enumerate(dialog.choices) if pin.sha256 == digest)
+                dialog.selector.current(index)
+                dialog.selector.event_generate("<<ComboboxSelected>>")
+                self.assertIn("迷雾 基础→关闭", dialog.effect.get())
+                self.assertIn(digest[:32] + "\n" + digest[32:], dialog.effect.get())
+                self.assertEqual(ui._draft_selection(), earlier)
+                if tamper is not None:
+                    tamper.write_bytes(tamper.read_bytes() + b" ")
+                if cancel:
+                    dialog.cancel()
+                else:
+                    dialog.ok()
+            return act
+
+        def manifest_for(digest):
+            return library / (digest + ".json")
+
+        old = package("old", "friends.core", 1, {"work_time_factor": 0.5})
+        nested = package("nested", "friends.core", 2, {"requires": {"friends.other": 1}})
+        both = [package(stem, "friends.core", 2, {"work_time_factor": factor})
+                for stem, factor in (("first", 0.5), ("second", 0.75))]
         with patch("composer_ui.subprocess.Popen") as launch:
-            for version, factor in ((None, None), (1, 0.5), (2, 0.5), (2, 0.75)):
-                if version is not None:
-                    added = package(f"dependency-{version}-{factor}", "friends.core", version,
-                                    {"work_time_factor": factor})
-                    core = import_package(added, library)
-                    if version == 2 and compatible is None:
-                        compatible = core
-                snapshot = {path: path.read_bytes() for path in library.iterdir()}
-                for confirm in ((False, True) if version is None else (True,)):
-                    with self.subTest(version=version, factor=factor, confirm=confirm):
-                        root.after(60, lambda confirm=confirm: check_dialog(confirm))
-                        ui.apply_mod_button.invoke()
-                        if errors:
-                            raise errors[0]
-                        if confirm:
-                            self.assertIn("未应用：此 MOD 需要 friends.core 版本 2", ui.status.get())
-                            self.assertNotIn("未安装", ui.status.get())
-                        self.assertEqual(earlier, ui._draft_selection())
-                        self.assertEqual({path: path.read_bytes() for path in library.iterdir()}, snapshot)
-                        self.assertEqual(self.parent.read_bytes(), self.original)
-                        self.assertFalse(self.child.exists())
-                        launch.assert_not_called()
+            drive(lambda dialog: dialog.ok())
+            self.assertIn("未应用：此 MOD 需要 friends.core 版本 2", ui.status.get())
+            # The narrower installed Creator importer is not widened: these support data
+            # archives must already be in the opted-in library via the generic importer.
+            with self.assertRaisesRegex(ValueError, "Assembly selection"):
+                import_assembly_mod(both[0], library)
+            wrong = import_package(old, library)
+            nested_record = import_package(nested, library)
+            drive(lambda dialog: dialog.ok())
+            self.assertIn("不支持嵌套依赖", ui.status.get())
+            for record, reason in ((wrong, "必须为"), (nested_record, "嵌套依赖")):
+                with self.assertRaisesRegex(ValueError, reason):
+                    apply_imported_choice(library, mod_id=main_pin.mod_id, version=main_pin.version,
+                                          sha256=main_pin.sha256, draft=earlier, dependency=ImportedChoice(
+                                              record["id"], record["version"], record["sha256"]))
+            compatible = import_package(both[0], library)
+            digests.append(compatible["sha256"])
+            drive(lambda dialog: dialog.ok(), try_support(digests[0], cancel=True))
+            digests.append(import_package(both[1], library)["sha256"])
+            snapshot = {path: path.read_bytes() for path in library.iterdir()}
+            drive(lambda dialog: dialog.ok(), try_support(digests[1], cancel=True))
+            for pin in (main_pin.sha256, digests[1]):
+                path = manifest_for(pin)
+                drive(lambda dialog: dialog.ok(), try_support(digests[1], tamper=path))
+                self.assertIn("未应用本地 MOD", ui.status.get())
+                self.assertEqual(ui._draft_selection(), earlier)
+                path.write_bytes(snapshot[path])
+            drive(lambda dialog: dialog.ok(), try_support(digests[1]))
+            self.assertEqual(ui._draft_selection(), {**earlier, "fog": None})
+            self.assertEqual({path: path.read_bytes() for path in library.iterdir()}, snapshot)
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            self.assertFalse(self.child.exists())
+            launch.assert_not_called()
 
         # The existing general profile path can still validate explicitly chosen dependency bytes.
         pins = {
