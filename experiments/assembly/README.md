@@ -53,3 +53,12 @@ python -m unittest discover -s experiments/assembly/tools -p test_compose_runtim
 `components.json` 识别本地提供者与能力；两个 `composition*.json` 选定实现。地图拥有区块格和阻挡数据；单位模块拥有坐标、选择和移动；寻路只读输入并返回步序；迷雾只返回可见格；存档只管隔离路径上的坐标快照。场景处理输入和绘制，再组合这些结果。清单只加载项目中已知本地脚本，不下载并执行代码。矩形地图和整数格约定仅供本次实验，不是通用标准。
 
 第三方适配资料与许可：[GridSearch](upstream/GridSearch.md) · [MIT 许可证](upstream/GridSearch-LICENSE.txt)。外部模块保持出处，演示不要求安装 Python 或 NumPy。
+
+可选的 `shadow_fog` 保持默认三格半径，但不再看穿墙。它不会替换默认的 `simple_fog`。从仓库根目录生成一个独立配置，按原有 `--composition` 启动方式试玩，例如：
+
+```
+python experiments/assembly/tools/compose_demo.py derive --fog shadow_fog --output /absolute/path/to/shadow-field.json
+godot --path experiments/assembly -- --composition "/absolute/path/to/shadow-field.json"
+```
+
+按 F 关闭再开启迷雾时，会恢复此局所选的视野提供者。代码来源和 CC0 声明见 [Symmetric Shadowcasting](upstream/SymmetricShadowcasting.md)。

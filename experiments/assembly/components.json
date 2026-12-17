@@ -6,6 +6,7 @@
     "grid_astar": {"capability": "routes.cardinal", "contract": 1, "script": "path_grid.gd"},
     "external": {"capability": "routes.cardinal", "contract": 1, "script": "path_external.gd"},
     "simple_fog": {"capability": "vision.tiles", "contract": 1, "script": "fog_basic.gd"},
+    "shadow_fog": {"capability": "vision.tiles", "contract": 1, "script": "fog_shadow.gd"},
     "local_json": {"capability": "snapshot.unit_tiles", "contract": 1, "script": "save_json.gd"}
   }
 }

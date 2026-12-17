@@ -70,11 +70,18 @@ jobs:
           $choice = Get-Content (Join-Path $project 'composition-alt.json') -Raw | ConvertFrom-Json
           $choice.fog = 'simple_fog'
           $choice | ConvertTo-Json | Set-Content -LiteralPath $custom -Encoding utf8
-          foreach ($mode in @('default', 'alternate', 'custom')) {
+          $shadow = Join-Path $env:RUNNER_TEMP 'mira shadow field.json'
+          $choice.fog = 'shadow_fog'
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $shadow -Encoding utf8
+          $env:MIRA_EXPECT_FOG = 'shadow'
+          & $env:GODOT --headless --path $project --script res://fog_shadow_test.gd -- --composition $shadow
+          if ($LASTEXITCODE -ne 0) { throw 'Wall occlusion test failed.' }
+          foreach ($mode in @('default', 'alternate', 'custom', 'shadow')) {
             $log = Join-Path $env:RUNNER_TEMP "mira-assembly-$mode.log"
             $args = @('--headless', '--log-file', ('"' + $log + '"'), '--', '--smoke')
             if ($mode -eq 'alternate') { $args += '--alternate' }
             if ($mode -eq 'custom') { $args += @('--composition', ('"' + $custom + '"')) }
+            if ($mode -eq 'shadow') { $args += @('--composition', ('"' + $shadow + '"')) }
             $process = Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $dist -PassThru
             if (-not $process.WaitForExit(30000)) {
               Stop-Process -Id $process.Id -Force
@@ -86,6 +93,7 @@ jobs:
               'default' { 'provider=grid_astar fog=true' }
               'alternate' { 'provider=external fog=false' }
               'custom' { 'provider=external fog=true' }
+              'shadow' { 'provider=external fog=true' }
             }
             if (-not (Select-String -LiteralPath $log -Pattern "MIRA_ASSEMBLY_SMOKE $expected" -SimpleMatch -Quiet)) {
               throw "Exported sample was not assembled as requested ($mode)."

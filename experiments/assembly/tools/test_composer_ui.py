@@ -26,7 +26,7 @@ class ComposerTest(unittest.TestCase):
         value, routes, fog = inspect(self.parent)
         self.assertEqual(value, json.loads(self.original))
         self.assertEqual(routes, ("external", "grid_astar"))
-        self.assertEqual(fog, ("simple_fog", NO_FOG))
+        self.assertEqual(fog, ("shadow_fog", "simple_fog", NO_FOG))
         error = save_selection(self.parent, self.child, "simple_fog", NO_FOG)
         self.assertIn("expected routes.cardinal contract 1", error)
         self.assertFalse(self.child.exists())
