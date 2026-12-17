@@ -4,7 +4,6 @@ The source Tk layout only supplies button coordinates. The actual windows and
 file dialog belong to the installed binaries. No Tk .invoke() or headless game.
 """
 import ctypes
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -25,6 +24,19 @@ user.GetWindowThreadProcessId.argtypes = (W.HWND, ctypes.POINTER(W.DWORD))
 user.ClientToScreen.argtypes = (W.HWND, ctypes.POINTER(W.POINT))
 user.IsWindowVisible.argtypes = (W.HWND,)
 user.PostMessageW.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+user.GetWindowRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+user.IsChild.argtypes = (W.HWND, W.HWND)
+
+
+class GuiThreadInfo(ctypes.Structure):
+    _fields_ = [
+        ("size", W.DWORD), ("flags", W.DWORD), ("active", W.HWND), ("focus", W.HWND),
+        ("capture", W.HWND), ("menu_owner", W.HWND), ("move_size", W.HWND),
+        ("caret", W.HWND), ("caret_rect", W.RECT),
+    ]
+
+
+user.GetGUIThreadInfo.argtypes = (W.DWORD, ctypes.POINTER(GuiThreadInfo))
 kernel.OpenProcess.argtypes = (W.DWORD, W.BOOL, W.DWORD)
 kernel.OpenProcess.restype = W.HANDLE
 kernel.CloseHandle.argtypes = (W.HANDLE,)
@@ -90,10 +102,38 @@ def key(value, up=False):
     user.keybd_event(value, 0, 2 if up else 0, 0)
 
 
-def fill_save_dialog(dialog, path):
+def keypress(value):
+    key(value)
+    key(value, True)
+
+
+def open_by_keyboard(handle, offset):
+    user.SetForegroundWindow(handle)
+    wait_for(lambda: user.GetForegroundWindow() == handle, "launcher keyboard foreground", timeout=4)
+    target = W.POINT(*offset)
+    if not user.ClientToScreen(handle, ctypes.byref(target)):
+        return False
+    for _ in range(8):
+        if user.GetForegroundWindow() != handle:
+            return False
+        keypress(0x09)  # Tab
+        time.sleep(0.12)
+        info = GuiThreadInfo(size=ctypes.sizeof(GuiThreadInfo))
+        bounds = W.RECT()
+        if (user.GetGUIThreadInfo(0, ctypes.byref(info)) and info.focus
+                and user.IsChild(handle, info.focus) and user.IsWindowVisible(info.focus)
+                and user.GetWindowRect(info.focus, ctypes.byref(bounds))
+                and abs((bounds.left + bounds.right) // 2 - target.x) <= 8
+                and abs((bounds.top + bounds.bottom) // 2 - target.y) <= 8):
+            keypress(0x20)  # Space, without a pointer click.
+            return True
+    return False
+
+
+def fill_path_dialog(dialog, path):
     user.SetForegroundWindow(dialog)
     wait_for(lambda: user.GetForegroundWindow() == dialog, "save dialog foreground", timeout=4)
-    # In the native save dialog the initial filename is selected. Use HOME,
+    # In the open/save dialog the filename field starts focused. Use HOME,
     # SHIFT+END first so the full path replaces any selection variation.
     key(0x24)
     key(0x24, True)
@@ -125,6 +165,7 @@ def main():
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
     from composer_ui import Composer
+    from creator_work_fixture import create_source, prepare_recipient, recipient_loaded
     import tkinter as tk
 
     install, work = map(lambda name: Path(name).resolve(), sys.argv[1:3])
@@ -134,6 +175,7 @@ def main():
     launcher_title = "MIRA · 应用库"
     creator_title = "MIRA · 组装实验"
     player_title = "MIRA Assembly Field"
+    source = create_source(work)
     rows = load_catalog(repo / "fixtures/preview")
     standard, *_ = make_window(rows)
     if standard.winfo_children()[0].winfo_name() == "preview_destination":
@@ -169,24 +211,42 @@ def main():
     root = tk.Tk()
     layout = Composer(root, paired_root=creator.parent / "_internal")
     sample_offset = button_offset(root, layout.sample_button)
+    open_package_offset = button_offset(root, layout.open_button)
+    # Source Tk only calibrates geometry for the loaded/edited state; the
+    # installed Composer still has to open, edit and save its own package.
+    if not layout._open_package(source.package):
+        raise RuntimeError("Unable to calibrate the sender package layout")
+    fog_x, fog_y = button_offset(root, layout.fog)
+    fog_offset = (fog_x + layout.fog.winfo_width() // 2 - 6, fog_y)
+    layout.fog.current(len(layout.fog["values"]) - 1)
+    layout._preview()
     save_offset = button_offset(root, layout.save_button)
-    play_offset = button_offset(root, layout.play_button)
     root.destroy()
 
-    destination = work / "launcher-gui-choice.json"
+    destination = work / "B.mira-assembly.zip"
     profile = work / "creator-profile"
+    temp = work / "creator-temp"
     profile.mkdir()
-    process = subprocess.Popen([str(launcher)], cwd=install,
-                               env={**os.environ, "APPDATA": str(profile), "LOCALAPPDATA": str(profile)})
+    temp.mkdir()
+
+    def isolated(profile, temp):
+        return {**os.environ, "APPDATA": str(profile), "LOCALAPPDATA": str(profile),
+                "TEMP": str(temp), "TMP": str(temp)}
+
+    process = subprocess.Popen([str(launcher)], cwd=install, env=isolated(profile, temp))
+    recipient = None
     try:
         main_window = wait_for(lambda: window(launcher_title), "installed launcher window")
         if process_path(main_window) != launcher or window(creator_title) or window(player_title):
             raise RuntimeError("Unexpected launcher identity or implicit launch")
-        click(main_window, open_offset, "launcher first-run destination button")
-        composer_window = wait_for(lambda: window(creator_title), "installed Composer after launcher click")
+        keyboard = open_by_keyboard(main_window, open_offset)
+        if not keyboard:
+            click(main_window, open_offset, "launcher first-run destination button")
+        composer_window = wait_for(lambda: window(creator_title), "installed Composer after launcher action")
         if process_path(composer_window) != creator or window(player_title):
             raise RuntimeError("Unexpected Composer identity or implicit game launch")
-        print("MIRA_GUI creator=installed visible_pointer_click=passed", flush=True)
+        action = "keyboard_tab_space=passed" if keyboard else "visible_pointer_click=passed keyboard=not_proven"
+        print(f"MIRA_GUI creator=installed {action}", flush=True)
         def sample_window():
             if window("另存新组合"):
                 raise RuntimeError("Try sample opened the native Save As dialog")
@@ -204,21 +264,44 @@ def main():
             raise RuntimeError("Try sample created a composition or profile JSON")
         print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
 
-        click(composer_window, save_offset, "Composer save button")
-        dialog = wait_for(lambda: window("另存新组合"), "native save dialog")
-        fill_save_dialog(dialog, destination)
-        wait_for(destination.is_file, "visible native save")
-        if json.loads(destination.read_text(encoding="utf-8")).get("schema") not in (1, 2):
-            raise RuntimeError("Invalid saved local composition")
-        click(composer_window, play_offset, "Composer play button")
-        game_window = wait_for(lambda: window(player_title), "installed game after Composer click")
-        if process_path(game_window) != player:
-            raise RuntimeError("Unexpected runtime executable identity")
-        print("MIRA_GUI player=installed visible_pointer_click=passed", flush=True)
+        click(composer_window, open_package_offset, "Composer open work button")
+        opener = wait_for(lambda: window("打开组合或作品包"), "sender native Open dialog")
+        fill_path_dialog(opener, source.package)
+        wait_for(lambda: next(temp.glob("mira-assembly-work-*/work/composition.json"), None),
+                 "installed sender imports controlled A")
+        wait_for(lambda: not window("打开组合或作品包"), "sender Open dialog closes")
+        print("MIRA_GUI sender=installed source_package_open=passed", flush=True)
+
+        click(composer_window, fog_offset, "Composer fog drop-down")
+        keypress(0x23)  # End: the last menu value is 关闭迷雾.
+        keypress(0x0D)
+        click(composer_window, save_offset, "Composer save derived work button")
+        saver = wait_for(lambda: window("另存作品包"), "sender native package Save As dialog")
+        fill_path_dialog(saver, destination)
+        wait_for(destination.is_file, "new B package written by installed Composer")
+        wait_for(lambda: not window("另存作品包"), "sender Save As dialog closes")
+        handoff = prepare_recipient(source, destination, work)
+        print("MIRA_GUI derived=installed changed_fog=passed parent_fingerprint=passed", flush=True)
+
+        if not user.PostMessageW(composer_window, 0x0010, 0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not window(creator_title), "sender Composer closes")
+        recipient = subprocess.Popen([str(creator)], cwd=handoff.package.parent,
+                                     env=isolated(handoff.profile, handoff.temp))
+        cold = wait_for(lambda: window(creator_title), "cold recipient Composer window")
+        if process_path(cold) != creator:
+            raise RuntimeError("Unexpected recipient executable identity")
+        click(cold, open_package_offset, "cold recipient opens single work file")
+        opener = wait_for(lambda: window("打开组合或作品包"), "recipient native Open dialog")
+        fill_path_dialog(opener, handoff.package)
+        wait_for(lambda: recipient_loaded(handoff), "recipient imports exact B alone")
+        print("MIRA_GUI recipient=installed cold_single_package_open=passed", flush=True)
     finally:
         # This is an isolated disposable runner and the PID is only ours.
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        for owned in (recipient, process):
+            if owned is not None and owned.poll() is None:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(owned.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 if __name__ == "__main__":
