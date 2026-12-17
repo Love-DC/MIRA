@@ -108,6 +108,31 @@ jobs:
           }
           & $env:GODOT --headless --path $project --script res://terrain_variant_test.gd -- --composition $canal
           if ($LASTEXITCODE -ne 0) { throw 'Canal route acceptance failed.' }
+      - name: Complete the Canal Relay objective through actual scene input
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          $work = Join-Path $env:RUNNER_TEMP "mira-relay-$([guid]::NewGuid())"
+          New-Item -ItemType Directory $work | Out-Null
+          $env:APPDATA = $work
+          $first = Join-Path $work 'canal A & simple fog.json'
+          $second = Join-Path $work 'canal B & shadow fog.json'
+          $choice = Get-Content -LiteralPath (Join-Path $project 'composition.json') -Raw | ConvertFrom-Json
+          $choice.terrain = 'canal_crossings'
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $first -Encoding utf8
+          $choice.routes = 'external'
+          $choice.fog = 'shadow_fog'
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $second -Encoding utf8
+          & $env:GODOT --headless --path $project --script res://canal_relay_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Default map training objective check failed.' }
+          foreach ($map in @($first, $second)) {
+            & $env:GODOT --headless --path $project --script res://canal_relay_test.gd -- --composition $map
+            if ($LASTEXITCODE -ne 0) { throw "Canal Relay input test failed: $map" }
+          }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

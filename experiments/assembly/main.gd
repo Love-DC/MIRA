@@ -3,6 +3,7 @@ extends Node2D
 
 const ORIGIN := Vector2(24, 64)
 const CELL := 24
+const CANAL_RELAY := preload("res://canal_relay.gd")
 const SNAPSHOT_NAMESPACE := "user://mira-assembly/selection-v1-"
 
 const MAX_SELECTION_BYTES := 16 * 1024
@@ -32,6 +33,7 @@ var _elapsed := 0.0
 var _status := "Drag a box around both scouts, then right-click an open tile."
 var _failure := ""
 var _target := Vector2i(-1, -1)
+var _relay_active := false
 
 func _read_object(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -135,6 +137,7 @@ func _ready() -> void:
 	# The snapshot provider limits stems to 48 characters.
 	_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
+	_relay_active = _manifest["terrain"] == "canal_crossings"
 	# Assemble terrain from identified chunks; providers own blocked cells.
 	var bounds: Vector2i = _terrain.get("bounds")
 	var last_chunk: Vector2i = _terrain.call("chunk_of", bounds - Vector2i.ONE)
@@ -303,6 +306,28 @@ func _load() -> void:
 	_update_vision()
 	_status = "Checkpoint restored."
 
+func relay_feedback() -> String:
+	if not _relay_active:
+		return ""
+	return CANAL_RELAY.feedback(CANAL_RELAY.occupied_tiles(unit_cells()))
+
+
+func _draw_relay(font: Font, cells: Array[Vector2i]) -> void:
+	var count := CANAL_RELAY.occupied_tiles(cells)
+	var complete := count >= CANAL_RELAY.SCOUTS_REQUIRED
+	var color := Color("#acecc2") if complete else Color("#ffcf69")
+	var outline := Rect2(ORIGIN + Vector2(CANAL_RELAY.ZONE.position) * CELL,
+		Vector2(CANAL_RELAY.ZONE.size) * CELL)
+	# Fixed visible map marker, not a source of fog-of-war vision.
+	draw_rect(outline, color, false, 2.0)
+	draw_arc(tile_center(CANAL_RELAY.BEACON), 10.0, 0.0, TAU, 24, color, 2.0, true)
+	draw_string(font, Vector2(810, 485), "CANAL RELAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
+	draw_string(font, Vector2(810, 508), "Bring both scouts", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+	draw_string(font, Vector2(810, 527), "to the marked relay.", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
+	draw_string(font, Vector2(810, 551), CANAL_RELAY.feedback(count),
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
+
+
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	draw_string(font, Vector2(24, 33), "MIRA / ASSEMBLY FIELD", HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color("#e8f7fa"))
@@ -325,6 +350,8 @@ func _draw() -> void:
 		if cell.y % 8 == 0:
 			draw_line(point, point + Vector2(CELL,0), Color("#58767b"), 1.0)
 	var cells := unit_cells()
+	if _relay_active:
+		_draw_relay(font, cells)
 	var selection: Array = _orders.get("selected")
 	for i in range(cells.size()):
 		var center := tile_center(cells[i])
