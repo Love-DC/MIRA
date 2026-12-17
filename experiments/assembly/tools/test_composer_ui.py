@@ -1112,6 +1112,74 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(intake.read_bytes(), before)
         self.assertFalse(self.child.exists())
 
+    def test_explicit_draft_preview_is_volatile_for_paired_and_source_engines(self):
+        from unittest.mock import Mock
+        from scout_names import read_optional
+
+        bundle, _player = self.make_paired_player()
+        for paired in (True, False):
+            with self.subTest(paired=paired):
+                root, ui = self.make_window(paired_root=bundle if paired else None,
+                                            godot=None if paired else self.engine)
+                root.geometry("481x439")
+                ui.fog.set(NO_FOG)
+                ui.routes.set("external")
+                ui.routes.event_generate("<<ComboboxSelected>>")
+                with patch("composer_ui.ScoutNameDialog") as names_dialog:
+                    names_dialog.return_value.result = ("河风", "砾光")
+                    ui.names_button.invoke()
+                root.update()
+                self.assertTrue(ui.draft_play_button.winfo_viewable())
+                self.assertLessEqual(ui.draft_play_button.winfo_rooty() - root.winfo_rooty()
+                                     + ui.draft_play_button.winfo_height(), root.winfo_height())
+                self.assertTrue(ui.play_button.instate(["disabled"]))
+                expected = ui._draft_selection()
+                processes = [Mock(), Mock()]
+                for process in processes:
+                    process.poll.return_value = None
+                with patch("composer_ui.subprocess.Popen", side_effect=processes) as launch, \
+                        patch("composer_ui.filedialog.asksaveasfilename") as save_picker:
+                    launch.assert_not_called()
+                    ui.draft_play_button.invoke()
+                    args = launch.call_args.args[0]
+                    self.assertEqual(args[-4], "--")
+                    self.assertEqual(args[-3], "--composition")
+                    self.assertEqual(args[-1], "--draft-preview")
+                    selection = Path(args[-2])
+                    self.assertEqual(json.loads(selection.read_bytes()), expected)
+                    self.assertEqual(read_optional(selection), ("河风", "砾光"))
+                    self.assertEqual(ui._draft_selection(), expected)
+                    self.assertTrue(ui.play_button.instate(["disabled"]))
+                    self.assertEqual(self.parent.read_bytes(), self.original)
+                    self.assertFalse(self.child.exists())
+                    self.assertIsNone(ui.saved_preview)
+                    ui.draft_play_button.invoke()
+                    launch.assert_called_once()
+                    save_picker.assert_not_called()
+                    # Only remove known files; preserve anything we did not place.
+                    foreign = selection.parent / "leave-me.txt"
+                    foreign.write_text("not an owned receipt", encoding="utf-8")
+                    processes[0].poll.return_value = 0
+                    ui._collect_draft_session(processes[0], selection)
+                    self.assertFalse(selection.exists())
+                    self.assertIsNone(ui._draft_session)
+                    self.assertIsNone(ui._draft_timer)
+                    self.assertEqual(foreign.read_text(encoding="utf-8"), "not an owned receipt")
+                    foreign.unlink()
+                    foreign.parent.rmdir()
+                    foreign.parent.parent.rmdir()
+                    # Closing Creator while its second draft window is running only
+                    # terminates that draft child and removes the owned temporary files.
+                    ui.draft_play_button.invoke()
+                    remaining = Path(launch.call_args.args[0][-2])
+                    self.assertTrue(remaining.is_file())
+                    ui.destroy()
+                    processes[0].terminate.assert_not_called()
+                    processes[1].terminate.assert_called_once()
+                    self.assertIsNone(ui._draft_timer)
+                    self.assertFalse(remaining.exists())
+                    self.assertFalse(remaining.parent.parent.exists())
+
     def test_fixed_sample_starts_without_dialog_or_editing_the_current_work(self):
         bundle, engine = self.make_paired_player()
         root, ui = self.make_window(paired_root=bundle)
