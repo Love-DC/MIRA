@@ -172,6 +172,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'JSON-only composition handoff failed.' }
           python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k relay_sites -v
           if ($LASTEXITCODE -ne 0) { throw 'Fixed relay schema acceptance or rejection is incorrect.' }
+          python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k name_attachment -v
+          if ($LASTEXITCODE -ne 0) { throw 'Scout-name attachment changed the scene or accepted a path.' }
       - name: Verify source-only scout names preserve the real scene behavior
         shell: pwsh
         timeout-minutes: 3

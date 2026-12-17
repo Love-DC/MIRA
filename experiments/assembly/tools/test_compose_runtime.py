@@ -152,6 +152,34 @@ class CompositionRuntimeTest(unittest.TestCase):
                 self.selection.write_text(json.dumps(invalid), encoding="utf-8")
                 self.check_rejected(self.smoke("--composition", self.selection), message)
 
+    def test_name_attachment_does_not_change_scene_or_authorize_paths(self):
+        self.selection.write_text(json.dumps(self.base), encoding="utf-8")
+        original = self.selection.read_bytes()
+        initial = self.smoke("--composition", self.selection)
+        self.check_plays(initial, "grid_astar", "true")
+        sidecar = self.selection.with_name(self.selection.name + ".names.json")
+        sidecar.write_text(json.dumps({"scout_names": ["河风", "砾光"]}, ensure_ascii=False), encoding="utf-8")
+        named = self.smoke("--composition", self.selection)
+        self.check_plays(named, "grid_astar", "true")
+        self.assertIn("MIRA_ASSEMBLY_SCOUT_NAMES count=2", named.stdout)
+
+        def behavior(out):
+            return next(line for line in out.stdout.splitlines() if "MIRA_ASSEMBLY_SMOKE provider=" in line)
+
+        self.assertEqual(behavior(initial), behavior(named))
+        for invalid in (
+            {"scout_names": ["../secret", "砾光"]},
+            {"scout_names": ["河风", "砾光"], "script": "res://whatever.gd"},
+            {"scout_names": ["任" * 100, "砾光"]},
+        ):
+            with self.subTest(invalid=invalid):
+                sidecar.write_text(json.dumps(invalid), encoding="utf-8")
+                rejected = self.smoke("--composition", self.selection)
+                self.check_plays(rejected, "grid_astar", "true")
+                self.assertEqual(behavior(initial), behavior(rejected))
+                self.assertNotIn("MIRA_ASSEMBLY_SCOUT_NAMES count=", rejected.stdout)
+        self.assertEqual(self.selection.read_bytes(), original)
+
     def test_missing_directory_and_conflicting_argument_are_refused(self):
         self.check_rejected(self.smoke("--composition", self.selection), "file not found")
         self.selection.mkdir()

@@ -7,9 +7,10 @@ import os
 from pathlib import Path
 import subprocess
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, simpledialog, ttk
 
 import compose_demo as compose
+import scout_names
 
 
 NO_FOG = "关闭迷雾"
@@ -52,13 +53,13 @@ def save_selection(parent, destination, routes, fog, catalog=CATALOG, *, terrain
     return None if code == 0 else error.getvalue().strip().removeprefix("compose_demo: ")
 
 
-def save_new_selection(destination, value, catalog=CATALOG):
+def save_new_selection(destination, value, catalog=CATALOG, *, names=()):
     """Validate a parentless selection and write it only to a new file."""
     try:
         inspect_selection(value, catalog)
-        compose._write_selection(destination, value)
-    except FileExistsError:
-        return f"output already exists: {destination}; choose a new file"
+        scout_names.write_pair(destination, value, names)
+    except FileExistsError as exc:
+        return f"output already exists: {exc.filename or destination}; choose a new file"
     except (OSError, ValueError) as exc:
         return str(exc)
     return None
@@ -89,6 +90,49 @@ def preview_args(engine, selection, expected, *, paired_root=None):
     return [str(engine), *project, "--", "--composition", str(selection)]
 
 
+def load_display_names(path):
+    try:
+        return scout_names.read_optional(path), False
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        return (), True
+
+
+class ScoutNameDialog(simpledialog.Dialog):
+    def __init__(self, parent, names):
+        self.initial = names or ("", "")
+        super().__init__(parent, title="侦察员姓名")
+
+    def body(self, master):
+        self.entries = []
+        for index, text in enumerate(self.initial):
+            ttk.Label(master, text=f"侦察员 {index + 1}").grid(row=index, column=0, sticky="w", padx=8)
+            entry = ttk.Entry(master, width=24)
+            entry.grid(row=index, column=1, padx=8, pady=4)
+            entry.insert(0, text)
+            self.entries.append(entry)
+        self.error = tk.StringVar()
+        ttk.Label(master, text="只改显示。两个都留空可清除姓名。").grid(row=2, columnspan=2, sticky="w", padx=8)
+        ttk.Label(master, textvariable=self.error, wraplength=275).grid(row=3, columnspan=2, sticky="w", padx=8)
+        return self.entries[0]
+
+    def buttonbox(self):
+        box = ttk.Frame(self)
+        ttk.Button(box, text="确定", command=self.ok).pack(side="left", padx=5, pady=5)
+        ttk.Button(box, text="取消", command=self.cancel).pack(side="left", padx=5, pady=5)
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+        box.pack()
+
+    def validate(self):
+        values = tuple(entry.get() for entry in self.entries)
+        try:
+            self.result = scout_names.validate(values) if any(values) else ()
+        except ValueError as exc:
+            self.error.set(str(exc))
+            return False
+        return True
+
+
 class Composer(ttk.Frame):
     def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None):
         super().__init__(master, padding=16)
@@ -103,6 +147,8 @@ class Composer(ttk.Frame):
         self.paired_root = paired_root if preview_available else None
         self.preview_configured = self.godot is not None or self.paired_root is not None
         self.saved_preview = None
+        self.saved_names = ()
+        self.scout_names = ()
         self.preview_process = None
         self.parent_label = tk.StringVar()
         self.preview = tk.StringVar()
@@ -119,6 +165,8 @@ class Composer(ttk.Frame):
         self.new_button.pack(side="left", padx=(0, 5))
         self.open_button = ttk.Button(entry, text="打开已有组合…", command=self._open)
         self.open_button.pack(side="left")
+        self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
+        self.names_button.pack(side="left", padx=(5, 0))
         ttk.Label(self, textvariable=self.parent_label, wraplength=430).grid(
             row=2, column=1, sticky="w", padx=(10, 0))
 
@@ -192,18 +240,24 @@ class Composer(ttk.Frame):
         except (OSError, ValueError) as exc:
             self.status.set(f"未打开组合：{exc}")
             return
-        self._show_selection(selection, path, f"{'已有组合' if opened else '默认模板'} · {path.name}")
+        names, invalid_names = load_display_names(path)
+        self._show_selection(selection, path, f"{'已有组合' if opened else '默认模板'} · {path.name}",
+                             names=names)
         if opened:
             if self.preview_configured:
                 self.saved_preview = (path, self.parent_value)
+                self.saved_names = names
                 self.play_button.state(["!disabled"])
-                self.status.set("已打开原件，可以直接试玩，或修改后另存。")
+                self.status.set("姓名附件无效，试玩将忽略它；原件未改。"
+                                if invalid_names else "已打开原件，可以直接试玩，或修改后另存。")
             else:
-                self.status.set("已打开原件。改动后请另存，原件不会修改。")
+                self.status.set("姓名附件无效；改动后另存不会复制该附件。"
+                                if invalid_names else "已打开原件。改动后请另存，原件不会修改。")
 
-    def _show_selection(self, selection, path, label):
+    def _show_selection(self, selection, path, label, *, names=()):
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
+        self.scout_names = names
         self.parent_label.set(label)
         self.save_button.configure(text="保存新组合…" if path is None else "另存为新组合…")
         self._terrain_ids = terrain
@@ -218,8 +272,19 @@ class Composer(ttk.Frame):
         self.status.set("")
         self.save_button.state(["!disabled"])
 
+    def _edit_names(self):
+        if self.parent_value is None:
+            return
+        dialog = ScoutNameDialog(self, self.scout_names)
+        if dialog.result is None or dialog.result == self.scout_names:
+            return
+        self.scout_names = dialog.result
+        self._preview()
+        self.status.set("姓名只改显示。保存新文件后可试玩。")
+
     def _clear_play_selection(self):
         self.saved_preview = None
+        self.saved_names = ()
         self.play_button.state(["disabled"])
 
     def _terrain_id(self):
@@ -245,6 +310,7 @@ class Composer(ttk.Frame):
                 f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
                 f"新组合：地图 {self.terrain.get()}、寻路 {self.routes.get()}、迷雾 {self.fog.get()}"
                 + (f"\n中继站：{self.relay_site.get()}" if has_relay else "")
+                + (f"\n姓名：{' / '.join(self.scout_names)}" if self.scout_names else "")
             )
 
     def _save(self):
@@ -287,16 +353,13 @@ class Composer(ttk.Frame):
             self.parent_value, terrain=terrain, routes=routes,
             fog="none" if fog == NO_FOG else fog, relay_site=relay_site,
         )
-        if self.parent_path is None:
-            error = save_new_selection(destination, next_value)
-        else:
-            error = save_selection(self.parent_path, destination, routes, fog, terrain=terrain,
-                                   relay_site=relay_site)
+        error = save_new_selection(destination, next_value, names=self.scout_names)
         if error:
             self.status.set(f"未保存：{error}")
         else:
             self.status.set(f"新组合已保存：{destination.name}。未启动游戏。")
             self.saved_preview = (destination, next_value)
+            self.saved_names = self.scout_names
             if self.preview_configured:
                 self.play_button.state(["!disabled"])
 
@@ -307,6 +370,9 @@ class Composer(ttk.Frame):
             self.status.set("试玩已在运行。关闭该窗口后再启动另一个组合。")
             return
         try:
+            current_names, _invalid = load_display_names(self.saved_preview[0])
+            if current_names != self.saved_names:
+                raise ValueError("姓名附件已变化，请重新打开或另存后再试玩。")
             args = preview_args(self.godot, *self.saved_preview, paired_root=self.paired_root)
             self.preview_process = subprocess.Popen(
                 args, cwd=Path(args[0]).parent if self.paired_root else compose.DEMO, shell=False,
