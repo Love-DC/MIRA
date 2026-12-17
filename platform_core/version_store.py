@@ -63,6 +63,11 @@ def _verify(path, release):
     require(_stream(path) == (release.size, release.sha256), "制品在校验后发生变化")
 
 
+def activation_identity(state):
+    """The ledger records shown before an explicit installation."""
+    return state["current"], state["previous"], state["highest"]
+
+
 class VersionStore:
     """One cooperating writer; a crashed writer leaves a lock for recovery."""
     def __init__(self, home: Path, app_id: str, channel: str, *, create: bool = True):
@@ -130,7 +135,8 @@ class VersionStore:
             require((await result if isawaitable(result) else result) is True, "候选版本未通过校验或健康检查")
             _verify(path, record)
 
-    async def activate(self, release: StagedRelease, *, validate, health, publication=None):
+    async def activate(self, release: StagedRelease, *, validate, health, publication=None,
+                       expected_state=None):
         """Publish an optional verified install tree under the same writer lock.
 
         The caller's context manager must remove its published tree if pointer
@@ -141,6 +147,8 @@ class VersionStore:
         require(type(release.sequence) is int and 1 <= release.sequence <= MAX_SEQUENCE, "无效的发行序号")
         with self._writer():
             old = self.state()
+            if expected_state is not None:
+                require(activation_identity(old) == expected_state, "显示的安装状态已经变更")
             require(release.sequence > old["highest"], "已检查过该发行序号或发现旧版本")
             with TemporaryDirectory(dir=self.home, prefix=".stage-", ignore_cleanup_errors=True) as temp:
                 scratch = Path(temp)
@@ -162,6 +170,8 @@ class VersionStore:
                             os.replace(path, destination)
                             created = True
                             _verify(destination, record)
+                        if expected_state is not None:
+                            require(self.state() == old, "安装验证期间活动版本记录发生变化")
                         self._commit(record, old["current"], record.sequence, scratch)
                     except BaseException:
                         if created:

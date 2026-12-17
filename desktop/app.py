@@ -1,6 +1,8 @@
 """独立平台桌面目录预览。此入口不安装或执行未获信任的制品。"""
 import argparse
 from contextlib import contextmanager
+from queue import Empty, SimpleQueue
+from threading import Thread
 from tempfile import TemporaryDirectory
 import json
 from pathlib import Path
@@ -149,6 +151,10 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
     rollback_button = None
     rollback_shown = None
+    install_shown = None
+    installing = None
+    install_notice = None
+    install_responses = SimpleQueue() if local_windows_test_launch is not None else None
     if local_windows_test_launch is not None:
         rollback_button = ttk.Button(buttons, text="回退已批准版本", state="disabled",
                                      name="rollback_approved_test")
@@ -187,6 +193,54 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
+    def poll_install():
+        nonlocal installing, install_notice, local_windows_test_launch
+        try:
+            target, updated, notice = install_responses.get_nowait()
+        except Empty:
+            root.after(100, poll_install)
+            return
+        installing = None
+        install_notice = (target, notice)
+        if updated is not None:
+            local_windows_test_launch = updated
+        picked = listing.curselection()
+        if picked and (rows[picked[0]]["app_id"], rows[picked[0]]["channel"]) == target:
+            refresh()
+
+    def install_selected_test():
+        nonlocal installing, install_notice
+        picked = listing.curselection()
+        if installing is not None or install_shown is None or not picked:
+            return
+        from asyncio import run
+        from tuf.api.exceptions import DownloadError, RepositoryError
+
+        host = local_windows_test_launch
+        offer = install_shown
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+        target = row["app_id"], row["channel"]
+        installing = target
+        install_notice = None
+
+        def worker():
+            try:
+                updated = run(host.install(row, offer))
+            except (DownloadError, OSError, RepositoryError, RuntimeError, ValueError):
+                install_responses.put((target, None, "此次安装未确认完成，请查看当前版本。未自动启动。"))
+            else:
+                install_responses.put((target, updated, "已安装批准版本，未启动。"))
+
+        refresh()
+        try:
+            Thread(target=worker, daemon=True).start()
+        except RuntimeError:
+            installing = None
+            install_notice = (target, "未能开始安装，未切换版本。")
+            refresh()
+            return
+        root.after(100, poll_install)
+
     def launch_selected_test():
         picked = listing.curselection()
         if local_windows_test_launch is None or not picked:
@@ -215,15 +269,22 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         refresh()
 
     def refresh(_=None):
-        nonlocal help_open, rollback_shown
+        nonlocal help_open, rollback_shown, install_shown
         help_open = False
         help_button.configure(text="预览说明")
         picked = listing.curselection()
         if local_windows_test_launch is not None:
-            enabled = bool(picked) and local_windows_test_launch.available(rows[picked[0]])
+            selected = rows[picked[0]] if picked else None
+            identity = (selected["app_id"], selected["channel"]) if selected else None
+            busy_here = installing is not None and installing == identity
+            install_shown = local_windows_test_launch.install_candidate(selected) if selected and not busy_here else None
+            actions[0].configure(text="安装已批准版本" if install_shown is not None else "安装",
+                                 command=install_selected_test,
+                                 state="normal" if install_shown is not None else "disabled")
+            enabled = bool(selected) and not busy_here and local_windows_test_launch.available(selected)
             actions[1].configure(text="启动已批准测试版" if enabled else "启动",
                                  command=launch_selected_test, state="normal" if enabled else "disabled")
-            rollback_shown = local_windows_test_launch.rollback_candidate(rows[picked[0]]) if picked else None
+            rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not busy_here else None
             rollback_button.configure(command=rollback_selected_test,
                                       state="normal" if rollback_shown is not None else "disabled")
         if picked:
@@ -242,6 +303,15 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 if rollback_shown is not None:
                     current, previous = rollback_shown
                     hint += f"\n当前：{current.version}；上个获批：{previous.version}。回退不会自动启动。"
+            if local_windows_test_launch is not None:
+                if install_shown is not None:
+                    hint = f"发行序号 {install_shown.sequence} 已获本地批准。点击安装才会核验并下载，不会自动启动。"
+                    if enabled:
+                        hint += "\n当前安装版本仍可单独启动。"
+                if busy_here:
+                    hint = "正在验证并安装已批准的测试版本。你可以继续浏览其他条目。"
+                if install_notice is not None and install_notice[0] == identity:
+                    hint = f"{install_notice[1]}\n{hint}"
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
         else:
             title.set("空应用库")

@@ -15,7 +15,7 @@ from zipfile import BadZipFile, ZipFile
 from .desktop_bundle import _MAX_FILES, _parts, _plan, prepare_desktop_candidate
 from .https_transport import _private_directory
 from .signed_release import stage_signed_release
-from .version_store import CachedRelease, VersionStore
+from .version_store import CachedRelease, VersionStore, activation_identity
 from .windows_publisher import _digest, verify_installer
 
 
@@ -142,7 +142,8 @@ def _verify_installed_tree(archive: Path, installed: Path, entrypoint: str,
 async def install_approved_windows_app(updater, store: VersionStore, *,
                                        platform: str, arch: str, approved_sequence: int, approved_sha256: str,
                                        publisher_sha256: str, entrypoint: str,
-                                       sidecars: dict[str, str]) -> InstalledWindowsApp:
+                                       sidecars: dict[str, str],
+                                       expected_state=None) -> InstalledWindowsApp:
     """Install, but do not launch, one independently approved Windows ZIP.
 
     This is an opt-in API with no desktop route or default app strategy.
@@ -156,6 +157,8 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
     _real_private_directory(store.home)
     _real_private_directory(store.blobs)
     current = store.verified_state()
+    if expected_state is not None and activation_identity(current) != expected_state:
+        raise ValueError("显示的安装状态已经变更")
     if approved_sequence <= current["highest"]:
         raise ValueError("the approved Windows sequence does not advance the current ledger")
 
@@ -201,7 +204,7 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
         # Helpers above perform the content checks under the lock. Health/launch
         # is deliberately not part of this installation-only API.
         record = await store.activate(release, validate=lambda *_: True, health=lambda *_: True,
-                                      publication=publish)
+                                      publication=publish, expected_state=expected_state)
     return InstalledWindowsApp(record, destination)
 
 

@@ -1,12 +1,15 @@
 """Application identity, publisher and launch boundaries with a synthetic ZIP."""
 import asyncio
+from contextlib import nullcontext
 import gc
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event, get_ident
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -283,6 +286,82 @@ class LocalWindowsLaunchTest(TestCase):
             self.assertEqual(self.store.state()["current"], records[1])
             self.assertFalse(actions[1].instate(["disabled"]))
             start.assert_not_called()
+
+    def test_existing_window_button_hosts_install_without_blocking_other_rows(self):
+        import tkinter as tk
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        host = replace(config, sequence=1, install_sequence=2, open_updater=nullcontext)
+        started, release = Event(), Event()
+        tk_thread = get_ident()
+
+        async def simulated_install(installing_host, selected, offer):
+            self.assertIs(installing_host, host)
+            self.assertEqual(selected, self.row)
+            self.assertEqual(offer.sequence, 2)
+            self.assertNotEqual(get_ident(), tk_thread)
+            started.set()
+            if not release.wait(3):
+                raise OSError("fixture synchronization timeout")
+            self.set_active(records[2])
+            return replace(installing_host, sequence=2)
+
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(LocalWindowsTestLaunch, "install", new=simulated_install),
+              patch.object(installer.subprocess, "Popen") as process):
+            root, listing, _, actions = make_window([self.other, self.row], local_windows_test_launch=host)
+            try:
+                def wait_for(predicate):
+                    until = monotonic() + 3
+                    while monotonic() < until:
+                        root.update()
+                        if predicate():
+                            return
+                        sleep(0.01)
+                    self.fail("fixture UI did not reach its expected state")
+
+                def select(i):
+                    listing.selection_clear(0, "end")
+                    listing.selection_set(i)
+                    listing.event_generate("<<ListboxSelect>>")
+                    root.update()
+
+                def detail():
+                    return listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description").get("1.0", "end")
+
+                root.update()
+                self.assertTrue(actions[0].instate(["disabled"]))
+                select(1)
+                self.assertIn("发行序号 2", detail())
+                actions[0].invoke()
+                wait_for(started.is_set)
+                self.assertIn("正在验证并安装", detail())
+                select(0)  # The worker is still held here; Tk must remain usable.
+                self.assertIn("unbroken-frontier", detail())
+                self.assertNotIn("正在验证并安装", detail())
+                self.assertTrue(actions[0].instate(["disabled"]))
+                self.assertEqual(self.store.state()["current"], records[1])
+                release.set()
+                wait_for(lambda: self.store.state()["current"] == records[2])
+                self.assertNotIn("已安装批准版本", detail())
+                select(1)
+                wait_for(lambda: "已安装批准版本，未启动" in detail())
+                self.assertFalse(actions[1].instate(["disabled"]))
+                process.assert_not_called()
+            finally:
+                release.set()
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
 
     def test_existing_window_button_only_for_selected_opt_in_version(self):
         import tkinter as tk
