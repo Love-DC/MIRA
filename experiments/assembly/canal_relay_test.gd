@@ -34,6 +34,31 @@ func move_to(demo: Node2D, scout: int, target: Vector2i) -> Array[Vector2i]:
 			return visits
 	return []
 
+func drag_select(demo: Node2D) -> void:
+	var cells: Array[Vector2i] = demo.call("unit_cells")
+	var p0: Vector2 = demo.call("tile_center", cells[0])
+	var p1: Vector2 = demo.call("tile_center", cells[1])
+	for pressed: bool in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = p0.min(p1) - Vector2(10, 10) if pressed else p0.max(p1) + Vector2(10, 10)
+		event.global_position = event.position
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = pressed
+		root.push_input(event, true)
+		await process_frame
+
+
+func group_move(demo: Node2D, target: Vector2i) -> Array[Array]:
+	await click_at(demo.call("tile_center", target), MOUSE_BUTTON_RIGHT)
+	var visits: Array[Array] = [[], []]
+	for _step in range(70):
+		demo.call("_process", 0.1)
+		var current: Array[Vector2i] = demo.call("unit_cells")
+		visits[0].append(current[0])
+		visits[1].append(current[1])
+	return visits
+
+
 func panel_fits(font: Font, chinese: bool) -> bool:
 	for count in range(3):
 		var last_bottom: float = RELAY.PANEL.position.y
@@ -97,6 +122,31 @@ func run() -> void:
 	if RELAY.occupied_tiles([center, center], Rect2i(center - Vector2i.ONE, Vector2i(3, 3))) != 1:
 		fail("two scouts on one tile must not satisfy the relay")
 		return
+	# Ordinary first order: drag both spawns then click a bottom-corner tile inside
+	# the highlighted region, not a special pixel in its center.
+	var spawns: Array[Vector2i] = demo.call("unit_cells")
+	await drag_select(demo)
+	if demo.call("selected_count") != 2:
+		fail("a box around both spawns did not select the two scouts")
+		return
+	var corner := center + Vector2i(1, 1)
+	var group := await group_move(demo, corner)
+	var final_cells: Array[Vector2i] = demo.call("unit_cells")
+	for visits in group:
+		if not visits.has(FIRST_GATE) or not visits.has(SECOND_GATE):
+			fail("both scouts must cross the two gates after one relay order")
+			return
+	if not final_cells.has(corner) or demo.call("relay_feedback") != "Relay complete: 2/2":
+		fail("one group order inside the gold zone left %s; final tiles=%s" % [demo.call("relay_feedback"), final_cells])
+		return
+	var outside := center + Vector2i(3, 0)
+	await group_move(demo, outside)
+	final_cells = demo.call("unit_cells")
+	if not final_cells.has(outside) or demo.call("relay_feedback") != "At relay: 0/2":
+		fail("an order outside the zone should stay an ordinary move")
+		return
+	print("MIRA_CANAL_RELAY first_group_order=corner both_gates=true progress=2/2 outside=0/2")
+	demo.get("_orders").call("reset", spawns)
 	var first := await move_to(demo, 0, center)
 	if not first.has(FIRST_GATE) or not first.has(SECOND_GATE) \
 			or demo.call("relay_feedback") != "At relay: 1/2":

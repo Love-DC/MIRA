@@ -238,6 +238,10 @@ func is_walkable(cell: Vector2i) -> bool:
 	var blocked: Dictionary = _terrain.get("blocked")
 	return region.has_point(cell) and not blocked.has(cell)
 
+func _is_relay_destination(cell: Vector2i) -> bool:
+	return _relay_zone.has_point(cell) and is_walkable(cell)
+
+
 func tile_center(cell: Vector2i) -> Vector2:
 	return ORIGIN + (Vector2(cell) + Vector2(0.5, 0.5)) * CELL
 
@@ -292,7 +296,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif selected_count() == 0:
 				_status = "Select a scout or drag around the squad first."
 			else:
-				var routed: int = _orders.call("order", goal, Callable(self, "_route"), Callable(self, "is_walkable"))
+				# A squad order anywhere in the marked relay should place both scouts inside it.
+				# All other orders keep the ordinary walkable formation candidates.
+				var destination := Callable(self, "_is_relay_destination" if _relay_active and _relay_zone.has_point(goal) else "is_walkable")
+				var routed: int = _orders.call("order", goal, Callable(self, "_route"), destination)
 				_target = goal
 				_status = "%d scout(s) sent to %s" % [routed, str(goal)] if routed else "No route to the destination."
 			queue_redraw()
