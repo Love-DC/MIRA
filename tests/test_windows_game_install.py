@@ -302,6 +302,15 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(first.directory.is_dir() and replacement.directory.is_dir())
                 extra.unlink()
 
+                extra_empty = replacement.directory / "empty-personal-folder"
+                extra_empty.mkdir()
+                with self.assertRaisesRegex(ValueError, "unapproved directory"):
+                    uninstall()
+                self.assertTrue(extra_empty.is_dir())
+                self.assertEqual(install.pointer.read_bytes(), pointer_before_probe)
+                self.assertTrue(first.directory.is_dir() and replacement.directory.is_dir())
+                extra_empty.rmdir()
+
                 with patch.object(install, "_commit", side_effect=OSError("inactive ledger commit failed")), \
                         self.assertRaisesRegex(OSError, "ledger commit failed"):
                     uninstall()

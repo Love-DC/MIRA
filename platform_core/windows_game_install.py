@@ -68,9 +68,15 @@ def _approved_policy(platform, arch, approved_sequence, approved_sha256, publish
     return _approved_members(entrypoint, sidecars)
 
 
-def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str]) -> str:
+def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str], *,
+                  permit_only_member_parents: bool = False) -> str:
     _real_private_directory(directory)
     expected = {entrypoint, *files}
+    permitted_directories = set()
+    if permit_only_member_parents:
+        for name in expected:
+            parts = name.split("/")
+            permitted_directories.update("/".join(parts[:i]) for i in range(1, len(parts)))
     found = set()
     waiting = [directory]
     entries = 0
@@ -86,6 +92,8 @@ def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str]) -> st
                     or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 raise ValueError("installed tree contains a link or reparse point")
             if stat.S_ISDIR(attrs.st_mode):
+                if permit_only_member_parents and relative not in permitted_directories:
+                    raise ValueError("Windows uninstall tree contains an unapproved directory")
                 waiting.append(path)
             elif stat.S_ISREG(attrs.st_mode) and relative in expected:
                 found.add(relative)
@@ -307,7 +315,8 @@ def uninstall_approved_windows_app(store: VersionStore, *, platform: str, arch: 
         installed = root / record.sha256
         if installed.resolve(strict=True) != installed:
             raise ValueError("Windows uninstall tree is not in its approved directory")
-        if _entry_digest(installed, entrypoint, files) != _cached_entry_digest(archive, entrypoint, files):
+        actual = _entry_digest(installed, entrypoint, files, permit_only_member_parents=True)
+        if actual != _cached_entry_digest(archive, entrypoint, files):
             raise ValueError("Windows uninstall tree differs from the approved ZIP")
         return installed
 
