@@ -63,7 +63,17 @@ def read_model(rows):
              "installable": False, "launchable": False} for r in rows]
 
 
-def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None, fixture_download=None):
+def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
+    if row["app_id"] == "platform-check" and row["channel"] == "preview":
+        if test_panel:
+            return "请使用下方「Platform Check（仅测试）」面板。安装不会自动启动。"
+        if bundled_unavailable:
+            return "内置测试制品缺失或校验失败。请重新获取 MIRA Windows 预览安装包。"
+    return "此目录条目目前不可安装或启动。"
+
+
+def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
+                fixture_download=None, bundled_unavailable=False):
     import tkinter as tk
     from tkinter import ttk
 
@@ -95,7 +105,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     ttk.Label(shell, text=("签名目录已验证 · 仅测试面板允许安装已知制品" if trusted else
                            "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
 
-    if platform_check_dir is not None or fixture_download is not None:
+    test_panel = platform_check_dir is not None or fixture_download is not None
+    if test_panel:
         from desktop.fixture_ui import add_fixture_panel
         add_fixture_panel(shell, platform_check_dir, download=fixture_download).grid(
             row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
@@ -107,7 +118,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             name, info = details(row)
             title.set(name)
             channel = "测试渠道" if row["channel"] == "preview" else "稳定渠道"
-            body.set(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n安装与启动暂不可用。")
+            hint = installation_hint(row, test_panel=test_panel, bundled_unavailable=bundled_unavailable)
+            body.set(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
 
     for row in rows:
         listing.insert("end", details(row)[0])
@@ -118,7 +130,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     return root, listing, title, actions
 
 
-def main(argv=None, *, default_catalog=None, default_fixture_dir=None):
+def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_fixture_unavailable=False):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--catalog", type=Path, help="读取本地离线预览目录")
@@ -180,7 +192,9 @@ def main(argv=None, *, default_catalog=None, default_fixture_dir=None):
         if fixture_dir is None and not trusted and args.catalog is None:
             fixture_dir = default_fixture_dir
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
-                               platform_check_dir=fixture_dir, fixture_download=fixture_download)
+                               platform_check_dir=fixture_dir, fixture_download=fixture_download,
+                               bundled_unavailable=(default_fixture_unavailable and fixture_dir is None
+                                                    and not trusted and args.catalog is None))
         root.mainloop()
 
 

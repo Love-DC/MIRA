@@ -27,7 +27,10 @@ def run(argv):
             raise SystemExit("Missing or invalid bundled Platform Check preview fixtures")
         print("Bundled Platform Check A/B pins verified")
         return
-    main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture)
+    options = {}
+    if frozen_root is not None and fixture is None:
+        options["default_fixture_unavailable"] = True
+    main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture, **options)
 
 
 if __name__ == "__main__":
