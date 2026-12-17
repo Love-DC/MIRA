@@ -5,6 +5,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -12,6 +13,7 @@ from zipfile import ZipFile
 
 from platform_core.signed_release import read_signed_catalog, stage_signed_release
 from platform_core.version_store import VersionStore
+from platform_core.windows_game_install import install_approved_windows_app
 
 try:
     from securesystemslib.signer import CryptoSigner
@@ -38,11 +40,13 @@ class LocalFixture(FetcherInterface):
     """Test transport only; keys and content remain in memory."""
     def __init__(self, files):
         self.files = files
+        self.requests = []
 
     def _fetch(self, url):
         parts = urlsplit(url)
         if parts.scheme != "https" or parts.netloc != "frontier-test.invalid" or parts.query or parts.fragment:
             raise DownloadHTTPError("unauthorized fixture path", 400)
+        self.requests.append(parts.path)
         if parts.path not in self.files:
             raise DownloadHTTPError("fixture path missing", 404)
         yield self.files[parts.path]
@@ -50,10 +54,12 @@ class LocalFixture(FetcherInterface):
 
 @unittest.skipIf(CryptoSigner is None, "install requirements-release.txt")
 class SignedReleaseTests(unittest.TestCase):
-    def fixture(self, *, wrong_digest=False, expired=False, executable_field=False, sequence=2):
+    def fixture(self, *, wrong_digest=False, expired=False, executable_field=False, sequence=2, windows_candidate=False):
         buf = io.BytesIO()
         with ZipFile(buf, "w") as package:
             package.writestr("readme.txt", f"Independent fixture {sequence}; no executable.")
+            if windows_candidate:
+                package.writestr("test.exe", b"test-only bytes; mock native verification")
         blob = buf.getvalue()
         row = {"app_id": APP, "channel": CHANNEL, "manifest": MANIFEST}
         package_path = f"artifacts/{APP}/{CHANNEL}/{sequence}/check.zip"
@@ -80,11 +86,11 @@ class SignedReleaseTests(unittest.TestCase):
             files["/metadata/" + name + ".json"] = md.to_bytes()
         return files, blob
 
-    def updater(self, files):
+    def updater(self, files, *, fetcher=None):
         cache = tempfile.TemporaryDirectory()
         self.addCleanup(cache.cleanup)
         return Updater(cache.name, ORIGIN + "metadata/", target_base_url=ORIGIN + "targets/",
-                       bootstrap=files["/metadata/root.json"], fetcher=LocalFixture(files))
+                       bootstrap=files["/metadata/root.json"], fetcher=fetcher or LocalFixture(files))
 
     def run_stage(self, files, **kwargs):
         return stage_signed_release(self.updater(files), app_id=APP, channel=CHANNEL,
@@ -96,6 +102,52 @@ class SignedReleaseTests(unittest.TestCase):
             self.assertEqual(release.path.read_bytes(), original)
             self.assertEqual(release.sequence, 2)
         self.assertFalse(release.path.exists())
+
+    def test_approved_windows_install_rejects_changed_metadata_before_package_download(self):
+        home = self.enterContext(tempfile.TemporaryDirectory())
+        store = VersionStore(Path(home).resolve() / "private", APP, CHANNEL)
+        first, one = self.fixture(sequence=1, windows_candidate=True)
+        newest, two = self.fixture(sequence=2, windows_candidate=True)
+        pin = "a" * 64
+
+        def install(files, approved, approved_sha, sidecar_sequence):
+            fetcher = LocalFixture(files)
+            updater = self.updater(files, fetcher=fetcher)
+            action = install_approved_windows_app(
+                updater, store, platform="windows", arch="x86_64",
+                approved_sequence=approved, approved_sha256=approved_sha,
+                publisher_sha256=pin, entrypoint="test.exe", sidecars={"readme.txt": hashlib.sha256(
+                    f"Independent fixture {sidecar_sequence}; no executable.".encode()).hexdigest()})
+            return action, fetcher
+
+        with patch("platform_core.windows_game_install.verify_installer") as signer:
+            install_first, _ = install(first, 1, hashlib.sha256(one).hexdigest(), 1)
+            previous = asyncio.run(install_first)
+            self.assertEqual(signer.call_count, 1)
+            before = {p.relative_to(store.home).as_posix(): p.read_bytes()
+                      for p in store.home.rglob("*") if p.is_file()}
+            signer.reset_mock()
+
+            for seq, pin_digest in ((3, hashlib.sha256(two).hexdigest()), (2, "0" * 64)):
+                action, seen = install(newest, seq, pin_digest, 2)
+                with self.subTest(sequence=seq, digest=pin_digest[:5]):
+                    with self.assertRaisesRegex(ValueError, "独立批准不一致；未下载"):
+                        asyncio.run(action)
+                    self.assertIn("/targets/" + MANIFEST, seen.requests)
+                    self.assertNotIn("/targets/" + PACKAGE, seen.requests)
+                    after = {p.relative_to(store.home).as_posix(): p.read_bytes()
+                             for p in store.home.rglob("*") if p.is_file()}
+                    self.assertEqual(after, before)
+                    self.assertEqual(store.state()["current"], previous.record)
+                    signer.assert_not_called()
+
+            install_next, seen = install(newest, 2, hashlib.sha256(two).hexdigest(), 2)
+            current = asyncio.run(install_next)
+            self.assertIn("/targets/" + PACKAGE, seen.requests)
+            self.assertEqual(current.record, store.verified_state()["current"])
+            self.assertEqual((current.directory / "test.exe").read_bytes(), b"test-only bytes; mock native verification")
+            signer.assert_called_once()
+            self.assertEqual(signer.call_args.kwargs["publisher_sha256"], pin)
 
     def test_library_is_verified_without_downloading_manifest_or_artifact(self):
         files, _ = self.fixture()
@@ -118,8 +170,10 @@ class SignedReleaseTests(unittest.TestCase):
 
     def test_signed_manifest_hash_must_agree_with_signed_target(self):
         files, _ = self.fixture(wrong_digest=True)
-        with self.assertRaisesRegex(ValueError, "不一致"), self.run_stage(files):
-            self.fail("mismatched product reached caller")
+        for approval in (None, (999, "f" * 64)):
+            with (self.assertRaisesRegex(ValueError, "清单和 TUF 制品要求不一致"),
+                  self.run_stage(files, expected_candidate=approval)):
+                self.fail("mismatched product reached caller")
 
     def test_signed_executable_hook_not_supported(self):
         files, _ = self.fixture(executable_field=True)
