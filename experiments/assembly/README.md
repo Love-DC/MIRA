@@ -64,3 +64,11 @@ godot --path experiments/assembly -- --composition "/absolute/path/to/shadow-fie
 ```
 
 按 F 关闭再开启迷雾时，会恢复此局所选的视野提供者。代码来源和 CC0 声明见 [Symmetric Shadowcasting](upstream/SymmetricShadowcasting.md)。
+
+开发者可在源码模式显式指定已导入 MOD 的私有库：
+
+```sh
+python -m experiments.assembly.tools.composer_ui --mod-library /absolute/private/library
+```
+
+只有指定目录才显示「本地 MOD → 草稿…」。选择已导入的版本并确认后，只会把受支持的寻路和迷雾选项应用到当前草稿；地图、任务、侦察员姓名与作品来源仍由作者控制。不会启用 MOD、修改库、自动保存或试玩。配套 Windows 预览版没有绑定该库的入口。

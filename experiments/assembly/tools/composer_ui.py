@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
+from importlib import import_module
 from io import StringIO
 import os
 from pathlib import Path
@@ -11,9 +12,12 @@ import tkinter as tk
 from tkinter import filedialog, simpledialog, ttk
 from zipfile import BadZipFile
 
-import compose_demo as compose
-import scout_names
-import share_assembly
+if __package__:
+    from . import compose_demo as compose, scout_names, share_assembly
+else:
+    import compose_demo as compose
+    import scout_names
+    import share_assembly
 
 
 NO_FOG = "关闭迷雾"
@@ -161,13 +165,41 @@ class ScoutNameDialog(simpledialog.Dialog):
         return True
 
 
+class LocalModDialog(simpledialog.Dialog):
+    def __init__(self, parent, choices):
+        self.choices = choices
+        super().__init__(parent, title="从本地 MOD 应用到草稿")
+
+    def body(self, master):
+        ttk.Label(master, text="选择已导入版本，只改变草稿，不启用或试玩。").pack(anchor="w", padx=8, pady=(4, 8))
+        self.selector = ttk.Combobox(master, state="readonly", width=42, values=tuple(
+            f"{choice.mod_id}  {choice.version}  ·  {choice.sha256[:12]}" for choice in self.choices
+        ))
+        self.selector.pack(fill="x", padx=8, pady=(0, 6))
+        self.selector.current(0)
+        return self.selector
+
+    def buttonbox(self):
+        buttons = ttk.Frame(self)
+        ttk.Button(buttons, text="应用到草稿", command=self.ok).pack(side="left", padx=5, pady=5)
+        ttk.Button(buttons, text="取消", command=self.cancel).pack(side="left", padx=5, pady=5)
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+        buttons.pack()
+
+    def apply(self):
+        self.result = self.choices[self.selector.current()]
+
+
 class Composer(ttk.Frame):
-    def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None):
+    def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None,
+                 mod_library=None):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
         master.columnconfigure(0, weight=1)
         master.title("MIRA · 组装实验")
+        self.mod_library = mod_library
         self.parent_path = None
         self.parent_value = None
         self._terrain_ids = ()
@@ -248,6 +280,9 @@ class Composer(ttk.Frame):
             preview_help = "试玩未配置：可用 --godot 指定可信的本地 Godot。"
         ttk.Label(self, text=preview_help, wraplength=520).grid(
             row=10, columnspan=2, sticky="w", pady=(8, 0))
+        if self.mod_library is not None:
+            ttk.Button(self, text="本地 MOD → 草稿…", name="apply_local_mod", command=self._apply_local_mod).grid(
+                row=11, columnspan=2, sticky="w", pady=(6, 0))
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -455,6 +490,59 @@ class Composer(ttk.Frame):
                 + (f"\n相对原作：{changes}" if changes else "")
             )
 
+    def _draft_selection(self):
+        terrain = self._terrain_id()
+        if terrain is None:
+            raise ValueError("请选择地图。")
+        relay_site = None
+        if terrain == compose.RELAY_TERRAIN:
+            site_index = self.relay_site.current()
+            if site_index < 0:
+                raise ValueError("请选择任务中继站。")
+            chosen = compose.RELAY_SITES[site_index]
+            # Using the unchanged default from v1 does not silently migrate a file or save identity.
+            if chosen != "east_relay" or self.parent_value["schema"] == 2:
+                relay_site = chosen
+        routes, fog = self.routes.get(), self.fog.get()
+        return compose.derive_child(
+            self.parent_value, terrain=terrain, routes=routes,
+            fog="none" if fog == NO_FOG else fog, relay_site=relay_site,
+        )
+
+    def _apply_local_mod(self):
+        if self.mod_library is None or self.parent_value is None:
+            return
+        try:
+            # Optional source tool only; the frozen paired app has no library binding.
+            prefix = f"{__package__}." if __package__ else ""
+            library = import_module(prefix + "assembly_mod_profile")
+            choices = library.imported_choices(self.mod_library)
+            if not choices:
+                self.status.set("本地库中没有可用于组装实验的 MOD。")
+                return
+            selected = LocalModDialog(self, choices).result
+            if selected is None:
+                return
+            draft = self._draft_selection()
+            updated = library.apply_imported_choice(
+                self.mod_library, mod_id=selected.mod_id, version=selected.version,
+                sha256=selected.sha256, draft=draft,
+            )
+            route = updated["routes"]
+            fog = NO_FOG if updated["fog"] is None else updated["fog"]
+            if route not in self.routes["values"] or fog not in self.fog["values"]:
+                raise ValueError("这个版本的组装实验不支持该组件。")
+        except (ImportError, OSError, ValueError, RuntimeError, KeyError, RecursionError) as exc:
+            self.status.set(f"未应用本地 MOD：{exc}")
+            return
+        if (route, fog) == (self.routes.get(), self.fog.get()):
+            self.status.set("这个 MOD 与当前草稿的选项相同。")
+            return
+        self.routes.set(route)
+        self.fog.set(fog)
+        self._preview()
+        self.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
+
     def _save(self):
         if self.parent_value is None:
             return
@@ -484,25 +572,11 @@ class Composer(ttk.Frame):
         if not packaged and destination.suffix.lower() != ".json":
             self.status.set("请使用 .json 扩展名。")
             return
-        terrain = self._terrain_id()
-        if terrain is None:
-            self.status.set("请选择地图。")
+        try:
+            next_value = self._draft_selection()
+        except ValueError as exc:
+            self.status.set(str(exc))
             return
-        relay_site = None
-        if terrain == compose.RELAY_TERRAIN:
-            site_index = self.relay_site.current()
-            if site_index < 0:
-                self.status.set("请选择任务中继站。")
-                return
-            chosen = compose.RELAY_SITES[site_index]
-            # Using the unchanged default from v1 does not silently migrate a file or save identity.
-            if chosen != "east_relay" or self.parent_value["schema"] == 2:
-                relay_site = chosen
-        routes, fog = self.routes.get(), self.fog.get()
-        next_value = compose.derive_child(
-            self.parent_value, terrain=terrain, routes=routes,
-            fog="none" if fog == NO_FOG else fog, relay_site=relay_site,
-        )
         if packaged:
             self._save_package(destination, next_value)
             return
@@ -598,9 +672,13 @@ class Composer(ttk.Frame):
 def main():
     parser = argparse.ArgumentParser(description="Create a local Assembly Field composition.")
     parser.add_argument("--godot", type=Path, help="optional absolute path to your trusted local Godot 4 executable")
+    parser.add_argument("--mod-library", type=Path,
+                        help="explicit private imported MOD library directory (source mode only)")
     args = parser.parse_args()
+    if args.mod_library is not None and not __package__:
+        parser.error("--mod-library is only available with python -m experiments.assembly.tools.composer_ui")
     root = tk.Tk()
-    Composer(root, godot=args.godot)
+    Composer(root, godot=args.godot, mod_library=args.mod_library)
     root.mainloop()
 
 

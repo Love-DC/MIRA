@@ -10,7 +10,7 @@ from mods import profile
 from tools.mod_creator import canonical, validate
 
 
-def plan_library(library, selection):
+def private_library(library):
     library = Path(library)
     attrs = library.lstat()
     profile.need(stat.S_ISDIR(attrs.st_mode)
@@ -18,6 +18,11 @@ def plan_library(library, selection):
                  "expected a real private library directory")
     if os.name == "posix":
         profile.need(attrs.st_uid == os.geteuid() and not attrs.st_mode & 0o077, "library must be private")
+    return library
+
+
+def plan_library(library, selection):
+    library = private_library(library)
     selected, _ = profile.read(Path(selection))
     profile.fields(selected, "schema pins", "selection")
     pins = selected["pins"]

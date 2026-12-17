@@ -1,18 +1,58 @@
 """Experimental bridge from a verified local MOD profile to Assembly JSON."""
 import argparse
+from dataclasses import dataclass
+import json
+import os
 from pathlib import Path
+import stat
 import sys
+from tempfile import TemporaryDirectory
 
 from mods import profile
-from mods.library_profiles import plan_library
+from mods.library_profiles import plan_library, private_library
+from tools.mod_creator import validate
 from . import compose_demo
 
 
-def apply(library: Path, pins: Path, parent: Path, output: Path) -> str | None:
-    """Produce an ordinary standalone composition, never run or mutate a game."""
+@dataclass(frozen=True)
+class ImportedChoice:
+    mod_id: str
+    version: int
+    sha256: str
+
+
+def imported_choices(library: Path) -> list[ImportedChoice]:
+    """List canonical Assembly records from one explicitly supplied private library."""
+    library = private_library(library)
+    choices = []
+    with os.scandir(library) as entries:
+        for index, entry in enumerate(entries):
+            if index >= 512:
+                break
+            digest = entry.name.removesuffix(".json")
+            if entry.name != digest + ".json" or not profile.DIGEST.fullmatch(digest):
+                continue
+            path = Path(entry.path)
+            try:
+                attrs = entry.stat(follow_symlinks=False)
+                if (not stat.S_ISREG(attrs.st_mode)
+                        or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    continue
+                data, actual = profile.read(path)
+                if actual != digest or "assembly_selection" not in data:
+                    continue
+                _, record = validate(path)
+                if record["sha256"] != digest:
+                    continue
+            except (OSError, ValueError, RecursionError):
+                continue
+            choices.append(ImportedChoice(record["id"], record["version"], digest))
+    return sorted(choices, key=lambda item: (item.mod_id, item.version, item.sha256))
+
+
+def _prepare(library: Path, pins: Path, base: dict) -> tuple[dict, str | None]:
     catalog = compose_demo.DEMO / "components.json"
     providers = compose_demo._providers(catalog)
-    base = compose_demo._read_composition(parent)
     compose_demo._check(catalog.parent, providers, base)
     plan = plan_library(library, pins)
     selected = None
@@ -37,8 +77,35 @@ def apply(library: Path, pins: Path, parent: Path, output: Path) -> str | None:
     # Use the same bundled provider checks as the unmodified composition CLI.
     child = {**base, **values}
     compose_demo._check(catalog.parent, providers, child)
+    return child, selected
+
+
+def apply(library: Path, pins: Path, parent: Path, output: Path) -> str | None:
+    """Produce an ordinary standalone composition, never run or mutate a game."""
+    parent_data = compose_demo._read_composition(parent)
+    child, selected = _prepare(library, pins, parent_data)
     compose_demo._write_selection(output, child)
     return selected
+
+
+def apply_imported_choice(library: Path, *, mod_id: str, version: int, sha256: str,
+                          draft: dict) -> dict:
+    """Try just the selected imported MOD in a draft; no activation/save side effects."""
+    library = private_library(library)
+    profile.need(profile.identity(mod_id) and profile.version(version)
+                 and isinstance(sha256, str) and profile.DIGEST.fullmatch(sha256), "invalid MOD pin")
+    attrs = (library / (sha256 + ".json")).lstat()
+    profile.need(stat.S_ISREG(attrs.st_mode)
+                 and not getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                 "selected MOD must be a regular non-link file")
+    with TemporaryDirectory(prefix="mira-try-local-mod-") as scratch:
+        pins = Path(scratch) / "pins.json"
+        pins.write_text(json.dumps({"schema": 1, "pins": {mod_id: {
+            "version": version, "sha256": sha256, "enabled": True,
+        }}}), encoding="utf-8")
+        child, selected = _prepare(library, pins, draft)
+    profile.need(selected == mod_id, "selected MOD does not contain Assembly routes or fog")
+    return child
 
 
 def main(argv=None):
