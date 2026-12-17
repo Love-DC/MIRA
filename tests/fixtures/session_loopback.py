@@ -92,11 +92,16 @@ def load_profile(path):
     rules = json.loads(raw)
     if (
         not isinstance(rules, dict)
-        or set(rules) != {"mark"}
+        or set(rules) not in ({"mark"}, {"mark", "edition"})
         or not isinstance(rules["mark"], str)
         or rules["mark"] not in {"blue", "amber"}
     ):
         raise ValueError("expected a single mark rule: blue or amber")
+    if "edition" in rules and (
+        not isinstance(rules["edition"], str)
+        or not re.fullmatch("[a-f0-9]{64}", rules["edition"])
+    ):
+        raise ValueError("edition must be an exact lock digest")
     return sha256(raw).hexdigest(), rules["mark"]
 
 
