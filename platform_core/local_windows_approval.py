@@ -14,7 +14,8 @@ from .https_transport import _private_directory
 from .version_store import CachedRelease, VersionStore, activation_identity
 from .windows_game_install import (WindowsUninstallApproval, _approved_policy, _sha256,
                                    _windows_launch_supported, launch_approved_windows_app,
-                                   install_approved_windows_app, rollback_approved_windows_app)
+                                   install_approved_windows_app, rollback_approved_windows_app,
+                                   uninstall_approved_windows_app)
 
 _SCOPE = "mira-local-windows-test"
 
@@ -200,3 +201,30 @@ class LocalWindowsTestLaunch:
             await install_approved_windows_app(updater, self.store,
                                                expected_state=shown.expected_state, **options)
         return replace(self, sequence=shown.sequence)
+
+
+    def uninstall_candidate(self, row) -> tuple[CachedRelease, CachedRelease | None, int] | None:
+        if not _windows_launch_supported():
+            return None
+        try:
+            options = self._options(row)
+            state = activation_identity(self.store.state())
+            current, previous, _highest = state
+            if current is None or (current.sequence, current.sha256) != (
+                    options["approved_sequence"], options["approved_sha256"]):
+                return None
+            if previous is not None:
+                prior = self.approval.version_options(self.store, sequence=previous.sequence)
+                if previous.sha256 != prior["approved_sha256"]:
+                    return None
+            return state
+        except (OSError, ValueError):
+            return None
+
+    def uninstall(self, row, shown: tuple[CachedRelease, CachedRelease | None, int]):
+        if shown is None or shown != self.uninstall_candidate(row):
+            raise ValueError("已显示的卸载版本不再可用。")
+        current, previous, _highest = shown
+        options = self.approval.uninstall_options(self.store, current=current.sequence,
+                                                  previous=previous.sequence if previous is not None else None)
+        return uninstall_approved_windows_app(self.store, expected_state=shown, **options)

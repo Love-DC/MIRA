@@ -317,7 +317,8 @@ class WindowsUninstallResult:
 
 
 def uninstall_approved_windows_app(store: VersionStore, *, platform: str, arch: str,
-                                    approvals: tuple[WindowsUninstallApproval, ...]) -> WindowsUninstallResult:
+                                    approvals: tuple[WindowsUninstallApproval, ...],
+                                    expected_state=None) -> WindowsUninstallResult:
     """Opt-in deactivation and narrow cleanup of the approved current/previous trees.
 
     The ledger remains at its previous highest sequence. Cache, orphan trees,
@@ -364,12 +365,16 @@ def uninstall_approved_windows_app(store: VersionStore, *, platform: str, arch: 
         return tuple(record for record in (state["current"], state["previous"]) if record is not None)
 
     def verify(state):
+        if expected_state is not None and activation_identity(state) != expected_state:
+            raise ValueError("显示的卸载版本已经变更")
         records = targets(state)
         if {record.sha256: record.sequence for record in records} != {
                 sha: policy[0] for sha, policy in approved.items()} or len(records) != len(approved):
             raise ValueError("Windows uninstall approvals do not match the installed version records")
         for record in records:
             checked_tree(record)
+        if expected_state is not None and store.state() != state:
+            raise ValueError("卸载校验期间活动版本记录发生变化")
 
     def cleanup(state):
         removed, remaining = [], []
