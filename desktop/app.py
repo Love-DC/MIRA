@@ -3,7 +3,6 @@ import argparse
 from contextlib import contextmanager
 from tempfile import TemporaryDirectory
 import json
-import os
 from pathlib import Path
 
 from platform_core.catalog import local_file, read_json, validate_catalog
@@ -23,24 +22,14 @@ def load_catalog(root):
 @contextmanager
 def trusted_updater(feed, root, cache):
     """Use the same exclusive TUF cache lock for catalog and release reads."""
-    from platform_core.https_transport import _private_directory, build_https_updater
+    from platform_core.https_transport import build_https_updater, tuf_cache_lock
     if root.is_symlink() or not root.is_file():
         raise ValueError("需要单独提供的受信任根文件。")
     with root.open("rb") as stream:
         bootstrap = stream.read(512 * 1024 + 1)
     cache = cache.absolute()
-    _private_directory(cache)
-    # A cache is private and must not have two simultaneous TUF writers.
-    lock = cache / ".frontier-desktop.lock"
-    try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    except FileExistsError as error:
-        raise ValueError("目录缓存正在使用；请退出其他实例后重试。") from error
-    try:
-        os.close(fd)
+    with tuf_cache_lock(cache):
         yield build_https_updater(base_url=feed, bootstrap=bootstrap, cache_dir=cache)
-    finally:
-        lock.unlink()
 
 
 def load_trusted_catalog(feed, root, cache):
