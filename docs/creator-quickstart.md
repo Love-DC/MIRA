@@ -57,3 +57,15 @@ godot --headless --path experiments/assembly -- --composition /tmp/without-mod.j
 `assembly_selection` 只支持 `routes` 与 `fog`，最多启用一个此类 MOD；
 提供者由 Assembly 的已有目录校验，`fog:null` 表示关闭，文件路径或命令不是提供者。
 这不是在已经运行的游戏里热切换；生成新配置后由玩家重新启动。
+
+### 不用终端导出 Assembly MOD（Windows 源码预览）
+
+将本仓库保持完整，在安装了带 Tk 的 Python 3.10 或以上、并关联了
+`.pyw` 文件的 Windows 电脑上，双击
+[`tools/export_assembly_mod.pyw`](../tools/export_assembly_mod.pyw)。
+填写 MOD ID 和版本，选择自带的寻路与迷雾，再点 **导出 MOD ZIP…**。
+窗口不会启动游戏、联网或覆盖已有文件。这个工具不随启动器安装。
+
+导出的普通 `.zip` 是上文适配器可读的双 JSON MOD，不是 Composer 分享用
+的 `.mira-assembly.zip`。可把文件交给测试者走上述导入流程；导入不等于
+启用、试玩或线上发布，接收端启停仍使用上面的既有流程。
