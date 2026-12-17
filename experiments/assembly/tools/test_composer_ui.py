@@ -163,8 +163,13 @@ class ComposerTest(unittest.TestCase):
 
     def test_standalone_saves_without_exposing_or_starting_preview(self):
         _, ui = self.make_window(godot=self.engine, preview_available=False)
-        labels = [str(widget.cget("text")) for widget in ui.winfo_children()
-                  if widget.winfo_class() == "TLabel"]
+        def label_text(widget):
+            if widget.winfo_class() == "TLabel":
+                yield str(widget.cget("text"))
+            for child in widget.winfo_children():
+                yield from label_text(child)
+
+        labels = list(label_text(ui))
         self.assertTrue(any("仅保存组合" in label for label in labels))
         self.assertFalse(any("--godot" in label for label in labels))
         self.assertFalse(ui.play_button.winfo_ismapped())
@@ -501,14 +506,99 @@ class ComposerTest(unittest.TestCase):
             ui.play_button.invoke()
             process.assert_not_called()
 
+    def test_compact_work_details_scroll_without_hiding_save_play_or_mod_actions(self):
+        from scout_names import write_pair
+        from share_assembly import SUFFIX, pack
+
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, allow_library_choice=True)
+        root.geometry("481x439")
+        callback_errors = []
+        root.report_callback_exception = lambda _kind, error, _trace: callback_errors.append(error)
+        source = self.child.with_name("双闸练习.json")
+        incoming = self.child.with_name("朋友的分站配方" + SUFFIX)
+        output = self.child.with_name("同伴版本" + SUFFIX)
+        library = self.child.parent / "private"
+        library.mkdir(mode=0o700)
+        value = {**json.loads(self.original), "terrain": "canal_crossings", "schema": 2, "relay_site": "split_relay"}
+        write_pair(source, value, ("森林边缘侦察员", "水闸下游侦察员"))
+        pack(source, incoming)
+        original_bytes = incoming.read_bytes()
+
+        def controls_visible():
+            root.update()
+            for widget in (ui.save_button, ui.play_button, ui.apply_mod_button, ui.import_mod_button,
+                           ui.export_mod_button):
+                self.assertTrue(widget.winfo_viewable())
+                x = widget.winfo_rootx() - root.winfo_rootx()
+                y = widget.winfo_rooty() - root.winfo_rooty()
+                self.assertGreaterEqual(min(x, y), 0)
+                self.assertLessEqual(x + widget.winfo_width(), root.winfo_width())
+                self.assertLessEqual(y + widget.winfo_height(), root.winfo_height())
+                self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width())
+
+        self.assertEqual(ui._terrain_id(), "chunk_map")
+        controls_visible()
+        with patch("composer_ui.filedialog.askopenfilename", return_value=str(incoming)):
+            ui.open_button.invoke()
+        controls_visible()
+        self.assertIn("森林边缘侦察员", ui.preview.get())
+        self.assertIn("分站值守", ui.preview.get())
+        # Scroll the actual detail viewport with mouse, then with the keyboard.
+        canvas = ui.detail_canvas
+        self.assertLess(canvas.yview()[1], 1.0)
+        canvas.event_generate("<MouseWheel>", delta=-120)
+        root.update()
+        self.assertGreater(canvas.yview()[0], 0.0)
+        root.focus_force()
+        root.update()
+        root.event_generate("<Control-Prior>")
+        root.update()
+        self.assertEqual(canvas.yview()[0], 0.0)
+        root.event_generate("<Control-Next>")
+        root.update()
+        self.assertGreater(canvas.yview()[0], 0.0)
+        controls_visible()
+        choose_library = ui.nametowidget("local_mod_actions.choose_local_library")
+        with patch("composer_ui.filedialog.askdirectory", return_value=str(library)):
+            choose_library.invoke()
+        self.assertEqual(choose_library.tk_focusNext(), ui.apply_mod_button)
+        self.assertEqual(ui.apply_mod_button.tk_focusNext(), ui.import_mod_button)
+        self.assertEqual(ui.import_mod_button.tk_focusNext(), ui.export_mod_button)
+        ui.fog.set(NO_FOG)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        controls_visible()
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        with patch("composer_ui.filedialog.askopenfilename", return_value="") as import_picker:
+            ui.import_mod_button.invoke()
+            import_picker.assert_called_once()
+        with patch("composer_ui.simpledialog.askstring", return_value=None) as export_prompt:
+            ui.export_mod_button.invoke()
+            export_prompt.assert_called_once()
+        with patch("composer_ui.filedialog.asksaveasfilename", return_value=""):
+            ui.save_button.invoke()
+        self.assertFalse(output.exists())
+        self.assertEqual(list(library.iterdir()), [])
+        with patch("composer_ui.filedialog.asksaveasfilename", return_value=str(output)):
+            ui.save_button.invoke()
+        controls_visible()
+        self.assertTrue(output.is_file())
+        self.assertEqual(incoming.read_bytes(), original_bytes)
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        with patch("composer_ui.subprocess.Popen") as process:
+            ui.play_button.invoke()
+            process.assert_called_once()
+        root.geometry("620x460")
+        controls_visible()
+        self.assertEqual(callback_errors, [])
+
     def test_choose_map_save_and_play_from_official_catalog(self):
         bundle, player = self.make_paired_player()
         root, ui = self.make_window(paired_root=bundle)
         self.assertEqual(ui.terrain.get(), "默认山脊")
         self.assertEqual(tuple(ui.terrain["values"]), ("双闸水道", "默认山脊"))
         root.geometry("620x460")
-        preview_label = next(child for child in ui.winfo_children() if child.winfo_class() == "TLabel"
-                             and child.cget("textvariable") == str(ui.preview))
+        preview_label = ui.preview_label
 
         def assert_unclipped():
             root.update()

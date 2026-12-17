@@ -255,6 +255,7 @@ class Composer(ttk.Frame):
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
         master.columnconfigure(0, weight=1)
+        master.rowconfigure(0, weight=1)
         master.title("MIRA · 组装实验")
         self.mod_library = mod_library
         self.parent_path = None
@@ -291,13 +292,6 @@ class Composer(ttk.Frame):
         self.open_button.pack(side="left")
         self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
         self.names_button.pack(side="left", padx=(5, 0))
-        self.origin_label = ttk.Label(self, textvariable=self.parent_label, wraplength=250)
-        self.origin_label.grid(row=2, column=1, sticky="ew", padx=(10, 0))
-        self.origin_label.bind("<Configure>", self._wrap_origin)
-
-        self.status_label = ttk.Label(self, textvariable=self.status, wraplength=520, justify="left")
-        self.status_label.grid(row=3, columnspan=2, sticky="w", pady=(4, 2))
-
         ttk.Label(self, text="地图").grid(row=4, sticky="w")
         self.terrain = ttk.Combobox(self, state="readonly")
         self.terrain.grid(row=4, column=1, sticky="ew", padx=(10, 0))
@@ -313,8 +307,6 @@ class Composer(ttk.Frame):
         self.relay_site.grid(row=7, column=1, sticky="ew", padx=(10, 0))
         for control in (self.terrain, self.routes, self.fog, self.relay_site):
             control.bind("<<ComboboxSelected>>", self._preview)
-        self.preview_label = ttk.Label(self, textvariable=self.preview, wraplength=552, justify="left")
-        self.preview_label.grid(row=8, columnspan=2, sticky="w", pady=12)
         actions = ttk.Frame(self)
         actions.grid(row=9, columnspan=2, sticky="ew")
         self.save_button = ttk.Button(actions, text="另存为新组合…", command=self._save)
@@ -338,8 +330,7 @@ class Composer(ttk.Frame):
             preview_help = "仅在点击试玩时启动已配置的本地 Godot。"
         else:
             preview_help = "试玩未配置：可用 --godot 指定可信的本地 Godot。"
-        ttk.Label(self, text=preview_help, wraplength=520).grid(
-            row=10, columnspan=2, sticky="w", pady=(8, 0))
+        self._make_details(master, preview_help)
         if allow_library_choice or self.mod_library is not None:
             library_actions = ttk.Frame(self, name="local_mod_actions")
             library_actions.grid(row=11, columnspan=2, sticky="w", pady=(6, 0))
@@ -370,10 +361,66 @@ class Composer(ttk.Frame):
         else:
             self._load(parent)
 
-    def _wrap_origin(self, event):
-        width = max(1, min(430, event.width - 2))
-        if width != int(self.origin_label.cget("wraplength")):
-            self.origin_label.configure(wraplength=width)
+    def _make_details(self, master, preview_help):
+        # Only textual context scrolls. The selectors and all action buttons
+        # stay in the existing tab order and do not share its vertical budget.
+        self.rowconfigure(8, weight=1)
+        panel = ttk.Frame(self)
+        panel.grid(row=8, columnspan=2, sticky="nsew", pady=(6, 8))
+        panel.columnconfigure(0, weight=1)
+        panel.rowconfigure(0, weight=1)
+        self.detail_canvas = canvas = tk.Canvas(
+            panel, width=1, height=115, borderwidth=0, highlightthickness=0, takefocus=False,
+            background=ttk.Style(self).lookup("TFrame", "background"),
+        )
+        canvas.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(panel, orient="vertical", command=canvas.yview, takefocus=False)
+        scroll.grid(row=0, column=1, sticky="ns", padx=(5, 0))
+        canvas.configure(yscrollcommand=scroll.set)
+        body = ttk.Frame(canvas)
+        item = canvas.create_window(0, 0, anchor="nw", window=body)
+        body.columnconfigure(0, weight=1)
+        self.origin_label = ttk.Label(body, textvariable=self.parent_label)
+        self.status_label = ttk.Label(body, textvariable=self.status, justify="left")
+        self.preview_label = ttk.Label(body, textvariable=self.preview, justify="left")
+        help_label = ttk.Label(body, text=preview_help, justify="left")
+        detail_labels = (self.origin_label, self.status_label, self.preview_label, help_label)
+
+        def wrap_text(event):
+            canvas.itemconfigure(item, width=event.width)
+            width = max(1, event.width - 3)
+            for label in detail_labels:
+                if int(label.cget("wraplength") or 0) != width:
+                    label.configure(wraplength=width)
+
+        def resize_view(event):
+            canvas.configure(scrollregion=(0, 0, event.width, event.height))
+            # At its default window size show as much context as practical;
+            # resizing a shorter window shrinks this row first, not actions.
+            requested = min(180, body.winfo_reqheight())
+            if int(canvas.cget("height")) != requested:
+                canvas.configure(height=requested)
+
+        def wheel(event):
+            forward = event.num == 5 if event.num in (4, 5) else event.delta < 0
+            canvas.yview_scroll(1 if forward else -1, "units")
+            return "break"
+
+        def page(direction):
+            canvas.yview_scroll(direction, "pages")
+            return "break"
+
+        for row, label in enumerate(detail_labels):
+            label.grid(row=row, column=0, sticky="ew", pady=(0, 3 if row < 3 else 0))
+        for widget in (canvas, body, *detail_labels):
+            widget.bind("<MouseWheel>", wheel)
+            widget.bind("<Button-4>", wheel)
+            widget.bind("<Button-5>", wheel)
+        master.bind("<Control-Prior>", lambda _event: page(-1), add="+")
+        master.bind("<Control-Next>", lambda _event: page(1), add="+")
+        canvas.bind("<Configure>", wrap_text)
+        body.bind("<Configure>", resize_view)
+        self.status.trace_add("write", lambda *_args: canvas.yview_moveto(0))
 
     def _new(self):
         self._forget_mod_export()
