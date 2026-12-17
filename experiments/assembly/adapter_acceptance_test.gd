@@ -6,6 +6,8 @@ const ROUTE_ASTAR = preload("res://path_grid.gd")
 const ROUTE_EXTERNAL = preload("res://path_external.gd")
 const FOG_RADIAL = preload("res://fog_basic.gd")
 const FOG_SHADOW = preload("res://fog_shadow.gd")
+const MAP = preload("res://grid_world.gd")
+const WIRING = preload("res://examples/blocked_cells.gd")
 
 var checks := 0
 var failures := 0
@@ -23,14 +25,19 @@ func _initialize() -> void:
 	verify_route("external", ROUTE_EXTERNAL, providers)
 	verify_fog("simple_fog", FOG_RADIAL, providers, false)
 	verify_fog("shadow_fog", FOG_SHADOW, providers, true)
+	verify_data_boundary(providers)
 	print("MIRA_ADAPTER_ACCEPTANCE passed=%d/%d" % [checks - failures, checks])
 	quit(0 if failures == 0 else 1)
 
 
 func verify_declaration(id: String, script: Script, providers: Dictionary, capability: String) -> void:
 	var actual: Variant = providers.get(id)
-	check(actual is Dictionary and actual.get("capability") == capability and actual.get("contract") == 1
-		and actual.get("script") == script.resource_path.get_file(), id + ": matching provider declaration")
+	check(matches_v1(actual, capability, script.resource_path.get_file()), id + ": matching provider declaration")
+
+
+func matches_v1(actual: Variant, capability: String, filename: String) -> bool:
+	return actual is Dictionary and actual.get("capability") == capability and actual.get("contract") == 1 \
+		and actual.get("script") == filename
 
 
 func verify_route(id: String, script: Script, providers: Dictionary) -> void:
@@ -68,6 +75,43 @@ func verify_fog(id: String, script: Script, providers: Dictionary, occludes: boo
 		id + ": exact mirrored visibility")
 	check(fog.call("visible_tiles", both, bounds, wall) == all_tiles, id + ": union of observers")
 	check(fog.call("visible_tiles", left, bounds, {}) == all_tiles, id + ": same unobstructed radius")
+
+
+func verify_data_boundary(providers: Dictionary) -> void:
+	var terrain: RefCounted = MAP.new()
+	var dense: Dictionary = terrain.call("build_chunk", Vector2i.ZERO)
+	var obstacle := Vector2i(2, 1)
+	dense[obstacle] = true
+	var original := dense.duplicate()
+	dense.make_read_only()
+	var sparse: Dictionary = WIRING.blocked_cells(dense)
+	sparse.make_read_only()
+	var start := Vector2i(1, 1)
+	var goal := Vector2i(3, 1)
+	var bounds := Vector2i(8, 8)
+
+	check(dense.size() == 64 and sparse == {obstacle: true}, "dense chunk: adapt only blocked cells")
+	for route_script in [ROUTE_ASTAR, ROUTE_EXTERNAL]:
+		var route: RefCounted = route_script.new()
+		var actual: Array = route.call("find_route", start, goal, bounds, sparse)
+		check(actual.size() == 4 and actual.back() == goal and not actual.has(obstacle),
+			route_script.resource_path + ": converted chunk permits detour")
+		check(route.call("find_route", start, goal, bounds, dense).is_empty(),
+			route_script.resource_path + ": unconverted dense chunk incorrectly blocks the start")
+	var shadow: RefCounted = FOG_SHADOW.new()
+	var observers: Array[Vector2i] = [start]
+	observers.make_read_only()
+	var clear: Dictionary = WIRING.blocked_cells(terrain.call("build_chunk", Vector2i.ZERO))
+	check(shadow.call("visible_tiles", observers, bounds, clear).has(goal)
+		and not shadow.call("visible_tiles", observers, bounds, sparse).has(goal),
+		"shadow: converted input distinguishes open sight from an actual obstacle")
+	check(dense == original and sparse == {obstacle: true} and observers == [start],
+		"producers' dense flags, sparse obstacles and positions remain unchanged")
+
+	var future_route: Dictionary = providers["external"].duplicate()
+	future_route["contract"] = 2
+	check(not matches_v1(future_route, "routes.cardinal", "path_external.gd"),
+		"route: same capability with v2 does not satisfy the v1 consumer")
 
 
 func row_mask(first: int, last: int) -> Dictionary:
