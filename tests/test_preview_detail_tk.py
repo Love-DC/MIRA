@@ -26,9 +26,7 @@ class PreviewDetailTkTests(unittest.TestCase):
             self.assertEqual(detail.cget("state"), "disabled")
             self.assertGreater(detail.winfo_height(), 2 * detail.dlineinfo("1.0")[3])
             self.assertTrue(all(button.instate(["disabled"]) for button in actions))
-            install = shell.grid_slaves(row=4, column=0)[0].nametowidget("install_a")
-            self.assertLessEqual(install.winfo_rooty() - root.winfo_rooty() + install.winfo_height(),
-                                 root.winfo_height())
+            self.assertFalse(shell.grid_slaves(row=4, column=0))
             detail.yview_moveto(1.0)
             root.update()
             self.assertEqual(detail.yview()[1], 1.0)
@@ -38,6 +36,9 @@ class PreviewDetailTkTests(unittest.TestCase):
             root.update()
             self.assertEqual(detail.yview()[0], 0.0)
             self.assertIn("使用下方", detail.get("1.0", "end"))
+            install = shell.grid_slaves(row=4, column=0)[0].nametowidget("install_a")
+            self.assertLessEqual(install.winfo_rooty() - root.winfo_rooty() + install.winfo_height(),
+                                 root.winfo_height())
 
     def test_scaled_keyboard_detail_does_not_trap_tab_or_clip_install_actions(self):
         import tkinter as tk
@@ -61,6 +62,9 @@ class PreviewDetailTkTests(unittest.TestCase):
             try:
                 root.geometry("545x400")
                 root.update()
+                listing.selection_clear(0, "end")
+                listing.selection_set(1)
+                listing.event_generate("<<ListboxSelect>>")
                 root.focus_force()
                 listing.focus_set()
                 root.update()
@@ -95,7 +99,10 @@ class PreviewDetailTkTests(unittest.TestCase):
         from time import monotonic, sleep
         from platform_core.fixture_install import FixtureStore, read_fixture_state
 
-        rows = [{"app_id": "platform-check", "channel": "preview"}]
+        rows = [
+            {"app_id": "unbroken-frontier", "channel": "preview"},
+            {"app_id": "platform-check", "channel": "preview"},
+        ]
         pins = {slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}
         with TemporaryDirectory() as home, patch(
             "platform_core.fixture_install.PINS", {"Windows": pins}
@@ -123,6 +130,17 @@ class PreviewDetailTkTests(unittest.TestCase):
                 try:
                     shell = listing.master
                     description = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                    def pick(index):
+                        listing.selection_clear(0, "end")
+                        listing.selection_set(index)
+                        listing.event_generate("<<ListboxSelect>>")
+                        root.update()
+
+                    root.update()
+                    self.assertIn("没有通过 MIRA 提供的发行安装包", description.get("1.0", "end"))
+                    self.assertFalse(shell.grid_slaves(row=4, column=0))
+                    self.assertEqual(read_fixture_state(root_path), ("B", "A"))
+                    pick(1)
                     self.assertIn("已禁用新安装", description.get("1.0", "end"))
                     self.assertTrue(all(button.instate(["disabled"]) for button in actions))
                     panel = shell.grid_slaves(row=4, column=0)[0]
@@ -141,6 +159,12 @@ class PreviewDetailTkTests(unittest.TestCase):
                             sleep(0.01)
                         self.fail(root.getvar(status))
 
+                    self.assertIn("当前：B；可回退：A", root.getvar(status))
+                    self.assertTrue(panel.winfo_ismapped())
+                    pick(0)
+                    self.assertFalse(panel.winfo_ismapped())
+                    pick(1)
+                    self.assertIs(shell.grid_slaves(row=4, column=0)[0], panel)
                     self.assertIn("当前：B；可回退：A", root.getvar(status))
                     panel.nametowidget("rollback").invoke()
                     wait_for("当前：A；可回退：B")
