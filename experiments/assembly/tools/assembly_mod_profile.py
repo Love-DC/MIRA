@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library, private_library
-from tools.mod_creator import validate
+from tools.mod_creator import archive, validate
 if __package__:
     from . import compose_demo
 else:
@@ -64,6 +64,27 @@ def _selection_values(manifest: dict) -> dict:
         profile.need(values["fog"] is None or isinstance(values["fog"], str),
                      "Assembly fog must be a bundled ID or null")
     return values
+
+
+def export_assembly_mod(destination: Path, mod_id: str, version: int, selection: dict) -> dict:
+    """Package only the explicitly selected, bundled Assembly switches."""
+    destination = Path(destination)
+    if destination.suffix.lower() != ".zip" or destination.name.lower().endswith(".mira-assembly.zip"):
+        raise ValueError("请选择普通 .zip 文件名，不是 .mira-assembly.zip 作品包。")
+    choices = _selection_values({"assembly_selection": selection})
+    catalog = compose_demo.DEMO / "components.json"
+    compose_demo._check(catalog.parent, compose_demo._providers(catalog),
+                        {**compose_demo.new_selection(), **choices})
+    manifest = {"schema": 1, "id": mod_id, "version": version, "provider": "content",
+                "default_enabled": False, "requires": {}, "assembly_selection": choices}
+    with TemporaryDirectory(prefix="mira-mod-export-") as scratch:
+        source = Path(scratch) / "mod.json"
+        source.write_text(json.dumps(manifest), encoding="utf-8")
+        payload, descriptor = validate(source)
+    package = archive(payload, descriptor)
+    with destination.open("xb") as output:
+        output.write(package)
+    return descriptor
 
 
 def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:

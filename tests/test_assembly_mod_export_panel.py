@@ -45,6 +45,31 @@ class AssemblyModExportPanelTests(unittest.TestCase):
                 export_mod(package, "studio.clear_route", 2, "grid_astar", "shadow_fog")
             self.assertEqual(package.read_bytes(), before_zip)
 
+    def test_single_switch_roundtrip_preserves_recipient_other_settings(self):
+        from experiments.assembly.tools.assembly_mod_profile import (
+            apply_imported_choice, export_assembly_mod, import_assembly_mod,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            library = root / "private"
+            library.mkdir(mode=0o700)
+            output = root / "fogless.zip"
+            export_assembly_mod(output, "studio.fogless", 3, {"fog": None})
+            chosen = import_assembly_mod(output, library)
+            self.assertEqual((chosen.mod_id, chosen.version), ("studio.fogless", 3))
+            parent = {"schema": 2, "terrain": "canal_crossings", "relay_site": "split_relay",
+                      "orders": "rts_units", "routes": "external", "fog": "shadow_fog",
+                      "snapshot": "local_json"}
+            original = parent.copy()
+            actual = apply_imported_choice(library, mod_id=chosen.mod_id, version=chosen.version,
+                                           sha256=chosen.sha256, draft=parent)
+            self.assertEqual(actual, {**original, "fog": None})
+            self.assertEqual(parent, original)
+            for fields in ({}, {"terrain": "chunk_map"}, {"routes": "arbitrary-provider"}):
+                with self.subTest(fields=fields), self.assertRaises(ValueError):
+                    export_assembly_mod(root / "bad.zip", "studio.bad", 1, fields)
+                self.assertFalse((root / "bad.zip").exists())
+
     def test_panel_button_callback_writes_after_file_choice(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "chosen.zip"

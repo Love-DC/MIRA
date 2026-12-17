@@ -1,6 +1,7 @@
 """Frozen entry point for the shipped standalone Assembly Field composer."""
 
 import argparse
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -23,20 +24,14 @@ import share_assembly
 def verify_local_mod_zip(work):
     """Exercise frozen imports before opening any Windows GUI."""
     import assembly_mod_profile
-    from tools import mod_creator
-
-    manifest = work / "mod.json"
-    manifest.write_text('{"schema":1,"id":"studio.freeze","version":1,"default_enabled":false,'
-                        '"provider":"content","assembly_selection":{"fog":null}}', encoding="utf-8")
-    payload, descriptor = mod_creator.validate(manifest)
     archive = work / "mod.zip"
-    archive.write_bytes(mod_creator.archive(payload, descriptor))
+    descriptor = assembly_mod_profile.export_assembly_mod(archive, "studio.freeze", 1, {"fog": None})
     library = work / "library"
     library.mkdir(mode=0o700)
     result = assembly_mod_profile.import_assembly_mod(archive, library)
     cached = library / (descriptor["sha256"] + ".json")
     if (result.mod_id, result.version, result.sha256) != ("studio.freeze", 1, descriptor["sha256"]) \
-            or cached.read_bytes() != payload:
+            or json.loads(cached.read_bytes())["assembly_selection"] != {"fog": None}:
         raise RuntimeError("Frozen Composer did not import the verified ZIP")
 
 
