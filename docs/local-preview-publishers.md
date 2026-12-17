@@ -14,6 +14,20 @@ python -m unittest discover -s tests -p test_two_local_publishers.py -v
 目录请求会被拒绝。测试自动关闭服务并删除临时文件，不接触系统证书库、
 MIRA 官方账号或服务器。
 
+## 从一份 Windows x64 ZIP 开始
+
+无需手写两个 JSON 文件或计算哈希。从 MIRA 仓库根目录运行：
+
+```sh
+python -m tools.stage_windows_release game.zip my-input --app-id independent-scout --channel preview --sequence 1 --version 0.1.0
+python -m tools.build_preview_feed my-input my-feed
+```
+
+两个输出目录都必须尚不存在，父目录必须已存在。第一条命令复制原 ZIP，
+生成标准目录和发行清单；不解压、不执行、不检查可执行文件的架构或
+Authenticode 签名。第二条为本地预览签发独立、短时有效的 TUF 元数据。
+两条命令都不上传文件，也不会让制品获得安装许可。
+
 ## 用自己的本地目录重复生成
 
 先按[目录协议](protocol.md)准备两个文件树。每个输入目录含
