@@ -67,7 +67,7 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(json.loads(self.child.read_bytes()), candidate)
         self.assertEqual(self.parent.read_bytes(), self.original)
 
-    def make_window(self, *, godot=None, preview_available=True, paired_root=None):
+    def make_window(self, *, godot=None, preview_available=True, paired_root=None, mod_library=None):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -76,7 +76,7 @@ class ComposerTest(unittest.TestCase):
             self.skipTest(f"Tk display unavailable: {exc}")
         self.addCleanup(root.destroy)
         ui = Composer(root, self.parent, godot=godot, preview_available=preview_available,
-                      paired_root=paired_root)
+                      paired_root=paired_root, mod_library=mod_library)
         root.update()
         self.assertTrue(ui.winfo_viewable())
         return root, ui
@@ -145,6 +145,72 @@ class ComposerTest(unittest.TestCase):
         player.unlink()
         with self.assertRaisesRegex(ValueError, "配套播放器缺失"):
             preview_args(self.engine, self.child, value, paired_root=bundle)
+
+    def test_explicit_local_mod_choice_changes_only_the_in_memory_draft(self):
+        from types import SimpleNamespace
+        from scout_names import write_pair
+        from share_assembly import SUFFIX, pack
+
+        bundle, _player = self.make_paired_player()
+        _root, ordinary = self.make_window(paired_root=bundle)
+        self.assertNotIn("apply_local_mod", ordinary.children)
+
+        folder = self.child.parent / "private imported library"
+        root, ui = self.make_window(godot=self.engine, mod_library=folder)
+        root.geometry("620x460")
+        mod_button = ui.nametowidget("apply_local_mod")
+        seed = self.child.with_name("named input.json")
+        value = {**json.loads(self.original), "terrain": "canal_crossings", "schema": 2, "relay_site": "split_relay"}
+        write_pair(seed, value, ("河风", "砾光"))
+        intake = seed.with_name("source" + SUFFIX)
+        pack(seed, intake)
+        before = intake.read_bytes()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(intake)):
+            ui.open_button.invoke()
+        root.update()
+        self.assertTrue(mod_button.winfo_ismapped())
+        self.assertLessEqual(mod_button.winfo_rooty() + mod_button.winfo_height(),
+                             root.winfo_rooty() + root.winfo_height())
+        parent = ui.parent_path
+        receipt = ui.import_origin
+        original = ui._draft_selection()
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        choice = SimpleNamespace(mod_id="example.local", version="1.0.0", sha256="0" * 64)
+        with (patch("composer_ui.import_module") as adaptation,
+              patch("composer_ui.LocalModDialog") as dialog,
+              patch("composer_ui.subprocess.Popen") as processes,
+              patch("tkinter.filedialog.asksaveasfilename") as saved):
+            helper = adaptation.return_value
+            helper.imported_choices.return_value = (choice,)
+            dialog.return_value.result = None
+            mod_button.invoke()
+            helper.apply_imported_choice.assert_not_called()
+            self.assertEqual(ui._draft_selection(), original)
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            dialog.return_value.result = choice
+            helper.apply_imported_choice.side_effect = ValueError("pin changed")
+            mod_button.invoke()
+            self.assertEqual(ui._draft_selection(), original)
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            self.assertIn("未应用本地 MOD", ui.status.get())
+            helper.apply_imported_choice.side_effect = None
+            helper.apply_imported_choice.return_value = original
+            mod_button.invoke()
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            helper.apply_imported_choice.return_value = {**original, "routes": "external", "fog": None}
+            mod_button.invoke()
+            helper.apply_imported_choice.assert_called_with(
+                folder, mod_id=choice.mod_id, version=choice.version, sha256=choice.sha256, draft=original,
+            )
+            processes.assert_not_called()
+            saved.assert_not_called()
+        self.assertEqual(ui._draft_selection(), {**original, "routes": "external", "fog": None})
+        self.assertEqual(ui.scout_names, ("河风", "砾光"))
+        self.assertEqual(ui.parent_path, parent)
+        self.assertIs(ui.import_origin, receipt)
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertEqual(intake.read_bytes(), before)
+        self.assertFalse(self.child.exists())
 
     def test_fixed_sample_starts_without_dialog_or_editing_the_current_work(self):
         bundle, engine = self.make_paired_player()
