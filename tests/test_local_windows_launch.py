@@ -257,6 +257,122 @@ class LocalWindowsLaunchTest(TestCase):
             start.assert_not_called()
         self.assertEqual(self.save.read_text(), "preserve")
 
+    def test_uninstall_removes_only_confirmed_app_versions_and_preserves_saves_mods_and_cache(self):
+        config, records = self.approved_rollback_state()
+        mods = self.save.with_name("private-mod-fixture")
+        other = self.save.with_name("other-app-fixture")
+        mods.write_bytes(b"keep mods")
+        other.write_bytes(b"keep other")
+        home = self.store.home / "installed"
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(installer.subprocess, "Popen") as process):
+            self.assertIsNone(config.uninstall_candidate(self.other))
+            self.assertIsNone(config.uninstall_candidate(dict(self.row, channel="stable")))
+            shown = config.uninstall_candidate(self.row)
+            self.assertEqual(shown, (records[3], records[1], 3))
+            result = config.uninstall(self.row, shown)
+            self.assertEqual(result.removed, (records[3].sha256, records[1].sha256))
+            self.assertEqual(result.remaining, ())
+            self.assertEqual(result.highest, 3)
+            self.assertIsNone(config.uninstall_candidate(self.row))
+            process.assert_not_called()
+        self.assertEqual(self.store.state(), {"current": None, "previous": None, "highest": 3})
+        self.assertFalse((home / records[3].sha256).exists())
+        self.assertFalse((home / records[1].sha256).exists())
+        self.assertTrue((home / records[2].sha256).is_dir())
+        self.assertTrue(all((self.store.blobs / r.sha256).is_file() for r in records.values()))
+        self.assertEqual(self.save.read_text(), "preserve")
+        self.assertEqual(mods.read_bytes(), b"keep mods")
+        self.assertEqual(other.read_bytes(), b"keep other")
+
+    def test_uninstall_refuses_stale_or_unknown_contents_and_reports_partial_without_retry(self):
+        config, records = self.approved_rollback_state()
+        home = self.store.home / "installed"
+        added = self.tree / "unapproved.txt"
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(installer.subprocess, "Popen") as process):
+            shown = config.uninstall_candidate(self.row)
+            self.rollback_pointer(records[3], records[2])
+            with self.assertRaisesRegex(ValueError, "已显示的卸载版本不再可用"):
+                config.uninstall(self.row, shown)
+            self.assertEqual(self.store.state()["previous"], records[2])
+            self.rollback_pointer(records[3], records[1])
+            added.write_bytes(b"preserve unknown")
+            with self.assertRaisesRegex(ValueError, "installed files differ"):
+                config.uninstall(self.row, shown)
+            self.assertEqual(self.store.state()["current"], records[3])
+            self.assertEqual(added.read_bytes(), b"preserve unknown")
+            self.assertTrue(all((home / r.sha256).is_dir() for r in records.values()))
+            added.unlink()
+
+            commit = self.store._commit
+
+            def add_file_after_deactivation(*args):
+                commit(*args)
+                added.write_bytes(b"late unknown")
+
+            with patch.object(self.store, "_commit", side_effect=add_file_after_deactivation):
+                result = config.uninstall(self.row, shown)
+                self.assertEqual(result.removed, (records[3].sha256,))
+                self.assertEqual(result.remaining, (records[1].sha256,))
+                self.assertEqual(result.highest, 3)
+            self.assertEqual(self.store.state(), {"current": None, "previous": None, "highest": 3})
+            self.assertEqual(added.read_bytes(), b"late unknown")
+            self.assertEqual((self.tree / "game.exe").read_bytes(), self.contents["game.exe"])
+            self.assertIsNone(config.uninstall_candidate(self.row))
+            process.assert_not_called()
+        self.assertEqual(self.save.read_text(), "preserve")
+
+    def test_existing_window_button_uninstall_requires_confirmation_and_keeps_save(self):
+        import tkinter as tk
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        config, records = self.approved_rollback_state()
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch("tkinter.messagebox.askyesno", side_effect=[False, True]) as confirm,
+              patch.object(installer.subprocess, "Popen") as process):
+            root, listing, _, actions = make_window([self.other, self.row], local_windows_test_launch=config)
+            try:
+                button = actions[0].master.nametowidget("uninstall_approved_test")
+                root.update()
+                self.assertTrue(button.instate(["disabled"]))
+                listing.selection_clear(0, "end")
+                listing.selection_set(1)
+                listing.event_generate("<<ListboxSelect>>")
+                root.update()
+                self.assertFalse(button.instate(["disabled"]))
+                button.invoke()
+                self.assertEqual(self.store.state()["current"], records[3])
+                self.assertEqual(confirm.call_args.kwargs["default"], "no")
+                text = confirm.call_args.args[1]
+                for required in ("3.0", "1.0", "存档", "MOD", "缓存", "MIRA"):
+                    self.assertIn(required, text)
+                self.assertTrue((self.tree / "game.exe").is_file())
+                button.invoke()
+                detail = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                deadline = monotonic() + 3
+                while monotonic() < deadline:
+                    root.update()
+                    if "已卸载测试版本" in detail.get("1.0", "end"):
+                        break
+                    sleep(0.01)
+                self.assertIn("已卸载测试版本", detail.get("1.0", "end"))
+                self.assertTrue(button.instate(["disabled"]))
+                self.assertIsNone(self.store.state()["current"])
+                self.assertEqual(self.save.read_text(), "preserve")
+                process.assert_not_called()
+            finally:
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
     def test_existing_window_button_exposes_only_approved_rollback_without_starting(self):
         import tkinter as tk
         gc.collect()
