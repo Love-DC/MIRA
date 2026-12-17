@@ -379,6 +379,40 @@ class ComposerTest(unittest.TestCase):
                 self.assertEqual(json.loads(new.read_bytes()), baseline)
                 self.assertEqual(old.read_bytes(), before)
 
+    def test_name_dialog_cancel_preserves_original_and_confirmation_saves_pair(self):
+        from scout_names import attachment_for, read_optional, write_pair
+
+        bundle, _player = self.make_paired_player()
+        _root, ui = self.make_window(paired_root=bundle)
+        old = self.child.with_name("existing named draft.json")
+        write_pair(old, json.loads(self.original), ("河风", "砾光"))
+        old_sidecar = attachment_for(old)
+        original = (old.read_bytes(), old_sidecar.read_bytes())
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(old)):
+            ui.open_button.invoke()
+        self.assertEqual(ui.scout_names, ("河风", "砾光"))
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        with patch("composer_ui.ScoutNameDialog") as dialog:
+            dialog.return_value.result = None
+            ui.names_button.invoke()
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            self.assertEqual(ui.scout_names, ("河风", "砾光"))
+            self.assertEqual((old.read_bytes(), old_sidecar.read_bytes()), original)
+            dialog.return_value.result = ("雨行", "岩灯")
+            ui.names_button.invoke()
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertIn("雨行 / 岩灯", ui.preview.get())
+        with (patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)),
+              patch("composer_ui.subprocess.Popen") as process):
+            ui.save_button.invoke()
+            process.assert_not_called()
+            self.assertEqual(self.child.read_bytes(), original[0])
+            self.assertEqual(read_optional(self.child), ("雨行", "岩灯"))
+            ui.play_button.invoke()
+            process.assert_called_once()
+            self.assertEqual(process.call_args.args[0][-1], str(self.child))
+        self.assertEqual((old.read_bytes(), old_sidecar.read_bytes()), original)
+
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)
         self.assertTrue(ui.play_button.instate(["disabled"]))

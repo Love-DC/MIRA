@@ -4,6 +4,7 @@ extends Node2D
 const ORIGIN := Vector2(24, 64)
 const CELL := 24
 const CANAL_RELAY := preload("res://canal_relay.gd")
+const SCOUT_NAMES := preload("res://scout_names.gd")
 const SNAPSHOT_NAMESPACE := "user://mira-assembly/selection-v1-"
 
 const MAX_SELECTION_BYTES := 16 * 1024
@@ -14,6 +15,9 @@ const SELECTION_CAPABILITIES := {
 
 var _snapshot_path := ""
 var _custom_selection := false
+var _selection_path := ""
+var _scout_names: Array[String] = []
+var _scout_font: Font
 var _manifest: Dictionary
 var _catalog: Dictionary
 var _terrain: RefCounted
@@ -81,6 +85,7 @@ func _choose_manifest(arguments: PackedStringArray) -> bool:
 		_failure = "Composition is not a valid JSON object."
 		return false
 	_manifest = decoded.data
+	_selection_path = path
 	_custom_selection = true
 	return true
 
@@ -160,7 +165,19 @@ func _ready() -> void:
 			var chunk: Dictionary = _terrain.call("build_chunk", Vector2i(x, y))
 			_draw_terrain.merge(chunk)
 	_update_vision()
+	_load_scout_names()
 	queue_redraw()
+
+func _load_scout_names() -> void:
+	var appearance := SCOUT_NAMES.from_selection(_selection_path)
+	if appearance.invalid:
+		_status = "Invalid scout names attachment; playing without names."
+		return
+	_scout_names = appearance.names
+	if not _scout_names.is_empty():
+		_scout_font = SCOUT_NAMES.font_for(_scout_names)
+		if _scout_font == null:
+			_status = "No local font covers the scout names; playing without names."
 
 func _export_smoke() -> void:
 	var alternate := "--alternate" in OS.get_cmdline_user_args()
@@ -190,6 +207,8 @@ func _export_smoke() -> void:
 	print("MIRA_ASSEMBLY_SMOKE provider=%s fog=%s route=%d" % [_route_id, str(fog_enabled()), route.size()])
 	if _manifest["schema"] == 2:
 		print("MIRA_ASSEMBLY_RELAY_SITE id=%s center=%s" % [_manifest["relay_site"], str(relay_center())])
+	if not _scout_names.is_empty():
+		print("MIRA_ASSEMBLY_SCOUT_NAMES count=%d visible=%s" % [_scout_names.size(), str(_scout_font != null)])
 	get_tree().quit(0)
 
 
@@ -379,6 +398,14 @@ func _draw() -> void:
 		draw_circle(center, 8, tint)
 		if selection.has(i):
 			draw_arc(center, 11.0, 0.0, TAU, 24, Color.WHITE, 1.7, true)
+		if _scout_font != null and i < _scout_names.size():
+			var text := _scout_names[i]
+			var width := _scout_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+			var bounds: Vector2i = _terrain.get("bounds")
+			var x := clampf(center.x - width * 0.5, ORIGIN.x + 2, ORIGIN.x + bounds.x * CELL - width - 2)
+			var at := Vector2(x, center.y - 12)
+			draw_rect(Rect2(at + Vector2(-2, -13), Vector2(width + 4, 17)), Color(0.03, 0.09, 0.11, 0.9))
+			draw_string(_scout_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
 	if is_walkable(_target):
 		draw_arc(tile_center(_target), 8.0, 0.0, TAU, 24, Color("#fff1af"), 1.4, true)
 	if _dragging:

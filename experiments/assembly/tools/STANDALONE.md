@@ -26,14 +26,26 @@ to that build's player as `MIRA-Assembly.exe -- --composition "C:/path/to/choice
 The Windows package requires neither a Godot editor install nor terminal commands.
 It will not search for or execute another game binary.
 
-## Share a composition
+## Name the scouts and share a composition
 
-Send the saved JSON, not your original template file or its directory. A
-recipient with the same Assembly Field preview catalogue can open that JSON
-with **打开已有组合…**, play it and save a separate remix. The JSON records
-selection IDs only: it does not contain saves, private plugins or their assets,
-and it does not fetch missing or incompatible providers. Use the same preview
-build for both people when sharing.
+Use **侦察员姓名…** to enter two short display names. **取消** leaves the draft
+alone. Leaving both boxes empty and confirming clears the names on the next
+new save. Names change only the visible labels: the recipe and its gameplay
+checkpoint identity are unchanged. No font is downloaded; a player without a
+usable local font will still play normally without labels.
+
+If the composition has names, saving creates an adjacent
+`my-composition.json.names.json` alongside `my-composition.json`. Neither
+existing file is overwritten. To share the names, send this **pair together**
+and keep both files in the same directory. If you rename the recipe, rename
+the attachment to its new complete filename plus `.names.json`. Sending only
+the recipe still works and has no name labels.
+
+A recipient with the same preview catalogue can use **打开已有组合…** to play
+and save a separate remix. A bad name attachment is ignored with a warning.
+The name data contains only two display strings, not scripts, paths, assets,
+private plugins or saves. The recipe itself still records only its original
+v1/v2 choices; it never authorizes or fetches missing components.
 
 ## Build and verify
 

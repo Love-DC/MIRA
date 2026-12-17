@@ -29,7 +29,10 @@ def run_smoke(destination, *, verify_player=False):
         raise RuntimeError("The shipped terrain options are incomplete")
     selection = compose_demo.derive_child(value, terrain="canal_crossings", routes="external",
                                           fog="none", relay_site="lower_relay")
-    error = composer_ui.save_new_selection(destination, selection)
+    names = ("Ridge Finch", "Clay Wren")
+    error = composer_ui.save_new_selection(destination, selection, names=names)
+    if not error and composer_ui.load_display_names(destination) != (names, False):
+        raise RuntimeError("The packaged composition's scout names were not saved as requested")
     if error or composer_ui.inspect(destination)[0] != selection:
         raise RuntimeError(error or "The packaged parentless composition was not saved as requested")
     if verify_player:
@@ -46,7 +49,9 @@ def run_smoke(destination, *, verify_player=False):
                        stderr=subprocess.DEVNULL, check=True, timeout=20)
         marker = "MIRA_ASSEMBLY_SMOKE provider=external fog=false route=38"
         output = log.read_text(encoding="utf-8").splitlines()
-        if marker not in output or "MIRA_ASSEMBLY_RELAY_SITE id=lower_relay center=(25, 19)" not in output:
+        if (marker not in output
+                or "MIRA_ASSEMBLY_RELAY_SITE id=lower_relay center=(25, 19)" not in output
+                or "MIRA_ASSEMBLY_SCOUT_NAMES count=2 visible=true" not in output):
             raise RuntimeError("The paired player did not run the saved composition")
 
 
