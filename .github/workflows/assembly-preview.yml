@@ -158,6 +158,26 @@ jobs:
           "$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant())  MIRA-Assembly.exe" |
             Set-Content (Join-Path $dist 'SHA256SUMS.txt')
           "$env:GITHUB_SHA" | Set-Content (Join-Path $dist 'SOURCE-COMMIT.txt')
+      - name: Discover the verified Windows export as an offline catalog app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $export = Join-Path $env:RUNNER_TEMP 'mira-assembly'
+          $catalog = Join-Path $env:RUNNER_TEMP 'local-assembly-catalog'
+          python -X utf8 -m experiments.assembly.tools.build_catalog_sample --export $export --output $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Could not package the already verified Assembly export.' }
+          python -X utf8 -m platform_core.catalog $catalog
+          if ($LASTEXITCODE -ne 0) { throw 'Generated offline catalog failed integrity verification.' }
+          $view = python -X utf8 -m desktop.app --catalog $catalog --headless
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher could not read the generated offline catalog.' }
+          $rows = @($view | ConvertFrom-Json)
+          if ($rows.Count -ne 1 -or $rows[0].app_id -ne 'mira-assembly-field' -or
+              $rows[0].channel -ne 'preview' -or $rows[0].installable -ne $false -or
+              $rows[0].launchable -ne $false) {
+            throw 'Expected one Assembly Field preview entry without install/launch authorization.'
+          }
+          Write-Host "Verified offline catalog discovery: $view"
+          # This temporary catalog is deliberately not uploaded or published.
       - uses: actions/upload-artifact@v4
         with:
           name: MIRA-Assembly-windows-x64
