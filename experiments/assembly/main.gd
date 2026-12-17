@@ -34,6 +34,7 @@ var _status := "Drag a box around both scouts, then right-click an open tile."
 var _failure := ""
 var _target := Vector2i(-1, -1)
 var _relay_active := false
+var _relay_zone: Rect2i = CANAL_RELAY.ZONE
 var _relay_chinese_font: Font
 
 func _read_object(path: String) -> Dictionary:
@@ -85,8 +86,9 @@ func _choose_manifest(arguments: PackedStringArray) -> bool:
 
 
 func _check_custom_selection() -> bool:
+	var has_relay_site: bool = _manifest.get("schema") == 2
 	for key in _manifest:
-		if key != "schema" and not SELECTION_CAPABILITIES.has(key):
+		if key != "schema" and not SELECTION_CAPABILITIES.has(key) and not (has_relay_site and key == "relay_site"):
 			_failure = "Composition contains an unknown field."
 			return false
 	for slot in SELECTION_CAPABILITIES:
@@ -103,6 +105,11 @@ func _check_custom_selection() -> bool:
 		if entry.get("capability") != SELECTION_CAPABILITIES[slot] or entry.get("contract") != 1:
 			_failure = "Composition '%s' selects an incompatible provider." % slot
 			return false
+	if has_relay_site:
+		var site: Variant = _manifest.get("relay_site")
+		if _manifest["terrain"] != "canal_crossings" or not site is String or not CANAL_RELAY.SITES.has(site):
+			_failure = "Schema-2 requires a fixed relay site on Canal Crossings."
+			return false
 	return true
 
 
@@ -114,10 +121,11 @@ func _ready() -> void:
 		return
 	var catalog := _read_object("res://components.json")
 	_catalog = catalog.get("providers", {})
-	if _manifest.get("schema") != 1 or catalog.get("schema") != 1:
-		_failure = "A schema-1 composition and provider catalogue are required."
+	var version: Variant = _manifest.get("schema")
+	if not (version is float or version is int) or (version != 1 and version != 2) or catalog.get("schema") != 1:
+		_failure = "A schema-1 or schema-2 composition and schema-1 provider catalogue are required."
 		return
-	if _custom_selection and not _check_custom_selection():
+	if (_custom_selection or version == 2) and not _check_custom_selection():
 		return
 	_terrain = _load_provider(str(_manifest.get("terrain")), "terrain.cells")
 	_orders = _load_provider(str(_manifest.get("orders")), "units.orders")
@@ -135,7 +143,10 @@ func _ready() -> void:
 	var selections: Array = [int(_manifest["schema"])]
 	for slot in ["terrain", "orders", "routes", "fog", "snapshot"]:
 		selections.append(_manifest[slot])
-	# The snapshot provider limits stems to 48 characters.
+	if version == 2:
+		selections.append(_manifest["relay_site"])
+		_relay_zone = CANAL_RELAY.SITES[_manifest["relay_site"]]
+	# The snapshot provider limits stems to 48 characters. Schema-1 inputs are unchanged.
 	_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
 	_relay_active = _manifest["terrain"] == "canal_crossings"
@@ -177,6 +188,8 @@ func _export_smoke() -> void:
 			return
 		prior = cell
 	print("MIRA_ASSEMBLY_SMOKE provider=%s fog=%s route=%d" % [_route_id, str(fog_enabled()), route.size()])
+	if _manifest["schema"] == 2:
+		print("MIRA_ASSEMBLY_RELAY_SITE id=%s center=%s" % [_manifest["relay_site"], str(relay_center())])
 	get_tree().quit(0)
 
 
@@ -309,21 +322,25 @@ func _load() -> void:
 	_update_vision()
 	_status = "Checkpoint restored."
 
+func relay_center() -> Vector2i:
+	return _relay_zone.get_center()
+
+
 func relay_feedback() -> String:
 	if not _relay_active:
 		return ""
-	return CANAL_RELAY.feedback(CANAL_RELAY.occupied_tiles(unit_cells()))
+	return CANAL_RELAY.feedback(CANAL_RELAY.occupied_tiles(unit_cells(), _relay_zone))
 
 
 func _draw_relay(font: Font, cells: Array[Vector2i]) -> void:
-	var count := CANAL_RELAY.occupied_tiles(cells)
+	var count := CANAL_RELAY.occupied_tiles(cells, _relay_zone)
 	var complete := count >= CANAL_RELAY.SCOUTS_REQUIRED
 	var color := Color("#acecc2") if complete else Color("#ffcf69")
-	var outline := Rect2(ORIGIN + Vector2(CANAL_RELAY.ZONE.position) * CELL,
-		Vector2(CANAL_RELAY.ZONE.size) * CELL)
+	var outline := Rect2(ORIGIN + Vector2(_relay_zone.position) * CELL,
+		Vector2(_relay_zone.size) * CELL)
 	# Fixed visible map marker, not a source of fog-of-war vision.
 	draw_rect(outline, color, false, 2.0)
-	draw_arc(tile_center(CANAL_RELAY.BEACON), 10.0, 0.0, TAU, 24, color, 2.0, true)
+	draw_arc(tile_center(relay_center()), 10.0, 0.0, TAU, 24, color, 2.0, true)
 	var panel_font := _relay_chinese_font if _relay_chinese_font != null else font
 	for line in CANAL_RELAY.panel_lines(count, _relay_chinese_font != null):
 		draw_string(panel_font, Vector2(CANAL_RELAY.PANEL.position.x, float(line["y"])),

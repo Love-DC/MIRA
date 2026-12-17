@@ -15,13 +15,24 @@ SLOTS = {
     "snapshot": "snapshot.unit_tiles",
 }
 CONTRACT = 1
+RELAY_TERRAIN = "canal_crossings"
+RELAY_SITES = ("east_relay", "lower_relay")
+
+
+def _read_with_schemas(path, allowed):
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] not in allowed:
+        choices = " or ".join(f"schema-{version}" for version in allowed)
+        raise ValueError(f"{path}: expected an assembly {choices} object")
+    return value
 
 
 def _read_schema_1(path):
-    value = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] != 1:
-        raise ValueError(f"{path}: expected an assembly schema-1 object")
-    return value
+    return _read_with_schemas(path, (1,))
+
+
+def _read_composition(path):
+    return _read_with_schemas(path, (1, 2))
 
 
 def _providers(path):
@@ -53,8 +64,13 @@ def _alternatives(root, providers, capability):
 
 
 def _check(root, providers, composition):
-    if set(composition) != {"schema", *SLOTS}:
-        raise ValueError("parent must contain schema, terrain, orders, routes, fog and snapshot only")
+    has_relay_site = composition["schema"] == 2
+    expected = {"schema", *SLOTS} | ({"relay_site"} if has_relay_site else set())
+    if set(composition) != expected:
+        raise ValueError("composition fields do not match its schema")
+    if has_relay_site and (composition["terrain"] != RELAY_TERRAIN
+                           or composition["relay_site"] not in RELAY_SITES):
+        raise ValueError("schema-2 requires one of the two fixed relay sites on Canal Crossings")
     for slot, capability in SLOTS.items():
         provider_id = composition[slot]
         if slot == "fog" and provider_id is None:
@@ -72,6 +88,24 @@ def _check(root, providers, composition):
             raise ValueError(f"{slot}: {provider_id!r} has no local demo script; {suggestion}")
 
 
+def derive_child(parent, *, terrain=None, routes=None, fog=None, relay_site=None):
+    """Make a new choice. An explicit relay upgrades it; leaving Canal Crossings removes it."""
+    child = dict(parent)
+    if terrain is not None:
+        child["terrain"] = terrain
+    if routes is not None:
+        child["routes"] = routes
+    if fog is not None:
+        child["fog"] = None if fog.casefold() == "none" else fog
+    if relay_site is not None:
+        child["schema"] = 2
+        child["relay_site"] = relay_site
+    elif child["terrain"] != RELAY_TERRAIN and child["schema"] == 2:
+        child["schema"] = 1
+        child.pop("relay_site")
+    return child
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Inspect local demo providers or write a new composition; never loads game code.",
@@ -84,6 +118,7 @@ def main(argv=None):
     derive.add_argument("--parent", type=Path, default=DEMO / "composition.json",
                         help="parent composition (default: bundled composition.json)")
     derive.add_argument("--terrain", help="choose an installed terrain provider ID")
+    derive.add_argument("--relay-site", choices=RELAY_SITES, help="choose a fixed Canal Crossings relay")
     derive.add_argument("--routes", help="choose a compatible routes provider")
     derive.add_argument("--fog", help="choose a compatible vision provider, or 'none'")
     derive.add_argument("--output", type=Path, required=True, help="new file; existing paths are refused")
@@ -99,15 +134,10 @@ def main(argv=None):
                 print(f"{name}: {info['capability']} contract {info['contract']} ({status})")
             return 0
 
-        parent = _read_schema_1(args.parent)
+        parent = _read_composition(args.parent)
         _check(root, providers, parent)
-        child = dict(parent)
-        if args.terrain is not None:
-            child["terrain"] = args.terrain
-        if args.routes is not None:
-            child["routes"] = args.routes
-        if args.fog is not None:
-            child["fog"] = None if args.fog.casefold() == "none" else args.fog
+        child = derive_child(parent, terrain=args.terrain, routes=args.routes, fog=args.fog,
+                             relay_site=args.relay_site)
         _check(root, providers, child)
         payload = json.dumps(child, indent=2, ensure_ascii=False) + "\n"
         with args.output.open("x", encoding="utf-8", newline="\n") as file:

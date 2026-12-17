@@ -3,7 +3,6 @@ extends SceneTree
 const RELAY := preload("res://canal_relay.gd")
 const FIRST_GATE := Vector2i(10, 5)
 const SECOND_GATE := Vector2i(20, 17)
-const STOP := Vector2i(23, 11)
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -87,27 +86,32 @@ func run() -> void:
 		print("MIRA_CANAL_RELAY default_goal=absent")
 		quit()
 		return
+	var chosen: String = demo.get("_manifest").get("relay_site", "east_relay")
+	var center: Vector2i = demo.call("relay_center")
+	if center != (Vector2i(25, 19) if chosen == "lower_relay" else Vector2i(25, 11)):
+		fail("relay did not use the selected fixed site")
+		return
 	if demo.call("relay_feedback") != "At relay: 0/2":
 		fail("relay did not start incomplete")
 		return
-	if RELAY.occupied_tiles([RELAY.BEACON, RELAY.BEACON]) != 1:
+	if RELAY.occupied_tiles([center, center], Rect2i(center - Vector2i.ONE, Vector2i(3, 3))) != 1:
 		fail("two scouts on one tile must not satisfy the relay")
 		return
-	var first := await move_to(demo, 0, RELAY.BEACON)
+	var first := await move_to(demo, 0, center)
 	if not first.has(FIRST_GATE) or not first.has(SECOND_GATE) \
 			or demo.call("relay_feedback") != "At relay: 1/2":
 		fail("one scout did not cross both gates or reached an invalid goal state")
 		return
-	var second := await move_to(demo, 1, RELAY.BEACON + Vector2i.DOWN)
+	var second := await move_to(demo, 1, center + Vector2i.DOWN)
 	if not second.has(FIRST_GATE) or not second.has(SECOND_GATE) \
 			or demo.call("relay_feedback") != "Relay complete: 2/2":
 		fail("both scouts did not complete the relay")
 		return
-	var departure := await move_to(demo, 1, STOP)
+	var departure := await move_to(demo, 1, center + Vector2i(-2, 0))
 	if departure.is_empty() or demo.call("relay_feedback") != "At relay: 1/2":
 		fail("relay did not update after a scout left")
 		return
 	var fog_id: String = demo.get("_manifest").get("fog")
-	print("MIRA_CANAL_RELAY route=%s fog=%s progress=0/2,1/2,2/2,1/2" %
-		[demo.call("path_provider"), fog_id])
+	print("MIRA_CANAL_RELAY route=%s fog=%s site=%s progress=0/2,1/2,2/2,1/2" %
+		[demo.call("path_provider"), fog_id, chosen])
 	quit()

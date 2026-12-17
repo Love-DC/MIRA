@@ -3,14 +3,15 @@ extends RefCounted
 
 const ZONE := Rect2i(24, 10, 3, 3)
 const BEACON := Vector2i(25, 11)
+const SITES := {"east_relay": ZONE, "lower_relay": Rect2i(24, 18, 3, 3)}
 const SCOUTS_REQUIRED := 2
 const PANEL := Rect2(810, 463, 140, 155)
 const PROGRESS_SIZE := 26
 
-static func occupied_tiles(cells: Array[Vector2i]) -> int:
+static func occupied_tiles(cells: Array[Vector2i], zone: Rect2i = ZONE) -> int:
 	var occupied := {}
 	for cell in cells:
-		if ZONE.has_point(cell):
+		if zone.has_point(cell):
 			occupied[cell] = true
 	return occupied.size()
 

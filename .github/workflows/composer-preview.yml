@@ -53,11 +53,12 @@ jobs:
             throw 'Frozen composer save test failed.'
           }
           $choice = Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
-          if ($choice.schema -ne 1 -or $choice.terrain -ne 'canal_crossings' -or
+          if ($choice.schema -ne 2 -or $choice.terrain -ne 'canal_crossings' -or
+              $choice.relay_site -ne 'lower_relay' -or
               $choice.routes -ne 'external' -or $null -ne $choice.fog) {
             throw 'Unexpected composition saved by frozen composer.'
           }
-          Write-Host 'Verified the relocated composer ran its paired player (canal terrain, external routes, fog off).'
+          Write-Host 'Verified the relocated composer ran its paired player (lower relay, canal terrain, external routes, fog off).'
           $env:GITHUB_SHA | Set-Content -LiteralPath 'dist/MIRA-Composer/SOURCE-COMMIT.txt'
       - uses: actions/upload-artifact@v4
         with:

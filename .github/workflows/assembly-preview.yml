@@ -109,6 +109,28 @@ jobs:
           }
           & $env:GODOT --headless --path $project --script res://terrain_variant_test.gd -- --composition $canal
           if ($LASTEXITCODE -ne 0) { throw 'Canal route acceptance failed.' }
+          if ($canalSlot -ne 'user://mira-assembly/selection-v1-ba36b88c5d6d7b60803585be0e62af7c.json') {
+            throw 'The existing schema-1 canal checkpoint identity changed.'
+          }
+          $east = Join-Path $profile 'relay v2 east.json'
+          $lower = Join-Path $profile 'relay v2 lower.json'
+          $choice.schema = 2
+          $choice | Add-Member -NotePropertyName relay_site -NotePropertyValue 'east_relay'
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $east -Encoding utf8
+          $choice.relay_site = 'lower_relay'
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $lower -Encoding utf8
+          $eastSlot = Assert-Slot miss $east
+          $lowerSlot = Assert-Slot miss $lower
+          if ($canalSlot -eq $eastSlot -or $canalSlot -eq $lowerSlot -or $eastSlot -eq $lowerSlot) {
+            throw 'Schema and fixed relay site must isolate each checkpoint.'
+          }
+          foreach ($map in @($east, $lower)) {
+            $writtenSlot = Assert-Slot write $map
+            if ($writtenSlot -ne (Assert-Slot read $map)) { throw 'Versioned relay did not reopen its own slot.' }
+            & $env:GODOT --headless --path $project --script res://canal_relay_test.gd -- --composition $map
+            if ($LASTEXITCODE -ne 0) { throw "Versioned relay goal could not be completed: $map" }
+          }
+          if ($canalSlot -ne (Assert-Slot read $canal)) { throw 'The legacy canal slot did not survive v2 saves.' }
       - name: Complete the Canal Relay objective through actual scene input
         shell: pwsh
         timeout-minutes: 3
@@ -148,6 +170,8 @@ jobs:
         run: |
           python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k recipient -v
           if ($LASTEXITCODE -ne 0) { throw 'JSON-only composition handoff failed.' }
+          python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k relay_sites -v
+          if ($LASTEXITCODE -ne 0) { throw 'Fixed relay schema acceptance or rejection is incorrect.' }
       - name: Export an unsigned portable Windows sample
         shell: pwsh
         env:

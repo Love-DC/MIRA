@@ -30,9 +30,10 @@ def run_smoke(destination, *, verify_player=False):
     if set(terrain) != {"chunk_map", "canal_crossings"}:
         raise RuntimeError("The shipped terrain options are incomplete")
     error = composer_ui.save_selection(parent, destination, "external", composer_ui.NO_FOG,
-                                       terrain="canal_crossings")
+                                       terrain="canal_crossings", relay_site="lower_relay")
     if (error or composer_ui.inspect(destination)[0] != {
-        **value, "terrain": "canal_crossings", "routes": "external", "fog": None,
+        **value, "schema": 2, "terrain": "canal_crossings", "routes": "external",
+        "fog": None, "relay_site": "lower_relay",
     } or parent.read_bytes() != before):
         raise RuntimeError(error or "The packaged composition was not saved as requested")
     if verify_player:
@@ -48,7 +49,8 @@ def run_smoke(destination, *, verify_player=False):
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True, timeout=20)
         marker = "MIRA_ASSEMBLY_SMOKE provider=external fog=false route=38"
-        if marker not in log.read_text(encoding="utf-8").splitlines():
+        output = log.read_text(encoding="utf-8").splitlines()
+        if marker not in output or "MIRA_ASSEMBLY_RELAY_SITE id=lower_relay center=(25, 19)" not in output:
             raise RuntimeError("The paired player did not run the saved composition")
 
 

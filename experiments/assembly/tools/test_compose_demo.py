@@ -68,6 +68,44 @@ class ComposeDemoTest(unittest.TestCase):
         self.assertIn("unknown provider", refused.stderr)
         self.assertFalse(self.output.with_name("untrusted-map.json").exists())
 
+    def test_explicit_fixed_relay_is_versioned_and_leaving_canal_reverts_to_v1(self):
+        old = self.derive("--terrain", "canal_crossings")
+        self.assertEqual(old.returncode, 0, old.stderr)
+        original = self.output.read_bytes()
+        self.assertEqual(json.loads(original)["schema"], 1)
+        lower = self.output.with_name("lower.json")
+        change = self.derive("--relay-site", "lower_relay", parent=self.output, output=lower)
+        self.assertEqual(change.returncode, 0, change.stderr)
+        v2 = {**json.loads(original), "schema": 2, "relay_site": "lower_relay"}
+        self.assertEqual(json.loads(lower.read_bytes()), v2)
+        east = lower.with_name("east.json")
+        change = self.derive("--relay-site", "east_relay", parent=lower, output=east)
+        self.assertEqual(change.returncode, 0, change.stderr)
+        self.assertEqual(json.loads(east.read_bytes()), {**v2, "relay_site": "east_relay"})
+        ridge = lower.with_name("ridge.json")
+        change = self.derive("--terrain", "chunk_map", parent=lower, output=ridge)
+        self.assertEqual(change.returncode, 0, change.stderr)
+        self.assertEqual(json.loads(ridge.read_bytes()), {**json.loads(original), "terrain": "chunk_map"})
+        self.assertEqual(self.output.read_bytes(), original)
+        self.assertEqual(json.loads(lower.read_bytes()), v2)
+
+    def test_relay_schema_rejects_extras_coordinates_wrong_map_and_unknown_id(self):
+        canal = {**json.loads((DEMO / "composition.json").read_bytes()), "terrain": "canal_crossings"}
+        parent = self.output.with_name("manual.json")
+        for invalid in (
+            {**canal, "relay_site": "lower_relay"},
+            {**canal, "schema": 2},
+            {**canal, "schema": 2, "relay_site": [25, 19]},
+            {**canal, "schema": 2, "relay_site": "../canal_relay.gd"},
+            {**canal, "schema": 2, "relay_site": "north_relay"},
+            {**canal, "schema": 2, "terrain": "chunk_map", "relay_site": "east_relay"},
+        ):
+            with self.subTest(invalid=invalid):
+                parent.write_text(json.dumps(invalid), encoding="utf-8")
+                rejected = self.derive(parent=parent)
+                self.assertEqual(rejected.returncode, 1)
+                self.assertFalse(self.output.exists())
+
     def test_capability_mismatch_and_unknown_provider_are_actionable(self):
         for provider, expected in (
             ("simple_fog", "expected routes.cardinal contract 1"),
