@@ -53,7 +53,7 @@ class ComposerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "组合有变化"):
             preview_args(self.engine, self.child, saved)
 
-    def make_window(self, *, godot=None, preview_available=True):
+    def make_window(self, *, godot=None, preview_available=True, paired_root=None):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -61,7 +61,8 @@ class ComposerTest(unittest.TestCase):
                 raise
             self.skipTest(f"Tk display unavailable: {exc}")
         self.addCleanup(root.destroy)
-        ui = Composer(root, self.parent, godot=godot, preview_available=preview_available)
+        ui = Composer(root, self.parent, godot=godot, preview_available=preview_available,
+                      paired_root=paired_root)
         root.update()
         self.assertTrue(ui.winfo_viewable())
         return root, ui
@@ -111,6 +112,41 @@ class ComposerTest(unittest.TestCase):
             process.assert_not_called()
         self.assertTrue(self.child.is_file())
         self.assertTrue(ui.play_button.instate(["disabled"]))
+
+    def make_paired_player(self):
+        # Windows TEMP may be an 8.3 alias; frozen root is already resolved.
+        bundle = self.child.parent.resolve() / "Package & Field"
+        player = bundle / "assembly-player" / "MIRA-Assembly.exe"
+        player.parent.mkdir(parents=True)
+        player.write_bytes(b"fake fixed player for argument validation")
+        player.chmod(0o700)
+        return bundle, player
+
+    def test_paired_preview_uses_fixed_player_without_editor_or_path_search(self):
+        bundle, player = self.make_paired_player()
+        self.child.write_bytes(self.original)
+        value = json.loads(self.original)
+        self.assertEqual(preview_args(self.engine, self.child, value, paired_root=bundle),
+                         [str(player), "--", "--composition", str(self.child)])
+        player.unlink()
+        with self.assertRaisesRegex(ValueError, "配套播放器缺失"):
+            preview_args(self.engine, self.child, value, paired_root=bundle)
+
+    def test_paired_player_starts_only_after_explicit_click(self):
+        bundle, player = self.make_paired_player()
+        _, ui = self.make_window(paired_root=bundle)
+        self.assertTrue(ui.play_button.winfo_ismapped())
+        with (patch("composer_ui.subprocess.Popen") as process,
+              patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child))):
+            ui.play_button.invoke()
+            ui.save_button.invoke()
+            process.assert_not_called()
+            ui.play_button.invoke()
+            process.assert_called_once()
+            self.assertFalse(process.call_args.kwargs["shell"])
+            self.assertEqual(process.call_args.kwargs["cwd"], player.parent)
+            self.assertEqual(process.call_args.args[0],
+                             [str(player), "--", "--composition", str(self.child)])
 
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)

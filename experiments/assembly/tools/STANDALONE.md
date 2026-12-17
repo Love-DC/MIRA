@@ -3,9 +3,10 @@
 This is a portable authoring tool for the shipped Assembly Field catalogue, not
 an installer or a new MIRA Launcher. The recipient does not need Python.
 Unpack the whole `MIRA-Composer` directory and open `MIRA-Composer.exe`. Use
-**另存为新组合…** to save JSON outside the package. The composer does not run a demo
-or resolve any external game executable. The exported Assembly Field sample is
-distributed separately; this package does not pair it yet.
+**另存为新组合…** to save JSON outside the package, then click **试玩已保存组合**
+to open the same-build bundled player. Saving itself never starts a game.
+The Windows package requires neither a Godot editor install nor terminal commands.
+It will not search for or execute another game binary.
 
 ## Build and verify
 
@@ -13,6 +14,7 @@ From the checkout root on a native Windows x64 runner, using CPython 3.12 x64
 with Tcl/Tk:
 
 ```powershell
+./experiments/assembly/tools/export-paired-player.ps1
 python -m pip install pyinstaller==6.12.0
 python -m PyInstaller --noconfirm --clean experiments/assembly/tools/composer.spec
 
@@ -30,12 +32,15 @@ $choice = Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
 if ($choice.schema -ne 1 -or $choice.routes -ne 'external' -or $null -ne $choice.fog) {
     throw 'Unexpected composition saved by frozen composer.'
 }
-Remove-Item -LiteralPath $probe
+Remove-Item -LiteralPath $probe, "$probe.player.log"
 ```
 
 For a Linux cross-platform check, build on Linux with the same PyInstaller
 command and invoke `dist/MIRA-Composer/MIRA-Composer --verify-save` with a new
-absolute JSON path. This does not produce a Windows package. The smoke exercises
+absolute JSON path. Linux has a save-only package without a paired player; it does
+not produce a Windows package. The smoke exercises
 bundled resources, available providers, composition save and validation, and
-parent preservation, but does not render the GUI. Do not ship only the
+parent preservation. On Windows it also starts the paired export in headless
+mode and checks the player reports the saved composition. The smoke does not
+render the GUI. Do not ship only the
 executable: the `_internal` directory contains required Tk and demo files.

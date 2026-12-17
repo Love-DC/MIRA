@@ -2,19 +2,23 @@
 
 import argparse
 from pathlib import Path
+import os
+import subprocess
 import sys
 import tkinter as tk
 
 import compose_demo
 
 # Resolve the allowlisted PyInstaller data before the Tk module captures defaults.
-if getattr(sys, "frozen", False):
-    compose_demo.DEMO = Path(__file__).resolve().parent / "assembly"
+PACKAGE_ROOT = Path(__file__).resolve().parent if getattr(sys, "frozen", False) else None
+PAIRED_ROOT = PACKAGE_ROOT if os.name == "nt" else None
+if PACKAGE_ROOT is not None:
+    compose_demo.DEMO = PACKAGE_ROOT / "assembly"
 
 import composer_ui
 
 
-def run_smoke(destination):
+def run_smoke(destination, *, verify_player=False):
     """Exercise packaged resources and the same save/validation path as the GUI."""
     parent = compose_demo.DEMO / "composition.json"
     before = parent.read_bytes()
@@ -28,18 +32,35 @@ def run_smoke(destination):
         **value, "routes": "external", "fog": None,
     } or parent.read_bytes() != before):
         raise RuntimeError(error or "The packaged composition was not saved as requested")
+    if verify_player:
+        if PAIRED_ROOT is None:
+            raise RuntimeError("A frozen Windows package is required for paired smoke")
+        args = composer_ui.preview_args(None, destination, composer_ui.inspect(destination)[0],
+                                        paired_root=PAIRED_ROOT)
+        log = destination.with_name(destination.name + ".player.log")
+        if log.exists() or log.is_symlink():
+            raise RuntimeError("Refusing to replace an existing paired smoke log")
+        smoke = [args[0], "--headless", "--log-file", str(log), *args[1:], "--smoke"]
+        subprocess.run(smoke, cwd=Path(args[0]).parent, shell=False,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True, timeout=20)
+        if "MIRA_ASSEMBLY_SMOKE provider=external fog=false" not in log.read_text(encoding="utf-8"):
+            raise RuntimeError("The paired player did not run the saved composition")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="MIRA Assembly Field Composer")
     parser.add_argument("--verify-save", type=Path, metavar="NEW_JSON",
                         help="verify the installed package without opening windows")
+    parser.add_argument("--verify-player", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if args.verify_player and args.verify_save is None:
+        parser.error("--verify-player requires --verify-save with a new JSON path")
     if args.verify_save is not None:
-        run_smoke(args.verify_save)
+        run_smoke(args.verify_save, verify_player=args.verify_player)
         return
     root = tk.Tk()
-    composer_ui.Composer(root, preview_available=False)
+    composer_ui.Composer(root, preview_available=PAIRED_ROOT is not None, paired_root=PAIRED_ROOT)
     root.mainloop()
 
 

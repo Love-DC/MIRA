@@ -2,6 +2,7 @@
 """Standalone Assembly Field composer; intentionally not the MIRA launcher."""
 
 import json
+import os
 from pathlib import Path
 
 tools = Path(SPECPATH).resolve()
@@ -23,6 +24,19 @@ if any((demo / name).resolve() != (demo / name) or not (demo / name).is_file()
        for name in (*resources, *notices)):
     raise ValueError("A required Assembly Field resource is missing or symlinked.")
 
+paired = []
+if os.name == "nt":
+    player = demo.parents[1] / "build" / "assembly-pair" / "MIRA-Assembly.exe"
+    if player.resolve() != player or not player.is_file():
+        raise ValueError("Run the pinned assembly export before freezing the Windows composer.")
+    # Treat the embedded-PCK export as opaque data; do not modify or scan it as a Python DLL.
+    paired.append((str(player), "assembly-player"))
+    for name in ("Godot-LICENSE.txt", "Godot-COPYRIGHT.txt"):
+        notice = demo / "upstream" / name
+        if notice.resolve() != notice or not notice.is_file():
+            raise ValueError("Missing Godot notice required by the paired player.")
+        paired.append((str(notice), "assembly-player"))
+
 a = Analysis(
     [str(tools / "standalone_composer.py")],
     pathex=[str(tools)],
@@ -30,7 +44,7 @@ a = Analysis(
     # The frozen entry point selects this fixed directory before importing the Tk UI.
     datas=[(str(demo / name), "assembly") for name in resources] + [
         (str(demo / name), "assembly/upstream") for name in notices
-    ],
+    ] + paired,
 )
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="MIRA-Composer",
