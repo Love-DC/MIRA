@@ -137,6 +137,12 @@ jobs:
           "Windows signature policy: $status" | Tee-Object -FilePath $log
           python -m unittest discover -s tests -p test_windows_publisher.py -v 2>&1 | Tee-Object -FilePath $log -Append
           if ($LASTEXITCODE -ne 0) { throw 'Native publisher guard negative check failed' }
+      - name: Verify Windows publisher and failed candidate retention with test-only fixtures
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          ./packaging/windows/test-native-security.ps1 -FixtureRoot (Join-Path $env:RUNNER_TEMP 'mira-pinned-windows')
       - name: Install, start and uninstall the preview in an isolated runner directory
         shell: pwsh
         run: |

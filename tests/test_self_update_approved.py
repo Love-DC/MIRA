@@ -1,5 +1,6 @@
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -9,8 +10,10 @@ from zipfile import ZipFile
 from test_signed_release import CryptoSigner, LocalFixture, ORIGIN
 
 if CryptoSigner is not None:
+    from tuf.api.exceptions import RepositoryError
     from tuf.ngclient import Updater
     from platform_core.self_update_approved import INSTALLER, verify_approved_update
+    from platform_core.windows_publisher import verify_installer
     from tools.build_preview_feed import build_preview_feed
 
 
@@ -25,9 +28,12 @@ class ApprovedInstallerTests(unittest.TestCase):
         self.scratch, self.cache = work / "scratch", work / "cache"
         for directory in (self.scratch, self.cache):
             directory.mkdir(mode=0o700)
+        self.build_feed(work, b"MZ synthetic installer never run")
+
+    def build_feed(self, work, payload):
         manifest, target = "releases/mira/preview.json", "artifacts/mira/preview/4/setup.zip"
         source, self.feed = work / "source", work / "feed"
-        self.payload = b"MZ synthetic installer never run"
+        self.payload = payload
         archive = source / target
         archive.parent.mkdir(parents=True)
         with ZipFile(archive, "w") as bundle:
@@ -80,3 +86,34 @@ class ApprovedInstallerTests(unittest.TestCase):
                     self.approved(**override)
             native.assert_not_called()
         self.assertEqual(list(self.scratch.iterdir()), [])
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("MIRA_NATIVE_SIGNED_FIXTURE"),
+                         "requires a signed fixture provided by the isolated Windows job")
+    def test_native_authenticode_positive_with_independent_pin(self):
+        work = self.scratch.parent / "native-fixture"
+        self.build_feed(work, Path(os.environ["MIRA_NATIVE_SIGNED_FIXTURE"]).read_bytes())
+        pin = os.environ["MIRA_NATIVE_PUBLISHER_SHA256"]
+        receipt = self.approved(publisher_sha256=pin)
+        self.assertEqual(receipt["sha256"], self.digest)
+        self.assertEqual(receipt["installer_sha256"], sha256(self.payload).hexdigest())
+        self.assertEqual(receipt["activation"], "not-performed")
+
+        wrong_pin = ("0" if pin[0] != "0" else "1") + pin[1:]
+        with self.assertRaisesRegex(ValueError, "independently pinned publisher"):
+            self.approved(publisher_sha256=wrong_pin)
+
+        target = "/targets/artifacts/mira/preview/4/setup.zip"
+        original = self.files[target]
+        self.files[target] = bytes([original[0] ^ 1]) + original[1:]
+        with self.assertRaises(RepositoryError):
+            self.approved(publisher_sha256=pin)
+        self.assertEqual(list(self.scratch.iterdir()), [])
+        self.assertEqual(self.installed.read_bytes(), b"installed program never modified")
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("MIRA_NATIVE_UNTRUSTED_FIXTURE"),
+                         "requires a freshly signed fixture with no runner trust")
+    def test_native_signed_fixture_without_os_trust_is_rejected(self):
+        path = Path(os.environ["MIRA_NATIVE_UNTRUSTED_FIXTURE"])
+        with self.assertRaisesRegex(ValueError, "valid embedded Authenticode"):
+            verify_installer(path, expected_sha256=sha256(path.read_bytes()).hexdigest(),
+                             publisher_sha256=os.environ["MIRA_NATIVE_UNTRUSTED_SHA256"])
