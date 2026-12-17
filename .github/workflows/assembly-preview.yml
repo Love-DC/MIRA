@@ -129,9 +129,13 @@ jobs:
           $choice | ConvertTo-Json | Set-Content -LiteralPath $second -Encoding utf8
           & $env:GODOT --headless --path $project --script res://canal_relay_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Default map training objective check failed.' }
+          & $env:GODOT --headless --path $project --script res://author_relay_destination_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'The independent author fixture changed the default map.' }
           foreach ($map in @($first, $second)) {
             & $env:GODOT --headless --path $project --script res://canal_relay_test.gd -- --composition $map
             if ($LASTEXITCODE -ne 0) { throw "Canal Relay input test failed: $map" }
+            & $env:GODOT --headless --path $project --script res://author_relay_destination_test.gd -- --composition $map
+            if ($LASTEXITCODE -ne 0) { throw "The authored relay destination did not work: $map" }
           }
       - uses: actions/setup-python@v5
         with:
