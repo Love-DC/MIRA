@@ -64,7 +64,7 @@ def preview_args(engine, selection, expected):
 
 
 class Composer(ttk.Frame):
-    def __init__(self, master, parent=DEFAULT_PARENT, *, godot=None):
+    def __init__(self, master, parent=DEFAULT_PARENT, *, godot=None, preview_available=True):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
@@ -72,7 +72,7 @@ class Composer(ttk.Frame):
         master.title("MIRA · 组装实验")
         self.parent_path = None
         self.parent_value = None
-        self.godot = godot
+        self.godot = godot if preview_available else None
         self.saved_preview = None
         self.preview_process = None
         self.parent_label = tk.StringVar()
@@ -100,11 +100,17 @@ class Composer(ttk.Frame):
         self.save_button = ttk.Button(self, text="另存为新组合…", command=self._save)
         self.save_button.grid(row=6, column=0, sticky="w")
         self.play_button = ttk.Button(self, text="试玩已保存组合", command=self._play)
-        self.play_button.grid(row=6, column=1, sticky="e")
         self.play_button.state(["disabled"])
-        ttk.Label(self, text=("仅在点击试玩时启动已配置的本地 Godot。"
-                             if godot else "试玩未配置：可用 --godot 指定可信的本地 Godot。"),
-                  wraplength=520).grid(row=7, columnspan=2, sticky="w", pady=(8, 0))
+        if preview_available:
+            self.play_button.grid(row=6, column=1, sticky="e")
+        if not preview_available:
+            preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
+        elif self.godot is not None:
+            preview_help = "仅在点击试玩时启动已配置的本地 Godot。"
+        else:
+            preview_help = "试玩未配置：可用 --godot 指定可信的本地 Godot。"
+        ttk.Label(self, text=preview_help, wraplength=520).grid(
+            row=7, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(self, textvariable=self.status, wraplength=520, justify="left").grid(
             row=8, columnspan=2, sticky="w", pady=(8, 0))
         self.save_button.state(["disabled"])
