@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,7 +16,10 @@ if signed.CryptoSigner is not None:
     from tuf.ngclient import Updater
 
     from platform_core.version_store import VersionStore
-    from platform_core.windows_game_install import (install_approved_windows_app, rollback_approved_windows_app,
+    from platform_core.windows_game_install import (WindowsUninstallApproval,
+                                                   install_approved_windows_app,
+                                                   rollback_approved_windows_app,
+                                                   uninstall_approved_windows_app,
                                                    verify_approved_windows_launch)
     from tools.build_preview_feed import build_preview_series
 
@@ -55,7 +59,7 @@ def make_source(directory, sequence, tool, sidecar):
                      and os.environ.get("MIRA_NATIVE_SIGNED_FIXTURE"),
                      "requires the isolated native Windows fixture job")
 class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
-    async def test_install_rollback_and_read_only_launch_probe(self):
+    async def test_install_rollback_launch_probe_and_uninstall(self):
         runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
         tool = Path(os.environ["MIRA_NATIVE_SIGNED_FIXTURE"]).resolve(strict=True)
         self.assertTrue(tool.is_relative_to(runner))
@@ -67,10 +71,10 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
             second = VersionStore(work / "different-application", "separate-local-app", "preview")
             unrelated = work / "player-save.txt"
             unrelated.write_bytes(b"must remain untouched")
-            dirs = [work / f"source-{i}" for i in (1, 2)]
-            one, two = b"first fixture board", b"second fixture board"
+            dirs = [work / f"source-{i}" for i in (1, 2, 3)]
+            one, two, three = b"first fixture board", b"second fixture board", b"third fixture board"
             digests = [make_source(directory, i, tool_bytes, sidecar)
-                       for i, (directory, sidecar) in enumerate(zip(dirs, (one, two)), 1)]
+                       for i, (directory, sidecar) in enumerate(zip(dirs, (one, two, three)), 1)]
             feed = work / "feed"
             build_preview_series(tuple(dirs), feed)
             root = (feed / "1/metadata/root.json").read_bytes()
@@ -98,7 +102,7 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                         approved_sha256=digests[sequence - 1], publisher_sha256=received_pin,
                         entrypoint=ENTRY,
                         sidecars={SIDECAR: sidecar_pin if sidecar_pin is not None
-                                  else digest((one, two)[sequence - 1])})
+                                  else digest((one, two, three)[sequence - 1])})
 
             process_run = subprocess.run
             future = install.home / "installed" / digests[1]
@@ -224,7 +228,7 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                     return verify_approved_windows_launch(
                         install, platform="windows", arch="x86_64", approved_sequence=sequence,
                         approved_sha256=digests[sequence - 1], publisher_sha256=pin, entrypoint=ENTRY,
-                        sidecars={SIDECAR: digest((one, two)[sequence - 1])})
+                        sidecars={SIDECAR: digest((one, two, three)[sequence - 1])})
 
                 # B is still installed but no longer active after the rollback.
                 with self.assertRaisesRegex(ValueError, "differs from the explicit approval"):
@@ -254,7 +258,89 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(install.pointer.read_bytes(), pointer_before_probe)
                 self.assertEqual(install.verified_state(), approved)
                 self.assertFalse((install.home / ".writer").exists())
-            self.assertEqual(inspector_calls, ["verified"] * 8)
+
+                approve_a = WindowsUninstallApproval(1, digests[0], ENTRY, {SIDECAR: digest(one)})
+                approve_b = WindowsUninstallApproval(2, digests[1], ENTRY, {SIDECAR: digest(two)})
+                approve_c = WindowsUninstallApproval(3, digests[2], ENTRY, {SIDECAR: digest(three)})
+                cache_a = install.blobs / digests[0]
+                cache_b = install.blobs / digests[1]
+                untouched_cache = {p: p.read_bytes() for p in (cache_a, cache_b)}
+                other_app = second.home / "installed" / "other-app-file"
+                other_app.parent.mkdir()
+                other_app.write_bytes(b"other application contents")
+                platform_file = work / "platform" / "mira"
+                platform_file.parent.mkdir()
+                platform_file.write_bytes(b"independent platform content")
+                orphan = install.home / "installed" / "untracked-tree" / "keep.txt"
+                orphan.parent.mkdir()
+                orphan.write_bytes(b"unrelated orphan contents")
+
+                def uninstall(approvals=(approve_a, approve_b)):
+                    return uninstall_approved_windows_app(install, platform="windows", arch="x86_64",
+                                                          approvals=approvals)
+
+                with self.assertRaisesRegex(ValueError, "do not match the installed version records"):
+                    uninstall((approve_a,))
+                self.assertTrue(first.directory.is_dir() and replacement.directory.is_dir())
+
+                hidden_tree = first.directory.with_name("missing-before-uninstall")
+                first.directory.rename(hidden_tree)
+                try:
+                    with self.assertRaises(FileNotFoundError):
+                        uninstall()
+                    self.assertEqual(install.pointer.read_bytes(), pointer_before_probe)
+                    self.assertTrue(replacement.directory.is_dir())
+                finally:
+                    hidden_tree.rename(first.directory)
+
+                extra = replacement.directory / "possible-local-save.txt"
+                extra.write_bytes(b"do not delete unknown content")
+                with self.assertRaisesRegex(ValueError, "files differ from the explicit app policy"):
+                    uninstall()
+                self.assertEqual(extra.read_bytes(), b"do not delete unknown content")
+                self.assertEqual(install.pointer.read_bytes(), pointer_before_probe)
+                self.assertTrue(first.directory.is_dir() and replacement.directory.is_dir())
+                extra.unlink()
+
+                with patch.object(install, "_commit", side_effect=OSError("inactive ledger commit failed")), \
+                        self.assertRaisesRegex(OSError, "ledger commit failed"):
+                    uninstall()
+                self.assertEqual(install.pointer.read_bytes(), pointer_before_probe)
+                self.assertTrue(first.directory.is_dir() and replacement.directory.is_dir())
+
+                real_rmtree = shutil.rmtree
+
+                def locked_tree(path, *args, **kwargs):
+                    if Path(path) == replacement.directory:
+                        raise PermissionError("one approved version is locked")
+                    return real_rmtree(path, *args, **kwargs)
+
+                with patch("platform_core.windows_game_install.shutil.rmtree", side_effect=locked_tree):
+                    partial = uninstall()
+                self.assertEqual((partial.highest, partial.removed, partial.remaining),
+                                 (2, (digests[0],), (digests[1],)))
+                self.assertFalse(first.directory.exists())
+                self.assertEqual((replacement.directory / SIDECAR).read_bytes(), two)
+
+                reopened = VersionStore(install.home, APP, "preview", create=False)
+                self.assertEqual(reopened.verified_state(), {"current": None, "previous": None, "highest": 2})
+                with self.assertRaisesRegex(ValueError, "可恢复"):
+                    await undo()
+                for old_sequence in (1, 2):
+                    with self.assertRaisesRegex(ValueError, "does not advance"):
+                        await choose(old_sequence)
+                last = await choose(3)
+                self.assertEqual((last.directory / SIDECAR).read_bytes(), three)
+                done = uninstall((approve_c,))
+                self.assertEqual((done.highest, done.removed, done.remaining), (3, (digests[2],), ()))
+                self.assertFalse(last.directory.exists())
+                self.assertEqual(reopened.verified_state(), {"current": None, "previous": None, "highest": 3})
+                self.assertEqual((replacement.directory / SIDECAR).read_bytes(), two)
+                self.assertEqual({p: p.read_bytes() for p in (cache_a, cache_b)}, untouched_cache)
+                self.assertEqual((other_app.read_bytes(), platform_file.read_bytes(), orphan.read_bytes()),
+                                 (b"other application contents", b"independent platform content",
+                                  b"unrelated orphan contents"))
+            self.assertEqual(inspector_calls, ["verified"] * 9)
             self.assertIsNone(second.verified_state()["current"])
-            self.assertFalse((second.home / "installed").exists())
+            self.assertTrue((second.home / "installed" / "other-app-file").is_file())
             self.assertEqual(unrelated.read_bytes(), b"must remain untouched")
