@@ -72,9 +72,6 @@ class LocalWindowsLaunchTest(TestCase):
 
     def test_explicit_launch_uses_exact_entry_and_cooperating_store_lease(self):
         initial = self.store.pointer.read_bytes()
-        self.assertTrue(self.config.available(self.row))
-        self.assertFalse(self.config.available(self.other))
-        self.assertFalse(self.config.available(dict(self.row, channel="stable")))
         def process(*args, **kwargs):
             self.assertTrue((self.store.home / ".writer").exists())
             with self.assertRaises(RuntimeError), self.store._writer():
@@ -83,6 +80,9 @@ class LocalWindowsLaunchTest(TestCase):
               patch.object(installer, "verify_installer", side_effect=self.signed_fixture) as signature,
               patch.object(installer.subprocess, "Popen", side_effect=process) as start):
             start.assert_not_called()
+            self.assertTrue(self.config.available(self.row))
+            self.assertFalse(self.config.available(self.other))
+            self.assertFalse(self.config.available(dict(self.row, channel="stable")))
             self.config.start(dict(self.row, command="ignored", path="ignored"))
             start.assert_called_once_with([str(self.tree / "game.exe")], cwd=self.tree, shell=False)
             signature.assert_called_once()
@@ -117,6 +117,24 @@ class LocalWindowsLaunchTest(TestCase):
             start.assert_not_called()
         self.assertEqual(self.save.read_text(), "preserve")
 
+    def test_platform_gate_and_unexpected_install_tree_members(self):
+        with (patch.object(installer, "os", SimpleNamespace(name="posix")),
+              patch.object(installer.subprocess, "Popen") as start):
+            self.assertFalse(self.config.available(self.row))
+            with self.assertRaisesRegex(OSError, "requires the Windows test mode"):
+                self.config.start(self.row)
+            start.assert_not_called()
+        dll = self.tree / "unexpected.dll"
+        dll.write_bytes(b"not approved")
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(installer, "verify_installer") as signature,
+              patch.object(installer.subprocess, "Popen") as start):
+            with self.assertRaisesRegex(ValueError, "installed files differ"):
+                self.config.start(self.row)
+            dll.unlink()
+            signature.assert_not_called()
+            start.assert_not_called()
+
     def test_rejects_uncoordinated_active_change_during_signature_check(self):
         def change_active(path, **kwargs):
             self.signed_fixture(path, **kwargs)
@@ -149,9 +167,14 @@ class LocalWindowsLaunchTest(TestCase):
         try:
             probe = tk.Tk()
         except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
             self.skipTest("requires a desktop Tk display")
         probe.destroy()
 
+        standard, _list, _name, controls = make_window([self.row])
+        self.addCleanup(standard.destroy)
+        self.assertTrue(controls[1].instate(["disabled"]))
         root, listing, _title, actions = make_window([self.other, self.row],
                                                       local_windows_test_launch=self.config)
         self.addCleanup(root.destroy)

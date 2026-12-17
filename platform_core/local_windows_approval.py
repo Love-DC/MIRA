@@ -11,7 +11,7 @@ from .catalog import METADATA_MAX, _unique, exact, identity, schema
 from .https_transport import _private_directory
 from .version_store import VersionStore
 from .windows_game_install import (WindowsUninstallApproval, _approved_policy, _sha256,
-                                   launch_approved_windows_app)
+                                   _windows_launch_supported, launch_approved_windows_app)
 
 _SCOPE = "mira-local-windows-test"
 
@@ -125,6 +125,8 @@ class LocalWindowsTestLaunch:
         return self.approval.version_options(self.store, sequence=self.sequence)
 
     def available(self, row) -> bool:
+        if not _windows_launch_supported():
+            return False
         try:
             options = self._options(row)
             current = self.store.state()["current"]

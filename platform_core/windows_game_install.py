@@ -262,6 +262,10 @@ def verify_approved_windows_launch(store: VersionStore, *, platform: str, arch: 
                 sequence=record.sequence, sha256=record.sha256, launch="not-performed")
 
 
+def _windows_launch_supported() -> bool:
+    return os.name == "nt"
+
+
 def launch_approved_windows_app(store: VersionStore, *, platform: str, arch: str,
                                 approved_sequence: int, approved_sha256: str,
                                 publisher_sha256: str, entrypoint: str,
@@ -271,7 +275,7 @@ def launch_approved_windows_app(store: VersionStore, *, platform: str, arch: str
     The installation directory must already be private to the operating user.
     The lease only serializes cooperating changes made through this store.
     """
-    if os.name != "nt" or platform != "windows" or arch != "x86_64":
+    if not _windows_launch_supported() or (platform, arch) != ("windows", "x86_64"):
         raise OSError("Windows x64 launch requires the Windows test mode")
     _real_private_directory(store.home)
     if store.home.resolve(strict=True) != store.home:
