@@ -286,7 +286,7 @@ class ComposerTest(unittest.TestCase):
         def drive(main, dependency=None):
             def confirm_main(dialog):
                 self.assertIn("需要 friends.core 版本 2", dialog.effect.get())
-                self.assertIn("通用导入器", dialog.effect.get())
+                self.assertIn("下一步导入", dialog.effect.get())
                 self.assertNotIn("未安装", dialog.effect.get())
                 self.assertEqual(dialog.choices, [main_pin])
                 if dependency is not None:
@@ -296,6 +296,11 @@ class ComposerTest(unittest.TestCase):
             ui.apply_mod_button.invoke()
             if errors:
                 raise errors[0]
+
+        def dismiss_empty(dialog):
+            self.assertEqual(dialog.choices, [])
+            self.assertEqual(dialog.selector.current(), -1)
+            dialog.cancel()
 
         def no_default(dialog):
             self.assertEqual([pin.sha256 for pin in dialog.choices], sorted(digests))
@@ -330,7 +335,7 @@ class ComposerTest(unittest.TestCase):
         both = [package(stem, "friends.core", 2, {"work_time_factor": factor})
                 for stem, factor in (("first", 0.5), ("second", 0.75))]
         with patch("composer_ui.subprocess.Popen") as launch:
-            drive(lambda dialog: dialog.ok())
+            drive(lambda dialog: dialog.ok(), dismiss_empty)
             self.assertIn("未应用：此 MOD 需要 friends.core 版本 2", ui.status.get())
             # The narrower installed Creator importer is not widened: these support data
             # archives must already be in the opted-in library via the generic importer.
@@ -338,7 +343,7 @@ class ComposerTest(unittest.TestCase):
                 import_assembly_mod(both[0], library)
             wrong = import_package(old, library)
             nested_record = import_package(nested, library)
-            drive(lambda dialog: dialog.ok())
+            drive(lambda dialog: dialog.ok(), dismiss_empty)
             self.assertIn("不支持嵌套依赖", ui.status.get())
             for record, reason in ((wrong, "必须为"), (nested_record, "嵌套依赖")):
                 with self.assertRaisesRegex(ValueError, reason):
@@ -373,6 +378,139 @@ class ComposerTest(unittest.TestCase):
         profile.write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
         self.assertEqual(apply(library, profile, self.parent, self.child), main_pin.mod_id)
         self.assertEqual(json.loads(self.child.read_bytes()), {**earlier, "fog": None})
+
+    def test_receiver_imports_the_requested_support_zip_then_picks_it_manually(self):
+        import hashlib
+        from assembly_mod_profile import imported_choices
+        from composer_ui import LocalModDialog
+        from tools import mod_creator
+        from zipfile import ZipFile
+
+        folder = self.child.parent
+        library = folder / "selected-private"
+        library.mkdir(mode=0o700)
+
+        def package(stem, name="friends.core", version=2, **fields):
+            data = {"schema": 1, "id": name, "version": version,
+                    "provider": "content", "default_enabled": False, **fields}
+            payload = mod_creator.canonical(data)
+            sha = hashlib.sha256(payload).hexdigest()
+            path = folder / (stem + ".zip")
+            path.write_bytes(mod_creator.archive(payload, {"id": name, "version": version, "sha256": sha,
+                                                           "requires": data.get("requires", {}), "conflicts": []}))
+            return path, sha
+
+        main, _ = package("main", name="friends.fog", version=1,
+                          requires={"friends.core": 2}, assembly_selection={"fog": None})
+        first, first_sha = package("first")
+        second, second_sha = package("second", work_time_factor=0.75)
+        extra, _ = package("extra")
+        with ZipFile(extra, "a") as archive:
+            archive.writestr("not-supported.gd", "never run")
+        rejected = [
+            package("wrong-version", version=1)[0], package("wrong-id", name="friends.other")[0],
+            package("nested", requires={"friends.extra": 1})[0],
+            package("second-assembly", assembly_selection={"fog": None})[0],
+            package("recipe", recipes=[{"unvalidated": "not imported"}])[0],
+            package("unknown", script="not passed through")[0], extra,
+        ]
+        root, ui = self.make_window(godot=self.engine, mod_library=library)
+        root.geometry("481x439")
+        initial = ui._draft_selection()
+        with patch("composer_ui.filedialog.askopenfilename", return_value=str(main)):
+            ui.import_mod_button.invoke()
+        self.assertEqual(len(imported_choices(library)), 1)
+        errors = []
+
+        def snapshot():
+            return {path.name: path.read_bytes() for path in library.iterdir()}
+
+        before = snapshot()
+
+        def in_popup(step, support, attempt=0):
+            dialog = next((w for w in ui.winfo_children() if isinstance(w, LocalModDialog)
+                           and w.choose_dependency == support), None)
+            controls = (dialog, dialog.selector) if dialog is not None else ()
+            if support and dialog is not None:
+                controls += (dialog.import_support_button,)
+            mapped = controls and all(w.winfo_viewable() and w.winfo_width() > 1 for w in controls)
+            if not mapped and attempt < 30:
+                # A native Toplevel can become visible before Windows maps its ttk children.
+                root.after(50, lambda: in_popup(step, support, attempt + 1))
+                return
+            if dialog is None:
+                errors.append(AssertionError("the expected recipient dialog did not appear"))
+                root.destroy()
+                return
+            try:
+                self.assertTrue(mapped, "native recipient picker controls were not mapped: "
+                                + str([(str(w), w.winfo_viewable(), w.winfo_width()) for w in controls]))
+                step(dialog)
+            except Exception as exc:
+                errors.append(exc)
+                dialog.cancel()
+
+        def inspect_support(dialog):
+            self.assertEqual(dialog.choices, [])
+            self.assertTrue(dialog.import_support_button.winfo_viewable())
+            self.assertLessEqual(dialog.winfo_reqwidth(), 481)
+
+            def choose_file(path):
+                with patch("composer_ui.filedialog.askopenfilename", return_value=path) as picker:
+                    dialog.import_support_button.invoke()
+                    picker.assert_called_once()
+                    self.assertIs(picker.call_args.kwargs["parent"], dialog)
+                    self.assertIn("friends.core", picker.call_args.kwargs["title"])
+
+            choose_file("")
+            self.assertEqual(snapshot(), before)
+            for bad in rejected:
+                with self.subTest(archive=bad.name):
+                    choose_file(str(bad))
+                    self.assertIn("未导入依赖 ZIP", dialog.copy_status.get())
+                    self.assertEqual(snapshot(), before)
+                    self.assertEqual(dialog.selector.current(), -1)
+                    self.assertEqual(ui._draft_selection(), initial)
+            choose_file(str(first))
+            self.assertIn("未应用或启用", dialog.copy_status.get())
+            self.assertEqual(dialog.selector.current(), -1)
+            dialog.selector.current(0)
+            dialog.selector.event_generate("<<ComboboxSelected>>")
+            self.assertIn("迷雾 基础→关闭", dialog.effect.get())
+            choose_file(str(second))
+            self.assertEqual([choice.sha256 for choice in dialog.choices], sorted([first_sha, second_sha]))
+            self.assertEqual(dialog.selector.current(), -1)
+            # Repeat the same file while a version is selected. It is not overwritten
+            # or duplicated and the user still has to make the next selection.
+            dialog.selector.current(0)
+            stored = snapshot()
+            choose_file(str(second))
+            self.assertEqual(snapshot(), stored)
+            self.assertEqual(dialog.selector.current(), -1)
+            dialog.ok()
+            self.assertTrue(dialog.winfo_exists())
+            self.assertEqual(ui._draft_selection(), initial)
+            dialog.selector.current(next(i for i, pin in enumerate(dialog.choices) if pin.sha256 == second_sha))
+            dialog.selector.event_generate("<<ComboboxSelected>>")
+            self.assertIn(second_sha[:32] + "\n" + second_sha[32:], dialog.effect.get())
+            self.assertIn("迷雾 基础→关闭", dialog.effect.get())
+            self.assertEqual(ui._draft_selection(), initial)
+            dialog.ok()
+
+        def start(dialog):
+            root.after(60, lambda: in_popup(inspect_support, True))
+            dialog.ok()
+
+        with patch("composer_ui.subprocess.Popen") as launch:
+            root.after(60, lambda: in_popup(start, False))
+            ui.apply_mod_button.invoke()
+            if errors:
+                raise errors[0]
+            self.assertEqual(ui._draft_selection(), {**initial, "fog": None})
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            self.assertFalse(self.child.exists())
+            self.assertEqual(len(snapshot()), len(before) + 2)
+            launch.assert_not_called()
 
     def test_local_mod_dialog_previews_exact_effect_and_rechecks_on_apply(self):
         from assembly_mod_profile import export_assembly_mod, import_assembly_mod

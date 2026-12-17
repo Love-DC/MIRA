@@ -67,7 +67,7 @@ def mod_player_changes(draft, updated):
 
 def dependency_hint(error):
     return (f"此 MOD 需要 {error.dependency_id} 版本 {error.version}。"
-            "若支持包已通过通用导入器存入同一库，可继续手选指纹；不会自动选择或启用。")
+            "可在下一步导入该依赖的简单数据 ZIP，再手选指纹；不会自动启用。")
 
 
 def inspect(parent, catalog=CATALOG):
@@ -189,10 +189,11 @@ class ScoutNameDialog(simpledialog.Dialog):
 
 
 class LocalModDialog(simpledialog.Dialog):
-    def __init__(self, parent, choices, preview_effect, *, choose_dependency=False):
+    def __init__(self, parent, choices, preview_effect, *, choose_dependency=False, receive_support=None):
         self.choices = choices
         self.preview_effect = preview_effect
         self.choose_dependency = choose_dependency
+        self.receive_support = receive_support
         title = "选取依赖的确切版本" if choose_dependency else "从本地 MOD 应用到草稿"
         super().__init__(parent, title=title)
 
@@ -200,9 +201,7 @@ class LocalModDialog(simpledialog.Dialog):
         hint = ("只核验依赖，不启用其内容；应用只改组装选项。" if self.choose_dependency
                 else "这里只列已导入版本，不代表已启用或使用。应用只改变草稿。")
         ttk.Label(master, text=hint).pack(anchor="w", padx=8, pady=(4, 8))
-        self.selector = ttk.Combobox(master, state="readonly", width=42, values=tuple(
-            f"{choice.mod_id}  {choice.version}  ·  {choice.sha256[:12]}" for choice in self.choices
-        ))
+        self.selector = ttk.Combobox(master, state="readonly", width=42, values=self._choice_labels())
         self.selector.pack(fill="x", padx=8, pady=(0, 6))
         if not self.choose_dependency:
             self.selector.current(0)
@@ -210,16 +209,41 @@ class LocalModDialog(simpledialog.Dialog):
         self.effect = tk.StringVar(master=master)
         ttk.Label(master, textvariable=self.effect, wraplength=360, justify="left").pack(
             fill="x", anchor="w", padx=8, pady=(0, 6))
-        ttk.Label(master, textvariable=self.copy_status).pack(anchor="w", padx=8)
+        ttk.Label(master, textvariable=self.copy_status, wraplength=360, justify="left").pack(anchor="w", padx=8)
+        if self.receive_support is not None:
+            self.import_support_button = ttk.Button(master, text="导入这个依赖 ZIP…", command=self.import_support)
+            self.import_support_button.pack(anchor="w", padx=8, pady=(4, 0))
         self.selector.bind("<<ComboboxSelected>>", self.refresh_effect)
         self.refresh_effect()
         return self.selector
+
+    def _choice_labels(self):
+        return tuple(f"{choice.mod_id}  {choice.version}  ·  {choice.sha256[:12]}" for choice in self.choices)
+
+    def import_support(self):
+        try:
+            receipt = self.receive_support(self)
+        except BadZipFile:
+            self.copy_status.set("未导入依赖 ZIP：文件不是可读取的 ZIP，或已损坏。")
+            return
+        except (OSError, ValueError, RuntimeError, KeyError, NotImplementedError) as error:
+            self.copy_status.set(f"未导入依赖 ZIP：{error}")
+            return
+        if receipt is None:
+            return
+        self.choices = sorted({*self.choices, receipt}, key=lambda pin: pin.sha256)
+        self.selector.configure(values=self._choice_labels())
+        self.selector.set("")
+        self.refresh_effect()
+        self.copy_status.set("依赖已在库中。请手动选取指纹，尚未应用或启用。")
 
     def refresh_effect(self, _event=None):
         self.copy_status.set("")
         index = self.selector.current()
         if not 0 <= index < len(self.choices):
-            self.effect.set("请选择要预览的版本。")
+            self.effect.set("还没有可选支持包。可导入这个依赖的 ZIP。"
+                            if not self.choices and self.receive_support is not None
+                            else "请选择要预览的版本。")
             return
         try:
             text = self.preview_effect(self.choices[index])
@@ -745,11 +769,20 @@ class Composer(ttk.Frame):
                 if not available:
                     self.status.set("未应用：" + dependency_hint(error)
                                     + "当前没有可试用的单层支持包；不支持嵌套依赖或第二套组装选项。")
-                    return
+
+                def receive_support(dialog):
+                    path = filedialog.askopenfilename(
+                        parent=dialog, title=f"导入依赖 {error.dependency_id} · 版本 {error.version}",
+                        filetypes=[("MOD ZIP", "*.zip")],
+                    )
+                    if not path:
+                        return None
+                    return library.import_support_zip(Path(path), self.mod_library, selected)
+
                 support = LocalModDialog(
                     self, available,
                     lambda choice: mod_player_changes(*inspect_choice(selected, choice)),
-                    choose_dependency=True,
+                    choose_dependency=True, receive_support=receive_support,
                 ).result
                 if support is None:
                     return

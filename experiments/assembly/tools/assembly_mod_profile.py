@@ -133,8 +133,7 @@ def export_assembly_mod(destination: Path, mod_id: str, version: int, selection:
     return descriptor
 
 
-def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:
-    """Validate one explicitly selected data archive before adding it to the chosen library."""
+def _local_mod_zip(package: Path) -> Path:
     package = Path(package)
     path = str(package).replace("\\", "/")
     profile.need(package.is_absolute() and not path.startswith("//")
@@ -145,6 +144,12 @@ def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:
     profile.need(stat.S_ISREG(info.st_mode)
                  and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
                  "MOD ZIP must be a regular non-link file")
+    return package
+
+
+def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:
+    """Validate one explicitly selected data archive before adding it to the chosen library."""
+    package = _local_mod_zip(package)
     library = private_library(library)
     catalog = compose_demo.DEMO / "components.json"
     providers = compose_demo._providers(catalog)
@@ -155,6 +160,29 @@ def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:
 
     descriptor = import_package(package, library, require_content=require_assembly_content)
     return ImportedChoice(descriptor["id"], descriptor["version"], descriptor["sha256"])
+
+
+_SUPPORT_ZIP_FIELDS = {"schema", "id", "version", "provider", "default_enabled",
+                       "requires", "work_time_factor"}
+
+
+def import_support_zip(package: Path, library: Path, main: ImportedChoice) -> ImportedChoice:
+    """Import only a verified main MOD's single, leaf, data-only dependency."""
+    package = _local_mod_zip(package)
+    library = private_library(library)
+    needed = _required_support(library, main)
+
+    def require_support(data):
+        # Re-check the original exact main record at the import boundary. The
+        # generic importer validated canonical bytes and the catalog first.
+        profile.need(_required_support(library, main) == needed, "主 MOD 的依赖已变化")
+        profile.need((data["id"], data["version"]) == needed,
+                     f"依赖 ZIP 必须为 {needed[0]} 版本 {needed[1]}")
+        profile.need(_is_support(data) and set(data) <= _SUPPORT_ZIP_FIELDS,
+                     "依赖 ZIP 仅接受简单 data 清单，不支持嵌套依赖、组装选项、植物或配方")
+
+    record = import_package(package, library, require_content=require_support)
+    return ImportedChoice(record["id"], record["version"], record["sha256"])
 
 
 def _prepare(library: Path, pins: Path, base: dict) -> tuple[dict, str | None]:
