@@ -72,7 +72,10 @@ class BundledFixtureTests(unittest.TestCase):
         stable = {"app_id": "platform-check", "channel": "stable"}
         game = {"app_id": "unbroken-frontier", "channel": "preview"}
         self.assertIn("使用下方", app.installation_hint(fixture, test_panel=True))
-        self.assertIn("校验失败", app.installation_hint(fixture, bundled_unavailable=True))
+        warning = app.installation_hint(fixture, bundled_unavailable=True)
+        self.assertIn("校验失败", warning)
+        self.assertIn("已禁用新安装", warning)
+        self.assertIn("管理已安装的测试版", warning)
         self.assertIn("不可安装", app.installation_hint(fixture))
         for row in (stable, game):
             self.assertIn("不可安装", app.installation_hint(row, test_panel=True, bundled_unavailable=True))

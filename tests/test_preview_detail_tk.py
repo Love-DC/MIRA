@@ -89,3 +89,66 @@ class PreviewDetailTkTests(unittest.TestCase):
                 self.assertTrue(all(button.instate(["disabled"]) for button in actions))
             finally:
                 root.destroy()
+
+    def test_missing_bundle_keeps_installed_versions_manageable(self):
+        from hashlib import sha256
+        from time import monotonic, sleep
+        from platform_core.fixture_install import FixtureStore, read_fixture_state
+
+        rows = [{"app_id": "platform-check", "channel": "preview"}]
+        pins = {slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}
+        with TemporaryDirectory() as home, patch(
+            "platform_core.fixture_install.PINS", {"Windows": pins}
+        ), patch("platform_core.fixture_install.platform.system", return_value="Windows"), patch(
+            "platform_core.fixture_install.platform.machine", return_value="AMD64"
+        ):
+            root_path = Path(home) / "platform-check"
+            with patch("desktop.fixture_ui.default_store", return_value=root_path), patch(
+                "tkinter.messagebox.askyesno", return_value=True
+            ):
+                empty, *_ = make_window(rows, bundled_unavailable=True)
+                try:
+                    self.assertFalse(root_path.exists())
+                finally:
+                    empty.destroy()
+
+                store = FixtureStore(root_path)
+                for slot in pins:
+                    binary = Path(home) / slot
+                    binary.write_bytes(slot.encode())
+                    store.install(slot, binary)
+                save = root_path / "player-data.txt"
+                save.write_text("keep me", encoding="utf-8")
+                root, listing, _, actions = make_window(rows, bundled_unavailable=True)
+                try:
+                    shell = listing.master
+                    description = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                    self.assertIn("已禁用新安装", description.get("1.0", "end"))
+                    self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+                    panel = shell.grid_slaves(row=4, column=0)[0]
+                    self.assertEqual(set(panel.children) - {"fixture_status"},
+                                     {"launch_installed", "rollback", "uninstall"})
+                    launch = panel.nametowidget("launch_installed")
+                    self.assertFalse(launch.instate(["disabled"]))
+                    status = panel.nametowidget("fixture_status").cget("textvariable")
+
+                    def wait_for(message):
+                        deadline = monotonic() + 2
+                        while monotonic() < deadline:
+                            root.update()
+                            if message in root.getvar(status):
+                                return
+                            sleep(0.01)
+                        self.fail(root.getvar(status))
+
+                    self.assertIn("当前：B；可回退：A", root.getvar(status))
+                    panel.nametowidget("rollback").invoke()
+                    wait_for("当前：A；可回退：B")
+                    self.assertEqual(read_fixture_state(root_path), ("A", "B"))
+                    panel.nametowidget("uninstall").invoke()
+                    wait_for("当前：未安装")
+                    self.assertTrue(launch.instate(["disabled"]))
+                    self.assertEqual(read_fixture_state(root_path), (None, None))
+                    self.assertEqual(save.read_text(encoding="utf-8"), "keep me")
+                finally:
+                    root.destroy()

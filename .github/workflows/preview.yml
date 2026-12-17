@@ -91,6 +91,10 @@ jobs:
           python packaging/windows/fixture_store_smoke.py --fixtures $fixture --work $work
           if ($LASTEXITCODE -ne 0) { throw 'MIRA FixtureStore lifecycle failed' }
       - run: pip install pyinstaller==6.12.0 -r requirements-release.txt
+      - name: Verify missing-bundle recovery from the Windows Tk interface
+        env:
+          MIRA_TEST_TK: '1'
+        run: python -m unittest discover -s tests -p test_preview_detail_tk.py -k missing_bundle -v
       - name: Create offline launcher distribution
         shell: pwsh
         run: |

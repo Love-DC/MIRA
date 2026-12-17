@@ -65,10 +65,11 @@ def read_model(rows):
 
 def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
     if row["app_id"] == "platform-check" and row["channel"] == "preview":
+        if bundled_unavailable:
+            return ("内置测试制品缺失或校验失败，已禁用新安装。请重新获取 MIRA Windows 预览安装包。"
+                    "仍可在下方面板管理已安装的测试版。")
         if test_panel:
             return "请使用下方「Platform Check（仅测试）」面板。安装不会自动启动。"
-        if bundled_unavailable:
-            return "内置测试制品缺失或校验失败。请重新获取 MIRA Windows 预览安装包。"
     return "此目录条目目前不可安装或启动。"
 
 
@@ -130,7 +131,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                            "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
 
     test_panel = platform_check_dir is not None or fixture_download is not None
-    if test_panel:
+    if test_panel or bundled_unavailable:
         from desktop.fixture_ui import add_fixture_panel
         add_fixture_panel(shell, platform_check_dir, download=fixture_download).grid(
             row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
