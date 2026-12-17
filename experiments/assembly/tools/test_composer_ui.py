@@ -898,6 +898,60 @@ class ComposerTest(unittest.TestCase):
             expect_save("保存新组合…", ".json")
             play.assert_not_called()
 
+    def test_wrong_work_or_mod_picker_preserves_draft_library_and_files(self):
+        from share_assembly import pack
+
+        library = self.parent.parent / "private-library"
+        library.mkdir(mode=0o700)
+        ordinary = self.parent.parent / "unknown.ZIP"
+        ordinary.write_bytes(b"Do not try reading this as JSON or assume it is a data MOD")
+        packaged = pack(self.parent, self.parent.parent / "friend.MIRA-ASSEMBLY.ZIP")
+        before = {p: p.read_bytes() for p in (ordinary, packaged, self.parent)}
+        _root, ui = self.make_window(godot=self.engine, mod_library=library)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)):
+            ui.open_button.invoke()
+        ui.fog.set(NO_FOG)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        saved_before = ui.saved_preview
+        draft_before = ui._draft_selection()
+        imports_before = dict(ui._imports)
+        with (patch.object(ui, "_load") as load,
+              patch.object(ui, "_open_package") as open_package,
+              patch.object(ui, "_mod_adapter") as adapter,
+              patch("composer_ui.subprocess.Popen") as play):
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(ordinary)):
+                ui.open_button.invoke()
+            self.assertIn("如果它是数据 MOD，请用「导入本地 MOD ZIP…」", ui.status.get())
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(packaged)):
+                ui.import_mod_button.invoke()
+            self.assertIn("请用「打开组合或作品包…」", ui.status.get())
+            load.assert_not_called()
+            open_package.assert_not_called()
+            adapter.assert_not_called()
+            play.assert_not_called()
+        self.assertEqual(ui._draft_selection(), draft_before)
+        self.assertEqual(ui.saved_preview, saved_before)
+        self.assertEqual(ui._imports, imports_before)
+        self.assertEqual(ui.parent_path, self.parent)
+        self.assertEqual(ui.mod_library, library)
+        self.assertEqual(list(library.iterdir()), [])
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_damaged_archive_in_mod_picker_has_distinct_error_without_writes(self):
+        library = self.parent.parent / "private-library"
+        library.mkdir(mode=0o700)
+        damaged = self.parent.parent / "malformed.zip"
+        damaged.write_bytes(b"not ZIP data")
+        _root, ui = self.make_window(godot=self.engine, mod_library=library)
+        draft_before = ui._draft_selection()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(damaged)):
+            ui.import_mod_button.invoke()
+        self.assertIn("ZIP 已损坏", ui.status.get())
+        self.assertNotIn("打开组合或作品包", ui.status.get())
+        self.assertEqual(ui._draft_selection(), draft_before)
+        self.assertEqual(list(library.iterdir()), [])
+        self.assertEqual(damaged.read_bytes(), b"not ZIP data")
+
     def test_bad_package_clears_old_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)
