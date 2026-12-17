@@ -1,4 +1,6 @@
 """Application identity, publisher and launch boundaries with a synthetic ZIP."""
+import asyncio
+import gc
 from dataclasses import asdict
 from hashlib import sha256
 import json
@@ -162,8 +164,129 @@ class LocalWindowsLaunchTest(TestCase):
             start.assert_not_called()
         self.assertEqual(alias.read_bytes(), self.contents["game.exe"])
 
+    def approved_rollback_state(self):
+        first = self.zip_record
+        records = {1: first}
+        sidecars = {1: digest(self.contents["data/rules"])}
+        for sequence in (2, 3):
+            data = f"fixture-{sequence}".encode()
+            package = self.store.home / f"input-{sequence}.zip"
+            with ZipFile(package, "w") as archive:
+                archive.writestr("game.exe", data)
+                archive.writestr("data/rules", data)
+            raw = package.read_bytes()
+            record = CachedRelease(f"{sequence}.0", sequence, "zip", digest(raw), len(raw))
+            records[sequence] = record
+            sidecars[sequence] = digest(data)
+            (self.store.blobs / record.sha256).write_bytes(raw)
+            installed = self.store.home / "installed" / record.sha256
+            (installed / "data").mkdir(mode=0o700, parents=True)
+            installed.chmod(0o700)
+            (installed / "game.exe").write_bytes(data)
+            (installed / "data/rules").write_bytes(data)
+        document = json.loads(self.approval_file.read_bytes())
+        document["versions"] = [
+            dict(sequence=r.sequence, sha256=r.sha256, sidecars={"data/rules": sidecars[r.sequence]})
+            for r in records.values()]
+        raw = json.dumps(document).encode()
+        self.approval_file.write_bytes(raw)
+        approval = read_local_windows_approval(self.approval_file, expected_sha256=digest(raw))
+        config = LocalWindowsTestLaunch(approval, self.store, 3)
+        self.rollback_pointer(records[3], records[1])
+        return config, records
+
+    def rollback_pointer(self, current, previous):
+        self.store.pointer.write_text(json.dumps({**self.row, "current": asdict(current),
+                                                  "previous": asdict(previous), "highest": 3}))
+
+    def test_explicit_rollback_switches_only_to_the_shown_approved_version(self):
+        config, records = self.approved_rollback_state()
+        def installed_files():
+            home = self.store.home / "installed"
+            return {p.relative_to(home): p.read_bytes() for p in home.rglob("*") if p.is_file()}
+        before = installed_files()
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(installer, "verify_installer", side_effect=self.signed_fixture),
+              patch.object(installer.subprocess, "Popen") as start):
+            self.assertIsNone(config.rollback_candidate(self.other))
+            self.assertIsNone(config.rollback_candidate(dict(self.row, channel="stable")))
+            shown = config.rollback_candidate(self.row)
+            self.assertEqual(shown, (records[3], records[1]))
+            result = asyncio.run(config.rollback(self.row, shown))
+            self.assertTrue(result.available(self.row))
+            self.assertFalse(config.available(self.row))
+            start.assert_not_called()
+        self.assertEqual(self.store.state(), {"current": records[1], "previous": records[3], "highest": 3})
+        self.assertEqual(installed_files(), before)
+        self.assertEqual(self.save.read_text(), "preserve")
+
+    def test_rollback_rejects_replaced_or_tampered_previous_instead_of_selecting_it(self):
+        config, records = self.approved_rollback_state()
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(installer, "verify_installer", side_effect=self.signed_fixture) as signer,
+              patch.object(installer.subprocess, "Popen") as start):
+            shown = config.rollback_candidate(self.row)
+            unrelated_digest = CachedRelease("2.0", 2, "zip", records[1].sha256, records[1].size)
+            self.rollback_pointer(records[3], unrelated_digest)
+            self.assertIsNone(config.rollback_candidate(self.row))
+            self.rollback_pointer(records[3], records[2])
+            with self.assertRaisesRegex(ValueError, "已显示的回退版本不再可用"):
+                asyncio.run(config.rollback(self.row, shown))
+            self.assertEqual(self.store.state()["previous"], records[2])
+            signer.assert_not_called()
+
+            self.rollback_pointer(records[3], records[1])
+            path = self.tree / "data/rules"
+            path.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "sidecar"):
+                asyncio.run(config.rollback(self.row, shown))
+            self.assertEqual(self.store.state()["current"], records[3])
+            path.write_bytes(self.contents["data/rules"])
+
+            def shift_while_verifying(path, **kwargs):
+                self.signed_fixture(path, **kwargs)
+                self.rollback_pointer(records[3], records[2])
+            signer.side_effect = shift_while_verifying
+            with self.assertRaisesRegex(ValueError, "回退校验期间活动版本记录发生变化"):
+                asyncio.run(config.rollback(self.row, shown))
+            self.assertEqual(self.store.state()["current"], records[3])
+            self.assertEqual(self.store.state()["previous"], records[2])
+            start.assert_not_called()
+        self.assertEqual(self.save.read_text(), "preserve")
+
+    def test_existing_window_button_exposes_only_approved_rollback_without_starting(self):
+        import tkinter as tk
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        config, records = self.approved_rollback_state()
+        root, listing, _, actions = make_window([self.other, self.row], local_windows_test_launch=config)
+        self.addCleanup(root.destroy)
+        rollback = actions[1].master.nametowidget("rollback_approved_test")
+        root.update()
+        self.assertTrue(rollback.instate(["disabled"]))
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(installer, "verify_installer", side_effect=self.signed_fixture),
+              patch.object(installer.subprocess, "Popen") as start):
+            listing.selection_clear(0)
+            listing.selection_set(1)
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            self.assertFalse(rollback.instate(["disabled"]))
+            rollback.invoke()
+            self.assertEqual(self.store.state()["current"], records[1])
+            self.assertFalse(actions[1].instate(["disabled"]))
+            start.assert_not_called()
+
     def test_existing_window_button_only_for_selected_opt_in_version(self):
         import tkinter as tk
+        gc.collect()
         try:
             probe = tk.Tk()
         except tk.TclError:

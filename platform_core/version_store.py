@@ -184,11 +184,13 @@ class VersionStore:
                 self._commit(None, None, old["highest"], Path(temp))
             return cleanup(old)
 
-    async def rollback(self, *, validate, health):
+    async def rollback(self, *, validate, health, expected_state=None):
         with self._writer():
             old = self.state()
             previous = old["previous"]
             require(previous is not None, "没有可恢复的上一个版本")
+            if expected_state is not None:
+                require((old["current"], previous) == expected_state, "显示的回退版本已经变更")
             source = self.blobs / previous.sha256
             with TemporaryDirectory(dir=self.home, prefix=".undo-", ignore_cleanup_errors=True) as temp:
                 scratch = Path(temp)
@@ -198,5 +200,7 @@ class VersionStore:
                     require(_stream(source, stream) == (previous.size, previous.sha256), "已保存的上一个版本发生变化")
                 await self._check_candidate(path, previous, validate, health)
                 _verify(source, previous)
+                if expected_state is not None:
+                    require(self.state() == old, "回退校验期间活动版本记录发生变化")
                 self._commit(previous, old["current"], old["highest"], scratch)
                 return previous

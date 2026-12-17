@@ -208,7 +208,9 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
 async def rollback_approved_windows_app(store: VersionStore, *, platform: str, arch: str,
                                         approved_sequence: int, approved_sha256: str,
                                         publisher_sha256: str, entrypoint: str,
-                                        sidecars: dict[str, str]) -> InstalledWindowsApp:
+                                        sidecars: dict[str, str],
+                                        expected_state: tuple[CachedRelease, CachedRelease] | None = None
+                                        ) -> InstalledWindowsApp:
     """Select the approved previous installed tree without reinstalling or launching.
 
     Reuse the existing per-app VersionStore transaction. The verified cached
@@ -230,7 +232,8 @@ async def rollback_approved_windows_app(store: VersionStore, *, platform: str, a
                                publisher_sha256, label="previous")
         return True
 
-    record = await store.rollback(validate=validate, health=lambda *_: True)
+    record = await store.rollback(validate=validate, health=lambda *_: True,
+                                  expected_state=expected_state)
     return InstalledWindowsApp(record, install_root / record.sha256)
 
 

@@ -1,7 +1,7 @@
 """Experimental local approval options; never a source of default platform trust."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -9,9 +9,10 @@ import stat
 
 from .catalog import METADATA_MAX, _unique, exact, identity, schema
 from .https_transport import _private_directory
-from .version_store import VersionStore
+from .version_store import CachedRelease, VersionStore
 from .windows_game_install import (WindowsUninstallApproval, _approved_policy, _sha256,
-                                   _windows_launch_supported, launch_approved_windows_app)
+                                   _windows_launch_supported, launch_approved_windows_app,
+                                   rollback_approved_windows_app)
 
 _SCOPE = "mira-local-windows-test"
 
@@ -137,3 +138,27 @@ class LocalWindowsTestLaunch:
 
     def start(self, row) -> None:
         launch_approved_windows_app(self.store, **self._options(row))
+
+
+    def rollback_candidate(self, row) -> tuple[CachedRelease, CachedRelease] | None:
+        if not _windows_launch_supported():
+            return None
+        try:
+            options = self._options(row)
+            state = self.store.state()
+            current, previous = state["current"], state["previous"]
+            if (current is None or previous is None or
+                    (current.sequence, current.sha256) !=
+                    (options["approved_sequence"], options["approved_sha256"])):
+                return None
+            prior = self.approval.version_options(self.store, sequence=previous.sequence)
+            return (current, previous) if previous.sha256 == prior["approved_sha256"] else None
+        except (OSError, ValueError):
+            return None
+
+    async def rollback(self, row, shown: tuple[CachedRelease, CachedRelease]) -> "LocalWindowsTestLaunch":
+        if shown is None or shown != self.rollback_candidate(row):
+            raise ValueError("已显示的回退版本不再可用。")
+        prior = self.approval.version_options(self.store, sequence=shown[1].sequence)
+        await rollback_approved_windows_app(self.store, expected_state=shown, **prior)
+        return replace(self, sequence=shown[1].sequence)
