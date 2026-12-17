@@ -23,6 +23,7 @@ class FixtureInstallUi(unittest.TestCase):
             mocked("tkinter.ttk.Label")
             button = mocked("tkinter.ttk.Button", side_effect=[Mock() for _ in range(5)])
             mocked("desktop.fixture_ui.FixtureStore", return_value=store)
+            mocked("desktop.fixture_ui.read_fixture_state", side_effect=lambda _: store.state())
             mocked("desktop.fixture_ui.default_store", return_value=Path("private"))
             mocked("desktop.fixture_ui.platform.system", return_value="Windows")
             ask = mocked("tkinter.messagebox.askyesno", side_effect=[False, True])

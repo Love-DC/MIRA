@@ -5,7 +5,7 @@ import platform
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from platform_core.fixture_install import FixtureStore
+from platform_core.fixture_install import FixtureStore, read_fixture_state
 
 
 def default_store() -> Path:
@@ -22,7 +22,9 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
 
     frame = ttk.LabelFrame(parent, text="Platform Check（仅测试）", padding=8)
     status = StringVar(master=frame)
-    ttk.Label(frame, textvariable=status, wraplength=425).grid(row=4 if download is not None else 3, column=0, columnspan=2, sticky="w")
+    ttk.Label(frame, textvariable=status, wraplength=425, name="fixture_status").grid(
+        row=4 if download is not None else 3, column=0, columnspan=2, sticky="w"
+    )
     responses = SimpleQueue()
     controls = {}
     name = "platform-check.exe" if platform.system() == "Windows" else "platform-check"
@@ -32,7 +34,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
 
     def refresh(message=""):
         try:
-            active, previous = FixtureStore(root).state()
+            active, previous = read_fixture_state(root)
             info = f"当前：{active or '未安装'}；可回退：{previous or '无'}"
         except (OSError, ValueError) as error:
             active = previous = None

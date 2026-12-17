@@ -21,6 +21,7 @@ class FixtureDownloadUI(unittest.TestCase):
             mocked("tkinter.ttk.Label")
             buttons = mocked("tkinter.ttk.Button")
             mocked("desktop.fixture_ui.FixtureStore", return_value=store)
+            mocked("desktop.fixture_ui.read_fixture_state", side_effect=lambda _: store.state())
             mocked("desktop.fixture_ui.default_store", return_value=Path("private"))
             ask = mocked("tkinter.messagebox.askyesno", side_effect=[False, True])
             worker = mocked("desktop.fixture_ui.Thread")
