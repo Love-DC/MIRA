@@ -239,3 +239,83 @@ class PreviewDetailTkTests(unittest.TestCase):
                     self.assertEqual(save.read_text(encoding="utf-8"), "keep me")
                 finally:
                     root.destroy()
+
+    def test_missing_bundle_payload_allows_verified_same_version_repair(self):
+        from hashlib import sha256
+        from time import monotonic, sleep
+        from platform_core.fixture_install import FixtureStore, read_fixture_state
+
+        rows = [{"app_id": "platform-check", "channel": "preview"}]
+        pins = {slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}
+        with TemporaryDirectory() as home, patch(
+            "platform_core.fixture_install.PINS", {"Windows": pins}
+        ), patch("platform_core.fixture_install.platform.system", return_value="Windows"), patch(
+            "platform_core.fixture_install.platform.machine", return_value="AMD64"
+        ):
+            profile = Path(home) / "isolated"
+            bundle = Path(home) / "bundle"
+            store = FixtureStore(profile)
+            for slot in ("A", "B"):
+                package = bundle / slot / "platform-check.exe"
+                package.parent.mkdir(parents=True)
+                package.write_bytes(slot.encode())
+                store.install(slot, package)
+            (profile / "windows-B.bin").unlink()
+            saved = profile / "player-data.txt"
+            saved.write_text("preserve", encoding="utf-8")
+            with patch("desktop.fixture_ui.default_store", return_value=profile):
+                root, listing, *_ = make_window(rows, platform_check_dir=bundle)
+                try:
+                    root.update()
+                    panel = listing.master.grid_slaves(row=4, column=0)[0]
+                    status = panel.nametowidget("fixture_status").cget("textvariable")
+                    repair = panel.nametowidget("install_b")
+                    launch = panel.nametowidget("launch_installed")
+                    rollback = panel.nametowidget("rollback")
+                    self.assertIn("当前：B（0.2.0）（缺失或校验失败）", root.getvar(status))
+                    self.assertTrue(launch.instate(["disabled"]))
+                    self.assertFalse(rollback.instate(["disabled"]))
+                    self.assertFalse(repair.instate(["disabled"]))
+
+                    def wait_for(message):
+                        until = monotonic() + 3
+                        while monotonic() < until:
+                            root.update()
+                            if message in root.getvar(status):
+                                return
+                            sleep(0.01)
+                        self.fail(root.getvar(status))
+
+                    bundled_b = bundle / "B" / "platform-check.exe"
+                    bundled_b.write_bytes(b"invalid download")
+                    repair.invoke()
+                    wait_for("操作未完成")
+                    self.assertFalse((profile / "windows-B.bin").exists())
+                    self.assertTrue(launch.instate(["disabled"]))
+                    self.assertEqual(read_fixture_state(profile), ("B", "A"))
+                    self.assertFalse(repair.instate(["disabled"]))
+
+                    bundled_b.write_bytes(b"B")
+                    repair.invoke()
+                    wait_for("已安装测试版本 B")
+                    self.assertIn("当前：B（0.2.0）；可回退：A（0.1.0）", root.getvar(status))
+                    self.assertFalse(launch.instate(["disabled"]))
+                    self.assertTrue(repair.instate(["disabled"]))
+                    self.assertEqual((profile / "windows-B.bin").read_bytes(), b"B")
+                    self.assertEqual(read_fixture_state(profile), ("B", "A"))
+                    self.assertEqual(saved.read_text(encoding="utf-8"), "preserve")
+                finally:
+                    root.destroy()
+
+                # A corrupt previous slot must not be advertised as actionable.
+                (profile / "windows-A.bin").write_bytes(b"unexpected")
+                root, listing, *_ = make_window(rows, platform_check_dir=bundle)
+                try:
+                    root.update()
+                    panel = listing.master.grid_slaves(row=4, column=0)[0]
+                    status = panel.nametowidget("fixture_status").cget("textvariable")
+                    self.assertIn("可回退：无；上个版本 A（0.1.0）（缺失或校验失败）", root.getvar(status))
+                    self.assertTrue(panel.nametowidget("rollback").instate(["disabled"]))
+                    self.assertFalse(panel.nametowidget("launch_installed").instate(["disabled"]))
+                finally:
+                    root.destroy()
