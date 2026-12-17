@@ -103,6 +103,22 @@ def _cached_entry_digest(archive: Path, entrypoint: str, files: dict[str, str]) 
             return file_digest(stream, "sha256").hexdigest()
 
 
+def _verify_installed_tree(archive: Path, installed: Path, entrypoint: str,
+                           files: dict[str, str], publisher_sha256: str, *, label: str):
+    if not installed.is_dir():
+        raise ValueError(f"{label} installed Windows tree is missing")
+    installed_entry = _entry_digest(installed, entrypoint, files)
+    expected_entry = _cached_entry_digest(archive, entrypoint, files)
+    if installed_entry != expected_entry:
+        raise ValueError(f"{label} installed executable differs from the approved ZIP")
+    verify_installer(installed / entrypoint, expected_sha256=expected_entry,
+                     publisher_sha256=publisher_sha256)
+    # The native signature query can take time. Check the tree again at the
+    # end rather than returning approval from a snapshot taken before it.
+    if _entry_digest(installed, entrypoint, files) != expected_entry:
+        raise ValueError(f"{label} installed executable changed during verification")
+
+
 async def install_approved_windows_app(updater, store: VersionStore, *,
                                        platform: str, arch: str, approved_sequence: int, approved_sha256: str,
                                        publisher_sha256: str, entrypoint: str,
@@ -189,20 +205,38 @@ async def rollback_approved_windows_app(store: VersionStore, *, platform: str, a
     def validate(archive, record):
         if (record.sequence, record.sha256) != (approved_sequence, approved_sha256):
             raise ValueError("previous installed Windows version changed since approval")
-        previous = install_root / record.sha256
-        if not previous.is_dir():
-            raise ValueError("previous installed Windows tree is missing")
-        installed_entry = _entry_digest(previous, entrypoint, files)
-        expected_entry = _cached_entry_digest(archive, entrypoint, files)
-        if installed_entry != expected_entry:
-            raise ValueError("previous installed executable differs from the approved ZIP")
-        verify_installer(previous / entrypoint, expected_sha256=expected_entry,
-                         publisher_sha256=publisher_sha256)
-        # Native validation can take time. Check the locally installed files
-        # again before letting the existing pointer transaction proceed.
-        if _entry_digest(previous, entrypoint, files) != expected_entry:
-            raise ValueError("previous installed executable changed during verification")
+        _verify_installed_tree(archive, install_root / record.sha256, entrypoint, files,
+                               publisher_sha256, label="previous")
         return True
 
     record = await store.rollback(validate=validate, health=lambda *_: True)
     return InstalledWindowsApp(record, install_root / record.sha256)
+
+
+def verify_approved_windows_launch(store: VersionStore, *, platform: str, arch: str,
+                                   approved_sequence: int, approved_sha256: str,
+                                   publisher_sha256: str, entrypoint: str,
+                                   sidecars: dict[str, str]) -> dict:
+    """Inspect the explicitly approved active version, but never launch it.
+
+    The caller supplies the app store and approval independently of the game
+    catalogue. The receipt is a read-only observation, not a launch grant:
+    no executable path is returned, and a future explicit launcher must check
+    again at use. This does not acquire the writer lock or change any state.
+    """
+    files = _approved_policy(platform, arch, approved_sequence, approved_sha256,
+                             publisher_sha256, entrypoint, sidecars)
+    _real_private_directory(store.home)
+    _real_private_directory(store.blobs)
+    root = store.home / "installed"
+    _real_private_directory(root)
+    before = store.verified_state()
+    record = before["current"]
+    if record is None or (record.sequence, record.sha256) != (approved_sequence, approved_sha256):
+        raise ValueError("active installed Windows version differs from the explicit approval")
+    _verify_installed_tree(store.blobs / record.sha256, root / record.sha256,
+                           entrypoint, files, publisher_sha256, label="active")
+    if store.verified_state() != before:
+        raise ValueError("active installed Windows version changed during verification")
+    return dict(app_id=store.app_id, channel=store.channel, version=record.version,
+                sequence=record.sequence, sha256=record.sha256, launch="not-performed")
