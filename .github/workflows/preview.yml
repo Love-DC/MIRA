@@ -189,7 +189,19 @@ jobs:
             'Start menu shortcut points to the GUI executable without arguments' |
               Tee-Object -FilePath (Join-Path $work 'shortcut.log') -Append
           }
+          $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          $appName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview with Creator' } else { 'MIRA Preview' }
+          $otherName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview' } else { 'MIRA Preview with Creator' }
+          $appKey = Join-Path $uninstallRoot ($appName + '_is1')
+          $otherKey = Join-Path $uninstallRoot ($otherName + '_is1')
+          $otherBefore = Get-ItemProperty -LiteralPath $otherKey -Name DisplayName, UninstallString -ErrorAction SilentlyContinue | ConvertTo-Json -Compress
           Install-Preview 'setup.log'
+          $entry = Get-ItemProperty -LiteralPath $appKey
+          $otherAfter = Get-ItemProperty -LiteralPath $otherKey -Name DisplayName, UninstallString -ErrorAction SilentlyContinue | ConvertTo-Json -Compress
+          if ($entry.DisplayName -notlike ($appName + ' *') -or $entry.InstallLocation.TrimEnd('\') -ine $installed -or $otherBefore -cne $otherAfter) {
+            throw 'Unexpected preview install identity or modification of other preview'
+          }
+          'MIRA_GUI installer_identity=distinct' | Tee-Object -FilePath (Join-Path $work 'creator-identity.log')
           $launcher = Join-Path $installed "FrontierHub.exe"
           $cli = Join-Path $installed "FrontierHub-CLI.exe"
           python packaging/windows/verify_preview_subsystems.py $installed | Tee-Object -FilePath (Join-Path $work 'subsystems.log')
@@ -204,6 +216,11 @@ jobs:
           $apps = $output | ConvertFrom-Json
           if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw "Unexpected installed preview state" }
           $output | Set-Content (Join-Path $work 'launch.json') -Encoding UTF8
+          if ($env:MIRA_PACK_CREATOR -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
+            $env:PYTHONPATH = $PWD.Path
+            python packaging/windows/creator_visible_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-visible.log')
+            if ($LASTEXITCODE -ne 0) { throw 'Installed visible creator/player proof failed' }
+          }
           $profile = Join-Path $work 'isolated-appdata'
           $userData = $env:LOCALAPPDATA
           $fixture = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'

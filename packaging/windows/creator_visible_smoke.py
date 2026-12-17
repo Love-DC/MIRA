@@ -1,0 +1,177 @@
+"""Send Windows desktop input to the optional installed launcher/creator/player.
+
+The source Tk layout only supplies button coordinates. The actual windows and
+file dialog belong to the installed binaries. No Tk .invoke() or headless game.
+"""
+import ctypes
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from ctypes import wintypes as W
+
+if os.name != "nt":
+    raise SystemExit("Desktop input proof requires Windows")
+
+user = ctypes.WinDLL("user32", use_last_error=True)
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+user.FindWindowW.argtypes = (W.LPCWSTR, W.LPCWSTR)
+user.FindWindowW.restype = W.HWND
+user.GetForegroundWindow.restype = W.HWND
+user.SetForegroundWindow.argtypes = (W.HWND,)
+user.GetWindowThreadProcessId.argtypes = (W.HWND, ctypes.POINTER(W.DWORD))
+user.ClientToScreen.argtypes = (W.HWND, ctypes.POINTER(W.POINT))
+user.IsWindowVisible.argtypes = (W.HWND,)
+kernel.OpenProcess.argtypes = (W.DWORD, W.BOOL, W.DWORD)
+kernel.OpenProcess.restype = W.HANDLE
+kernel.CloseHandle.argtypes = (W.HANDLE,)
+kernel.QueryFullProcessImageNameW.argtypes = (
+    W.HANDLE, W.DWORD, W.LPWSTR, ctypes.POINTER(W.DWORD)
+)
+
+
+def wait_for(check, stage, timeout=15):
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        item = check()
+        if item:
+            return item
+        time.sleep(0.1)
+    raise RuntimeError("Windows GUI proof stopped at " + stage)
+
+
+def window(title):
+    handle = user.FindWindowW(None, title)
+    return handle if handle and user.IsWindowVisible(handle) else None
+
+
+def process_path(handle):
+    pid = W.DWORD()
+    user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+    process = kernel.OpenProcess(0x1000, False, pid)
+    if not process:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        length = W.DWORD(32768)
+        buffer = ctypes.create_unicode_buffer(length.value)
+        if not kernel.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(length)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return Path(buffer.value).resolve()
+    finally:
+        kernel.CloseHandle(process)
+
+
+def button_offset(root, widget):
+    root.update_idletasks()
+    if widget.winfo_width() <= 1:
+        raise RuntimeError("Button is not mapped in source layout")
+    return (widget.winfo_rootx() - root.winfo_rootx() + widget.winfo_width() // 2,
+            widget.winfo_rooty() - root.winfo_rooty() + widget.winfo_height() // 2)
+
+
+def click(handle, offset, stage):
+    user.SetForegroundWindow(handle)
+    wait_for(lambda: user.GetForegroundWindow() == handle, stage + " foreground", timeout=4)
+    point = W.POINT(*offset)
+    if not user.ClientToScreen(handle, ctypes.byref(point)) or not user.SetCursorPos(point.x, point.y):
+        raise RuntimeError("Windows desktop pointer unavailable at " + stage)
+    user.mouse_event(0x0002, 0, 0, 0, 0)
+    user.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def key(value, up=False):
+    user.keybd_event(value, 0, 2 if up else 0, 0)
+
+
+def fill_save_dialog(dialog, path):
+    user.SetForegroundWindow(dialog)
+    wait_for(lambda: user.GetForegroundWindow() == dialog, "save dialog foreground", timeout=4)
+    # In the native save dialog the initial filename is selected. Use HOME,
+    # SHIFT+END first so the full path replaces any selection variation.
+    key(0x24)
+    key(0x24, True)
+    key(0x10)
+    key(0x23)
+    key(0x23, True)
+    key(0x10, True)
+    for char in str(path):
+        user.VkKeyScanW.argtypes = (W.WCHAR,)
+        user.VkKeyScanW.restype = ctypes.c_short
+        pair = user.VkKeyScanW(char)
+        if pair < 0:
+            raise RuntimeError("Save path not typeable on the runner")
+        mods = (0x10, 0x11, 0x12)
+        for index, mod in enumerate(mods):
+            if (pair >> 8) & (1 << index):
+                key(mod)
+        key(pair & 255)
+        key(pair & 255, True)
+        for index, mod in reversed(list(enumerate(mods))):
+            if (pair >> 8) & (1 << index):
+                key(mod, True)
+    key(0x0D)
+    key(0x0D, True)
+
+
+def main():
+    from desktop.app import load_catalog, make_window
+    repo = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(repo / "experiments/assembly/tools"))
+    from composer_ui import Composer
+    import tkinter as tk
+
+    install, work = map(lambda name: Path(name).resolve(), sys.argv[1:3])
+    launcher = install / "FrontierHub.exe"
+    creator = install / "_internal/creator/MIRA-Composer.exe"
+    player = creator.parent / "_internal/assembly-player/MIRA-Assembly.exe"
+    launcher_title = "MIRA · 应用库"
+    creator_title = "MIRA · 组装实验"
+    player_title = "MIRA Assembly Field"
+    root, *_ = make_window(load_catalog(repo / "fixtures/preview"),
+                           open_creator=lambda: None)
+    control = next(w for frame in root.winfo_children() for bar in frame.winfo_children()
+                   for w in bar.winfo_children() if w.winfo_name() == "open_creator")
+    open_offset = button_offset(root, control)
+    root.destroy()
+
+    root = tk.Tk()
+    layout = Composer(root, paired_root=creator.parent / "_internal")
+    save_offset = button_offset(root, layout.save_button)
+    play_offset = button_offset(root, layout.play_button)
+    root.destroy()
+
+    destination = work / "launcher-gui-choice.json"
+    profile = work / "creator-profile"
+    profile.mkdir()
+    process = subprocess.Popen([str(launcher)], cwd=install,
+                               env={**os.environ, "APPDATA": str(profile), "LOCALAPPDATA": str(profile)})
+    try:
+        main_window = wait_for(lambda: window(launcher_title), "installed launcher window")
+        if process_path(main_window) != launcher or window(creator_title) or window(player_title):
+            raise RuntimeError("Unexpected launcher identity or implicit launch")
+        click(main_window, open_offset, "launcher creator button")
+        composer_window = wait_for(lambda: window(creator_title), "installed Composer after launcher click")
+        if process_path(composer_window) != creator or window(player_title):
+            raise RuntimeError("Unexpected Composer identity or implicit game launch")
+        print("MIRA_GUI creator=installed visible_pointer_click=passed", flush=True)
+        click(composer_window, save_offset, "Composer save button")
+        dialog = wait_for(lambda: window("另存新组合"), "native save dialog")
+        fill_save_dialog(dialog, destination)
+        wait_for(destination.is_file, "visible native save")
+        if json.loads(destination.read_text(encoding="utf-8")).get("schema") not in (1, 2):
+            raise RuntimeError("Invalid saved local composition")
+        click(composer_window, play_offset, "Composer play button")
+        game_window = wait_for(lambda: window(player_title), "installed game after Composer click")
+        if process_path(game_window) != player:
+            raise RuntimeError("Unexpected runtime executable identity")
+        print("MIRA_GUI player=installed visible_pointer_click=passed", flush=True)
+    finally:
+        # This is an isolated disposable runner and the PID is only ours.
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+if __name__ == "__main__":
+    main()

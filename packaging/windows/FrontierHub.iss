@@ -5,6 +5,7 @@
 #endif
 
 [Setup]
+AppId={#MiraPreviewName}
 AppName={#MiraPreviewName}
 AppVersion=0.1.0
 DefaultDirName={localappdata}\Programs\{#MiraPreviewName}
