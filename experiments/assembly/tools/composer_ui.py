@@ -45,8 +45,12 @@ def save_selection(parent, destination, routes, fog, catalog=CATALOG):
     return None if code == 0 else error.getvalue().strip().removeprefix("compose_demo: ")
 
 
-def preview_args(engine, selection, expected):
+def preview_args(engine, selection, expected, *, paired_root=None):
     """Only the explicitly configured engine, bundled project and saved JSON."""
+    if paired_root is not None:
+        engine = paired_root / "assembly-player" / "MIRA-Assembly.exe"
+        if engine.resolve() != engine:
+            raise ValueError("配套播放器不可使用链接或重定向路径。")
     if engine is None:
         raise ValueError("未配置可信的本地 Godot。")
     engine = Path(engine)
@@ -60,11 +64,12 @@ def preview_args(engine, selection, expected):
         raise ValueError("请选择已保存的本地组合 JSON。")
     if inspect(selection)[0] != expected:
         raise ValueError("已保存的组合有变化，请先重新预览并另存。")
-    return [str(engine), "--path", str(compose.DEMO), "--", "--composition", str(selection)]
+    project = [] if paired_root is not None else ["--path", str(compose.DEMO)]
+    return [str(engine), *project, "--", "--composition", str(selection)]
 
 
 class Composer(ttk.Frame):
-    def __init__(self, master, parent=DEFAULT_PARENT, *, godot=None, preview_available=True):
+    def __init__(self, master, parent=DEFAULT_PARENT, *, godot=None, preview_available=True, paired_root=None):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
@@ -73,6 +78,8 @@ class Composer(ttk.Frame):
         self.parent_path = None
         self.parent_value = None
         self.godot = godot if preview_available else None
+        self.paired_root = paired_root if preview_available else None
+        self.preview_configured = self.godot is not None or self.paired_root is not None
         self.saved_preview = None
         self.preview_process = None
         self.parent_label = tk.StringVar()
@@ -105,6 +112,8 @@ class Composer(ttk.Frame):
             self.play_button.grid(row=6, column=1, sticky="e")
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
+        elif self.paired_root is not None:
+            preview_help = "另存后可试玩本包配套的组装实验，无需安装 Godot。"
         elif self.godot is not None:
             preview_help = "仅在点击试玩时启动已配置的本地 Godot。"
         else:
@@ -175,19 +184,19 @@ class Composer(ttk.Frame):
             self.saved_preview = (destination, {
                 **self.parent_value, "routes": routes, "fog": None if fog == NO_FOG else fog,
             })
-            if self.godot is not None:
+            if self.preview_configured:
                 self.play_button.state(["!disabled"])
 
     def _play(self):
-        if self.godot is None or self.saved_preview is None:
+        if not self.preview_configured or self.saved_preview is None:
             return
         if self.preview_process is not None and self.preview_process.poll() is None:
             self.status.set("试玩已在运行。关闭该窗口后再启动另一个组合。")
             return
         try:
-            args = preview_args(self.godot, *self.saved_preview)
+            args = preview_args(self.godot, *self.saved_preview, paired_root=self.paired_root)
             self.preview_process = subprocess.Popen(
-                args, cwd=compose.DEMO, shell=False,
+                args, cwd=Path(args[0]).parent if self.paired_root else compose.DEMO, shell=False,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except (OSError, ValueError) as exc:
