@@ -1,8 +1,14 @@
 """Verify local, pinned upstream source and license inputs."""
 import argparse
-from hashlib import file_digest
+from hashlib import file_digest, sha256
+import json
 from pathlib import Path
 import sys
+
+if __package__:
+    from .adapter_candidate import check_adapter
+else:
+    from adapter_candidate import check_adapter
 
 COMMIT = "c399ce63f1ed4da8bdbf3e2bbed8173b048d1a5a"
 URL = f"https://raw.githubusercontent.com/gabrielegilardi/GridSearch/{COMMIT}"
@@ -25,6 +31,14 @@ def verify_file(path, expected, label):
         raise ValueError(f"{label}: SHA-256 mismatch; expected {expected}, got {actual}")
 
 
+def _candidate_digest(path):
+    with path.open("rb") as file:
+        data = file.read(check_adapter.LIMIT + 1)
+    if len(data) > check_adapter.LIMIT:
+        raise ValueError(f"{path.name} exceeds {check_adapter.LIMIT} bytes")
+    return sha256(data).hexdigest()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=__doc__,
@@ -38,18 +52,54 @@ def main(argv=None):
                         help="adapter to verify (default: external, for GridSearch)")
     parser.add_argument("--source", type=Path, required=True, help="original upstream source file")
     parser.add_argument("--license", type=Path, required=True, help="original upstream license file")
+    parser.add_argument("--candidate", type=Path,
+                        help="emit a JSON byte-match record for a local adapter candidate")
+    parser.add_argument("--check-record", type=Path,
+                        help="check an existing JSON record rather than emit one (requires --candidate)")
     args = parser.parse_args(argv)
+    if args.check_record is not None and args.candidate is None:
+        parser.error("--check-record requires --candidate")
     if args.provider == "shadow_fog":
         name, revision, license_id = "Symmetric Shadowcasting", SHADOW_COMMIT, "CC0"
+        source_url = f"{SHADOW_URL}/shadowcasting.py"
+        capability = "vision.tiles"
         source_sha, license_sha, notice = SHADOW_SOURCE_SHA256, SHADOW_LICENSE_SHA256, SHADOW_NOTICE
     else:
         name, revision, license_id = "GridSearch", COMMIT, "MIT"
+        source_url = f"{URL}/Code_Python/GridSearch.py"
+        capability = "routes.cardinal"
         source_sha, license_sha, notice = SOURCE_SHA256, LICENSE_SHA256, LOCAL_NOTICE
     try:
         verify_file(args.source, source_sha, "Upstream source")
         verify_file(args.license, license_sha, f"Upstream {license_id} license")
         verify_file(notice, license_sha, f"MIRA's preserved {license_id} notice")
-    except (OSError, ValueError) as error:
+        if args.candidate is not None:
+            provider_id, candidate_capability = check_adapter.check(args.candidate)
+            if candidate_capability != capability:
+                raise ValueError(f"candidate capability must be {capability} for {args.provider}")
+            record = {
+                "schema": 1,
+                "kind": "local-byte-match",
+                "upstream": {
+                    "provider": args.provider, "revision": revision, "source_url": source_url,
+                    "source_sha256": source_sha, "license_label": license_id, "license_sha256": license_sha,
+                },
+                "candidate": {
+                    "id": provider_id, "capability": candidate_capability,
+                    "manifest_sha256": _candidate_digest(args.candidate / "candidate.json"),
+                    "script_sha256": _candidate_digest(args.candidate / "adapter.gd"),
+                },
+            }
+            expected = json.dumps(record, indent=2, sort_keys=True) + "\n"
+            if args.check_record is not None:
+                actual = check_adapter.read_text(args.check_record).replace("\r\n", "\n")
+                if actual != expected:
+                    raise ValueError("record does not match the current candidate and pinned files")
+                print("Verified local byte-match record (not a provenance or license certification).")
+            else:
+                print(expected, end="")
+            return 0
+    except (OSError, ValueError, RecursionError) as error:
         print(f"{name} verification failed: {error}", file=sys.stderr)
         return 1
     print(f"Verified {name} {revision}: exact source and byte-identical {license_id} notice.")
