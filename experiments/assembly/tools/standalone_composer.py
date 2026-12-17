@@ -20,6 +20,26 @@ import composer_ui
 import share_assembly
 
 
+def verify_local_mod_zip(work):
+    """Exercise frozen imports before opening any Windows GUI."""
+    import assembly_mod_profile
+    from tools import mod_creator
+
+    manifest = work / "mod.json"
+    manifest.write_text('{"schema":1,"id":"studio.freeze","version":1,"default_enabled":false,'
+                        '"provider":"content","assembly_selection":{"fog":null}}', encoding="utf-8")
+    payload, descriptor = mod_creator.validate(manifest)
+    archive = work / "mod.zip"
+    archive.write_bytes(mod_creator.archive(payload, descriptor))
+    library = work / "library"
+    library.mkdir(mode=0o700)
+    result = assembly_mod_profile.import_assembly_mod(archive, library)
+    cached = library / (descriptor["sha256"] + ".json")
+    if (result.mod_id, result.version, result.sha256) != ("studio.freeze", 1, descriptor["sha256"]) \
+            or cached.read_bytes() != payload:
+        raise RuntimeError("Frozen Composer did not import the verified ZIP")
+
+
 def run_smoke(destination, *, verify_player=False):
     """Exercise packaged resources and the same save/validation path as the GUI."""
     value, routes, fog, terrain = composer_ui.inspect_selection(compose_demo.new_selection())
@@ -46,6 +66,7 @@ def run_smoke(destination, *, verify_player=False):
         if verify_player:
             if PAIRED_ROOT is None:
                 raise RuntimeError("A frozen Windows package is required for paired smoke")
+            verify_local_mod_zip(work)
             args = composer_ui.preview_args(None, imported, selection, paired_root=PAIRED_ROOT)
             log = destination.with_name(destination.name + ".player.log")
             if log.exists() or log.is_symlink():
