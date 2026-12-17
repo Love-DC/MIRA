@@ -20,22 +20,18 @@ import composer_ui
 
 def run_smoke(destination, *, verify_player=False):
     """Exercise packaged resources and the same save/validation path as the GUI."""
-    parent = compose_demo.DEMO / "composition.json"
-    before = parent.read_bytes()
-    value, routes, fog, terrain = composer_ui.inspect(parent)
+    value, routes, fog, terrain = composer_ui.inspect_selection(compose_demo.new_selection())
     if set(routes) != {"external", "grid_astar"}:
         raise RuntimeError("The shipped route options are incomplete")
     if set(fog) != {"simple_fog", "shadow_fog", composer_ui.NO_FOG}:
         raise RuntimeError("The shipped fog options are incomplete")
     if set(terrain) != {"chunk_map", "canal_crossings"}:
         raise RuntimeError("The shipped terrain options are incomplete")
-    error = composer_ui.save_selection(parent, destination, "external", composer_ui.NO_FOG,
-                                       terrain="canal_crossings", relay_site="lower_relay")
-    if (error or composer_ui.inspect(destination)[0] != {
-        **value, "schema": 2, "terrain": "canal_crossings", "routes": "external",
-        "fog": None, "relay_site": "lower_relay",
-    } or parent.read_bytes() != before):
-        raise RuntimeError(error or "The packaged composition was not saved as requested")
+    selection = compose_demo.derive_child(value, terrain="canal_crossings", routes="external",
+                                          fog="none", relay_site="lower_relay")
+    error = composer_ui.save_new_selection(destination, selection)
+    if error or composer_ui.inspect(destination)[0] != selection:
+        raise RuntimeError(error or "The packaged parentless composition was not saved as requested")
     if verify_player:
         if PAIRED_ROOT is None:
             raise RuntimeError("A frozen Windows package is required for paired smoke")
