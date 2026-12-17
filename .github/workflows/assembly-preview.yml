@@ -10,6 +10,7 @@ on:
     paths:
       - 'experiments/assembly/**'
       - '.github/workflows/assembly-preview.yml'
+      - '!experiments/assembly/tools/adapter_candidate/README.md'
   workflow_dispatch:
 
 permissions:
