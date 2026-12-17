@@ -15,9 +15,9 @@ import test_signed_release as signed
 if signed.CryptoSigner is not None:
     from tuf.ngclient import Updater
 
+    from platform_core.local_windows_approval import read_local_windows_approval
     from platform_core.version_store import VersionStore
-    from platform_core.windows_game_install import (WindowsUninstallApproval,
-                                                   install_approved_windows_app,
+    from platform_core.windows_game_install import (install_approved_windows_app,
                                                    rollback_approved_windows_app,
                                                    uninstall_approved_windows_app,
                                                    verify_approved_windows_launch)
@@ -59,7 +59,7 @@ def make_source(directory, sequence, tool, sidecar):
                      and os.environ.get("MIRA_NATIVE_SIGNED_FIXTURE"),
                      "requires the isolated native Windows fixture job")
 class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
-    async def test_install_rollback_launch_probe_and_uninstall(self):
+    async def test_local_approval_for_install_rollback_launch_probe_and_uninstall(self):
         runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
         tool = Path(os.environ["MIRA_NATIVE_SIGNED_FIXTURE"]).resolve(strict=True)
         self.assertTrue(tool.is_relative_to(runner))
@@ -78,6 +78,24 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
             feed = work / "feed"
             build_preview_series(tuple(dirs), feed)
             root = (feed / "1/metadata/root.json").read_bytes()
+            # Owner-authored test approval is distinct from the TUF catalogue.
+            # Its expected digest is supplied independently from these test bytes.
+            local_source = dict(schema=1, scope="mira-local-windows-test", app_id=APP,
+                                channel="preview", platform="windows", arch="x86_64",
+                                entrypoint=ENTRY, publisher_sha256=pin, versions=[
+                                    dict(sequence=i, sha256=value, sidecars={SIDECAR: digest(sidecar)})
+                                    for i, (value, sidecar) in enumerate(zip(digests, (one, two, three)), 1)
+                                ])
+            local_file = work / "operator-owned-approval.json"
+            approved_bytes = json.dumps(local_source).encode()
+            approved_hash = digest(approved_bytes)
+            local_file.write_bytes(approved_bytes)
+            approval = read_local_windows_approval(local_file, expected_sha256=approved_hash)
+            local_file.write_bytes(approved_bytes + b"\n")
+            with self.assertRaisesRegex(ValueError, "independent SHA-256"):
+                read_local_windows_approval(local_file, expected_sha256=approved_hash)
+            self.assertFalse(install.pointer.exists())
+            local_file.write_bytes(approved_bytes)
             inspector_calls = []
 
             def run_only_os_signature_tool(cmd, *args, **kwargs):
@@ -87,8 +105,8 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 inspector_calls.append("verified")
                 return process_run(cmd, *args, **kwargs)
 
-            async def choose(sequence, *, received_pin=pin, sidecar_pin=None, declared_store=install,
-                             declared_arch="x86_64"):
+            async def choose(sequence, *, received_pin=None, sidecar_pin=None, declared_store=install,
+                             declared_arch=None, mismatched_tuf_test=False):
                 folder = feed / str(sequence)
                 metadata = {"/" + path.relative_to(folder).as_posix(): path.read_bytes()
                             for path in folder.rglob("*") if path.is_file()}
@@ -96,21 +114,26 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                     updater = Updater(cache, signed.ORIGIN + "metadata/",
                                       target_base_url=signed.ORIGIN + "targets/",
                                       bootstrap=root, fetcher=signed.LocalFixture(metadata))
-                    return await install_approved_windows_app(
-                        updater, declared_store, platform="windows", arch=declared_arch,
-                        approved_sequence=sequence,
-                        approved_sha256=digests[sequence - 1], publisher_sha256=received_pin,
-                        entrypoint=ENTRY,
-                        sidecars={SIDECAR: sidecar_pin if sidecar_pin is not None
-                                  else digest((one, two, three)[sequence - 1])})
+                    # The raw override preserves the lower-level TUF mismatch test.
+                    owner = install if mismatched_tuf_test else declared_store
+                    options = approval.version_options(owner, sequence=sequence)
+                    if received_pin is not None:
+                        options["publisher_sha256"] = received_pin
+                    if declared_arch is not None:
+                        options["arch"] = declared_arch
+                    if sidecar_pin is not None:
+                        options["sidecars"] = {SIDECAR: sidecar_pin}
+                    return await install_approved_windows_app(updater, declared_store, **options)
 
             process_run = subprocess.run
             future = install.home / "installed" / digests[1]
             with patch("platform_core.windows_publisher.subprocess.run", side_effect=run_only_os_signature_tool):
                 with self.assertRaisesRegex(ValueError, "explicit Windows x64"):
                     await choose(1, declared_arch="arm64")
-                with self.assertRaisesRegex(ValueError, "应用或渠道未发布"):
+                with self.assertRaisesRegex(ValueError, "local approval does not belong"):
                     await choose(1, declared_store=second)
+                with self.assertRaisesRegex(ValueError, "应用或渠道未发布"):
+                    await choose(1, declared_store=second, mismatched_tuf_test=True)
                 self.assertFalse(install.pointer.exists())
                 self.assertFalse(second.pointer.exists())
                 first = await choose(1)
@@ -161,11 +184,13 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
 
                 latest_pointer = install.pointer.read_bytes()
 
-                async def undo(*, accepted_sha=digests[0], accepted_pin=pin):
-                    return await rollback_approved_windows_app(
-                        install, platform="windows", arch="x86_64",
-                        approved_sequence=1, approved_sha256=accepted_sha, publisher_sha256=accepted_pin,
-                        entrypoint=ENTRY, sidecars={SIDECAR: digest(one)})
+                async def undo(*, accepted_sha=None, accepted_pin=None):
+                    options = approval.version_options(install, sequence=1)
+                    if accepted_sha is not None:
+                        options["approved_sha256"] = accepted_sha
+                    if accepted_pin is not None:
+                        options["publisher_sha256"] = accepted_pin
+                    return await rollback_approved_windows_app(install, **options)
 
                 def assert_current_version_unchanged():
                     self.assertEqual(install.pointer.read_bytes(), latest_pointer)
@@ -225,10 +250,8 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 pointer_before_probe = install.pointer.read_bytes()
 
                 def readiness(sequence=1):
-                    return verify_approved_windows_launch(
-                        install, platform="windows", arch="x86_64", approved_sequence=sequence,
-                        approved_sha256=digests[sequence - 1], publisher_sha256=pin, entrypoint=ENTRY,
-                        sidecars={SIDECAR: digest((one, two, three)[sequence - 1])})
+                    return verify_approved_windows_launch(install, **approval.version_options(
+                        install, sequence=sequence))
 
                 # B is still installed but no longer active after the rollback.
                 with self.assertRaisesRegex(ValueError, "differs from the explicit approval"):
@@ -259,9 +282,6 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(install.verified_state(), approved)
                 self.assertFalse((install.home / ".writer").exists())
 
-                approve_a = WindowsUninstallApproval(1, digests[0], ENTRY, {SIDECAR: digest(one)})
-                approve_b = WindowsUninstallApproval(2, digests[1], ENTRY, {SIDECAR: digest(two)})
-                approve_c = WindowsUninstallApproval(3, digests[2], ENTRY, {SIDECAR: digest(three)})
                 cache_a = install.blobs / digests[0]
                 cache_b = install.blobs / digests[1]
                 untouched_cache = {p: p.read_bytes() for p in (cache_a, cache_b)}
@@ -275,12 +295,12 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 orphan.parent.mkdir()
                 orphan.write_bytes(b"unrelated orphan contents")
 
-                def uninstall(approvals=(approve_a, approve_b)):
-                    return uninstall_approved_windows_app(install, platform="windows", arch="x86_64",
-                                                          approvals=approvals)
+                def uninstall(current=1, previous=2):
+                    return uninstall_approved_windows_app(install, **approval.uninstall_options(
+                        install, current=current, previous=previous))
 
                 with self.assertRaisesRegex(ValueError, "do not match the installed version records"):
-                    uninstall((approve_a,))
+                    uninstall(current=1, previous=None)
                 self.assertTrue(first.directory.is_dir() and replacement.directory.is_dir())
 
                 hidden_tree = first.directory.with_name("missing-before-uninstall")
@@ -340,7 +360,7 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                         await choose(old_sequence)
                 last = await choose(3)
                 self.assertEqual((last.directory / SIDECAR).read_bytes(), three)
-                done = uninstall((approve_c,))
+                done = uninstall(current=3, previous=None)
                 self.assertEqual((done.highest, done.removed, done.remaining), (3, (digests[2],), ()))
                 self.assertFalse(last.directory.exists())
                 self.assertEqual(reopened.verified_state(), {"current": None, "previous": None, "highest": 3})
