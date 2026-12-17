@@ -8,7 +8,11 @@ from pathlib import Path
 import stat
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 
-from . import compose_demo, scout_names
+if __package__:
+    from . import compose_demo, scout_names
+else:
+    import compose_demo
+    import scout_names
 
 
 SUFFIX = ".mira-assembly.zip"
@@ -46,11 +50,13 @@ def _validate(members):
     if not isinstance(recipe, dict) or type(recipe.get("schema")) is not int or recipe["schema"] not in (1, 2):
         raise ValueError("expected a schema-1 or schema-2 Assembly composition")
     compose_demo._check(compose_demo.DEMO, compose_demo._providers(compose_demo.DEMO / "components.json"), recipe)
+    display_names = ()
     if NAMES in members:
         names = _json(members[NAMES])
         if not isinstance(names, dict) or set(names) != {"scout_names"}:
             raise ValueError("name attachment must only contain scout_names")
-        scout_names.validate(names["scout_names"])
+        display_names = scout_names.validate(names["scout_names"])
+    return recipe, display_names
 
 
 def _archive(members):
@@ -94,7 +100,7 @@ def _publish(files):
         raise
 
 
-def pack(composition, destination):
+def pack(composition, destination, *, expected=None):
     composition = Path(composition)
     if composition.suffix.lower() != ".json":
         raise ValueError("choose a saved Assembly composition JSON")
@@ -104,7 +110,9 @@ def pack(composition, destination):
         members[NAMES] = _read_regular(scout_names.attachment_for(composition), LIMITS[NAMES])
     except FileNotFoundError:
         pass
-    _validate(members)
+    saved = _validate(members)
+    if expected is not None and saved != expected:
+        raise ValueError("已保存的组合或姓名附件已变化，请重新打开或另存。")
     _publish({destination: _archive(members)})
     return destination
 
