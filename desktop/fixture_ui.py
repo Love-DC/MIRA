@@ -16,6 +16,33 @@ def _slot_label(slot, empty):
     return f"{slot['slot']}（{slot['version']}）{status}"
 
 
+def _next_action(active, previous, *, bundled, online):
+    def install_label(slot):
+        if bundled:
+            return f"安装 / 切换 {slot}"
+        if online:
+            return f"可信源：下载并安装 {slot}"
+        return None
+
+    can_rollback = previous is not None and previous["verified"]
+    if active is None:
+        label = install_label("A")
+        return (f"从这里开始：点「{label}」。" if label
+                else "没有可用测试安装包。需试装时，请重新安装完整预览。")
+    if not active["verified"]:
+        label = install_label(active["slot"])
+        if label:
+            return f"点「{label}」修复当前版本。"
+        if can_rollback:
+            return "点「回退上个版本」恢复可用版本。"
+        return "此面板无法修复当前版本。请重新安装完整预览。"
+    if active["slot"] == "A" and (label := install_label("B")):
+        return f"想试版本切换？点「{label}」。"
+    if active["slot"] == "B" and can_rollback:
+        return "点「回退上个版本」返回 A。"
+    return "点「启动已安装版本」打开测试应用。"
+
+
 def default_store() -> Path:
     if platform.system() == "Windows":
         base = os.environ.get("LOCALAPPDATA")
@@ -48,6 +75,8 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             if previous is not None and not previous["verified"]:
                 previous_label = f"无；上个版本 {previous_label}"
             info = f"当前：{_slot_label(active, '未安装')}；可回退：{previous_label}"
+            info += "\n" + _next_action(active, previous, bundled=fixture_dir is not None,
+                                         online=download is not None)
         except (OSError, ValueError) as error:
             active = previous = None
             info = f"无法读取安装状态：{error}"
