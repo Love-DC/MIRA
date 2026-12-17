@@ -172,6 +172,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'JSON-only composition handoff failed.' }
           python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k relay_sites -v
           if ($LASTEXITCODE -ne 0) { throw 'Fixed relay schema acceptance or rejection is incorrect.' }
+      - name: Verify source-only scout names preserve the real scene behavior
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          $work = Join-Path $env:RUNNER_TEMP "mira-scout-names-$([guid]::NewGuid())"
+          $env:APPDATA = Join-Path $work 'mira-slots-scout-v1'
+          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+          & $env:GODOT --headless --path $project --script res://scout_names_fixture_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Scout naming changed the v1 scene.' }
+          $v2 = Join-Path $work 'v2 scout names & canal.json'
+          python -m experiments.assembly.tools.compose_demo derive --terrain canal_crossings --routes external --fog shadow_fog --relay-site lower_relay --output $v2
+          if ($LASTEXITCODE -ne 0) { throw 'Could not generate a v2 composition for the source fixture.' }
+          $env:APPDATA = Join-Path $work 'mira-slots-scout-v2'
+          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+          & $env:GODOT --headless --path $project --script res://scout_names_fixture_test.gd -- --composition $v2
+          if ($LASTEXITCODE -ne 0) { throw 'Scout naming changed the v2 scene.' }
       - name: Export an unsigned portable Windows sample
         shell: pwsh
         env:
