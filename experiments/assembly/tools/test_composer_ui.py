@@ -234,6 +234,102 @@ class ComposerTest(unittest.TestCase):
             process.assert_not_called()
         self.assertFalse(self.child.exists())
 
+    def test_local_mod_dialog_previews_exact_effect_and_rechecks_on_apply(self):
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+        from composer_ui import LocalModDialog
+        from tkinter import ttk
+
+        folder = self.child.parent / "private"
+        folder.mkdir(mode=0o700)
+        pins = {}
+        for filename, fog in (("off.zip", None), ("shadow.zip", "shadow_fog")):
+            package = folder.parent / filename
+            export_assembly_mod(package, "studio.rule", 1, {"fog": fog})
+            choice = import_assembly_mod(package, folder)
+            pins[choice.sha256] = fog
+        original_library = {path: path.read_bytes() for path in folder.iterdir()}
+        source = {**json.loads(self.original), "terrain": "canal_crossings", "schema": 2,
+                  "relay_site": "split_relay", "routes": "external"}
+        self.parent.write_text(json.dumps(source), encoding="utf-8")
+        source_bytes = self.parent.read_bytes()
+        root, ui = self.make_window(godot=self.engine, mod_library=folder)
+        root.geometry("545x440")
+        root.update()
+        before = ui._draft_selection()
+        self.assertEqual(source, before)
+        errors = []
+
+        def selection_step(operation, attempt=0):
+            dialog = next((widget for widget in ui.winfo_children() if isinstance(widget, LocalModDialog)), None)
+            buttons = ([button for frame in dialog.winfo_children() for button in frame.winfo_children()
+                        if isinstance(button, ttk.Button)] if dialog is not None else [])
+            visible = (dialog is not None and len(buttons) == 3
+                       and all(widget.winfo_viewable() and widget.winfo_width() > 1
+                               for widget in (dialog, dialog.selector, *buttons)))
+            if not visible and attempt < 30:
+                # On Windows Tk may still be in wait_visibility while after()
+                # callbacks can run. Focus traversal ignores unmapped widgets.
+                root.after(50, lambda: selection_step(operation, attempt + 1))
+                return
+            if dialog is None:
+                errors.append(AssertionError("the native local MOD picker did not appear"))
+                root.destroy()
+                return
+            try:
+                self.assertTrue(visible, "the native MOD picker and buttons did not map")
+                self.assertTrue(dialog.effect.get().startswith("预计改动"))
+                self.assertEqual([button.cget("text") for button in buttons],
+                                 ["应用到草稿", "复制版本标识", "取消"])
+                first_target = dialog.selector.tk_focusNext()
+                copy_target = buttons[0].tk_focusNext()
+                self.assertEqual((first_target, copy_target), (buttons[0], buttons[1]),
+                                 f"fully mapped: active={dialog.focus_get()!s}; "
+                                 f"selector next={first_target!s}; apply next={copy_target!s}")
+                self.assertLessEqual(dialog.winfo_reqwidth(), 545)
+                for index, choice in enumerate(dialog.choices):
+                    dialog.selector.current(index)
+                    dialog.selector.event_generate("<<ComboboxSelected>>")
+                    fog = "关闭" if pins[choice.sha256] is None else "遮挡"
+                    self.assertIn(f"迷雾 基础→{fog}", dialog.effect.get())
+                    self.assertIn("寻路、地图、任务和姓名不变", dialog.effect.get())
+                self.assertEqual(before, ui._draft_selection())
+                index = next(i for i, item in enumerate(dialog.choices) if pins[item.sha256] is None)
+                dialog.selector.current(index)
+                dialog.selector.event_generate("<<ComboboxSelected>>")
+                if operation == "cancel":
+                    buttons[2].invoke()
+                    return
+                if operation == "tamper":
+                    record = folder / (dialog.choices[index].sha256 + ".json")
+                    record.write_bytes(original_library[record] + b" ")
+                    dialog.selector.event_generate("<<ComboboxSelected>>")
+                    self.assertIn("指纹不符", dialog.effect.get())
+                    record.write_bytes(original_library[record])
+                    dialog.selector.event_generate("<<ComboboxSelected>>")
+                    self.assertIn("迷雾 基础→关闭", dialog.effect.get())
+                    record.write_bytes(original_library[record] + b" ")  # Stale valid preview must not allow apply.
+                buttons[0].invoke()
+            except Exception as error:
+                errors.append(error)
+                dialog.cancel()
+
+        with patch("composer_ui.subprocess.Popen") as processes:
+            for operation in ("cancel", "tamper", "apply"):
+                root.after(60, lambda action=operation: selection_step(action))
+                ui.apply_mod_button.invoke()
+                if errors:
+                    raise errors[0]
+                if operation == "tamper":
+                    self.assertIn("未应用本地 MOD", ui.status.get())
+                    for path, data in original_library.items():
+                        path.write_bytes(data)
+                expected = {**before, "fog": None} if operation == "apply" else before
+                self.assertEqual(expected, ui._draft_selection())
+                self.assertFalse(self.child.exists())
+                self.assertEqual(self.parent.read_bytes(), source_bytes)
+                self.assertEqual({path: path.read_bytes() for path in folder.iterdir()}, original_library)
+                processes.assert_not_called()
+
     def test_explicit_local_mod_choice_changes_only_the_in_memory_draft(self):
         from types import SimpleNamespace
         from scout_names import write_pair
