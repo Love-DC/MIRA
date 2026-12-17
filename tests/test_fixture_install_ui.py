@@ -81,3 +81,13 @@ class FixtureInstallUi(unittest.TestCase):
         for current, previous, bundled, online, expected in cases:
             with self.subTest(current=current, previous=previous, bundled=bundled, online=online):
                 self.assertIn(expected, _next_action(current, previous, bundled=bundled, online=online))
+
+    def test_switch_failure_only_points_to_a_verified_current_version(self):
+        a = {"slot": "A", "version": "0.1.0", "verified": True}
+        self.assertIn("可继续使用 A（0.1.0）", _next_action(
+            a, None, bundled=True, online=False, failed_switch=True))
+        for current in (None, {**a, "verified": False}):
+            with self.subTest(current=current):
+                self.assertNotIn("可继续使用", _next_action(
+                    current, None, bundled=True, online=False, failed_switch=True))
+        self.assertNotIn("可继续使用", _next_action(a, None, bundled=True, online=False))
