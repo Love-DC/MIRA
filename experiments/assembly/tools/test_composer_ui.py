@@ -1324,9 +1324,10 @@ class ComposerTest(unittest.TestCase):
                        return_value=str(self.child.with_name("missing.json"))):
                 ui.open_button.invoke()
             self.assertIn("未打开组合", ui.status.get())
-            self.assertTrue(ui.play_button.instate(["disabled"]))
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
             ui.play_button.invoke()
             process.assert_not_called()
+            self.assertIn("组合有变化", ui.status.get())
 
     def test_compact_work_details_scroll_without_hiding_save_play_or_mod_actions(self):
         from scout_names import write_pair
@@ -1887,13 +1888,20 @@ class ComposerTest(unittest.TestCase):
         with patch("composer_ui.subprocess.Popen") as play:
             open_path(package)
             old_origin = ui.import_origin
+            old_preview = ui.saved_preview
+            old_names = ui.scout_names
+            original = package.read_bytes()
             expect_save("另存作品包…", SUFFIX)
             for bad in (bad_package, bad_json):
                 open_path(bad)
                 self.assertIs(ui.import_origin, old_origin)
                 self.assertEqual(ui.active_package, package)
-                self.assertTrue(ui.play_button.instate(["disabled"]))
-                self.assertTrue(ui.share_button.instate(["disabled"]))
+                self.assertIn("未打开", ui.status.get())
+                self.assertEqual(ui.saved_preview, old_preview)
+                self.assertEqual(ui.scout_names, old_names)
+                self.assertTrue(ui.play_button.instate(["!disabled"]))
+                self.assertTrue(ui.share_button.instate(["!disabled"]))
+                self.assertEqual(package.read_bytes(), original)
                 expect_save("另存作品包…", SUFFIX)
             open_path(self.parent)
             self.assertIsNone(ui.import_origin)
