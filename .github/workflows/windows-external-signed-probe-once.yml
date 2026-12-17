@@ -77,13 +77,19 @@ jobs:
           system = Path(os.environ["SystemRoot"])
           clean_env = dict(SystemRoot=str(system), WINDIR=str(system), PATH=str(system / "System32"),
                            TEMP=str(home), TMP=str(home), HOME=str(home), USERPROFILE=str(home),
-                           APPDATA=str(home), LOCALAPPDATA=str(home),
+                           APPDATA=str(home), LOCALAPPDATA=str(home), PROGRAMDATA=str(home),
                            HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):])
           result = subprocess.run([str(executable), "-V"], cwd=cwd, env=clean_env,
                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=12, check=False)
-          banner = re.search(rb"(?m)^OpenSSH_for_Windows_10\.4(?:p1)?(?=[,\s])",
-                             result.stdout + b"\n" + result.stderr)
+          output = result.stdout + b"\n" + result.stderr
+          banner = re.search(rb"OpenSSH_for_Windows_10\.4(?:p1)?(?=[,\s])", output.replace(b"\x00", b""))
           if result.returncode != 0 or banner is None:
+              code = result.returncode & 0xffffffff
+              print(f"MIRA_SIGNED_FIXTURE exit=0x{code:08x} banner_present={banner is not None} out_bytes={len(output)-1}")
+              for label, marker in (("programdata", b"programdata"), ("permission", b"permission"),
+                                    ("home", b"home"), ("module", b"module"), ("user", b"user")):
+                  if marker in output.lower().replace(b"\x00", b""):
+                      print("MIRA_SIGNED_FIXTURE diagnostic=" + label)
               raise SystemExit("Pinned version-only process did not return its expected identity")
           print("MIRA_SIGNED_FIXTURE version=" + banner.group().decode("ascii") + " exit=0")
           '@ | python - $root
