@@ -641,6 +641,53 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(extra.read_bytes(), b"must not remove")
         self.assertFalse(imported.exists())
 
+    def test_same_window_switches_save_format_only_after_valid_open_or_new(self):
+        from share_assembly import SUFFIX, pack
+
+        bundle, _ = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        root.geometry("620x460")
+        package = self.parent.with_name("valid work" + SUFFIX)
+        pack(self.parent, package)
+        bad_package = self.parent.with_name("bad work" + SUFFIX)
+        bad_json = self.parent.with_name("bad.json")
+        bad_package.write_bytes(b"not a package")
+        bad_json.write_bytes(b"not JSON")
+
+        def open_path(path):
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
+                ui.open_button.invoke()
+
+        def expect_save(label, extension):
+            self.assertEqual(ui.save_button["text"], label)
+            self.assertTrue(ui.save_button.instate(["!disabled"]))
+            with patch("tkinter.filedialog.asksaveasfilename", return_value="") as dialog:
+                ui.save_button.invoke()
+            self.assertEqual(dialog.call_args.kwargs["defaultextension"], extension)
+
+        with patch("composer_ui.subprocess.Popen") as play:
+            open_path(package)
+            old_origin = ui.import_origin
+            expect_save("另存作品包…", SUFFIX)
+            for bad in (bad_package, bad_json):
+                open_path(bad)
+                self.assertIs(ui.import_origin, old_origin)
+                self.assertEqual(ui.active_package, package)
+                self.assertTrue(ui.play_button.instate(["disabled"]))
+                self.assertTrue(ui.share_button.instate(["disabled"]))
+                expect_save("另存作品包…", SUFFIX)
+            open_path(self.parent)
+            self.assertIsNone(ui.import_origin)
+            self.assertIsNone(ui.active_package)
+            expect_save("另存为新组合…", ".json")
+            open_path(package)
+            expect_save("另存作品包…", SUFFIX)
+            ui.new_button.invoke()
+            self.assertIsNone(ui.import_origin)
+            self.assertIsNone(ui.active_package)
+            expect_save("保存新组合…", ".json")
+            play.assert_not_called()
+
     def test_bad_package_clears_old_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)

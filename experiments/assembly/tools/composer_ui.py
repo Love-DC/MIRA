@@ -244,12 +244,12 @@ class Composer(ttk.Frame):
             self.origin_label.configure(wraplength=width)
 
     def _new(self):
-        self.active_package = self.import_origin = None
         self._clear_play_selection()
         try:
             selection = inspect_selection(compose.new_selection())
         except (OSError, ValueError) as exc:
             self.parent_path = self.parent_value = None
+            self.active_package = self.import_origin = None
             self.parent_label.set("未创建组合")
             self.save_button.state(["disabled"])
             self.status.set(f"无法新建组合：{exc}")
@@ -276,7 +276,6 @@ class Composer(ttk.Frame):
             self._load(path, opened=True)
 
     def _open_package(self, package):
-        self.active_package = self.import_origin = None
         self._clear_play_selection()
         folder = None
         try:
@@ -329,7 +328,6 @@ class Composer(ttk.Frame):
                     self._discard_import(selection)
 
     def _load(self, path, *, opened=False, package=None, receipt=None):
-        self.active_package = self.import_origin = None
         if opened:
             self._clear_play_selection()
         try:
@@ -361,6 +359,8 @@ class Composer(ttk.Frame):
         return f"本包指纹：{receipt.fingerprint[:12]} · 上游自述：{declared}"
 
     def _show_selection(self, selection, path, label, *, names=()):
+        # Switch save format only after a new selection has been validated.
+        self.active_package = self.import_origin = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
         self.scout_names = names
