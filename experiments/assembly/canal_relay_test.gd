@@ -55,7 +55,7 @@ func verify_objective_panel() -> bool:
 	var font: Font = RELAY.simplified_chinese_font("zh-CN")
 	var flags := RELAY.wants_simplified_chinese("zh_Hans_CN") and not RELAY.wants_simplified_chinese("zh_Hant_TW") \
 		and RELAY.simplified_chinese_font("en-US") == null
-	var text_ok := chinese[0]["text"] == "水道中继" and chinese[3]["text"] == "中继完成" \
+	var text_ok: bool = chinese[0]["text"] == "水道中继" and chinese[3]["text"] == "中继完成" \
 		and chinese[4]["text"] == "2/2" and english[0]["text"] == "CANAL RELAY" and english[4]["text"] == "0/2"
 	# 640×440 keeps the 960×660 aspect. The progress stays at least 16px in that viewport.
 	var geometry_ok := RELAY.PANEL.position.x >= 24 + 32 * 24 and RELAY.PANEL.end.x <= 960 \

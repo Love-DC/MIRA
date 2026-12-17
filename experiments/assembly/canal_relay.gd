@@ -4,7 +4,7 @@ extends RefCounted
 const ZONE := Rect2i(24, 10, 3, 3)
 const BEACON := Vector2i(25, 11)
 const SCOUTS_REQUIRED := 2
-const PANEL := Rect2(810, 463, 140, 132)
+const PANEL := Rect2(810, 463, 140, 155)
 const PROGRESS_SIZE := 26
 
 static func occupied_tiles(cells: Array[Vector2i]) -> int:
@@ -29,11 +29,11 @@ static func wants_simplified_chinese(locale: String) -> bool:
 static func panel_lines(count: int, chinese: bool) -> Array[Dictionary]:
 	return [
 		{"text": "水道中继" if chinese else "CANAL RELAY", "y": 485, "size": 18, "accent": true},
-		{"text": "派两名侦察员" if chinese else "Bring both scouts", "y": 507, "size": 15, "accent": false},
-		{"text": "到金色标记处。" if chinese else "to the gold mark.", "y": 527, "size": 15, "accent": false},
+		{"text": "派两名侦察员" if chinese else "Bring both scouts", "y": 512, "size": 15, "accent": false},
+		{"text": "到金色标记处。" if chinese else "to the gold mark.", "y": 537, "size": 15, "accent": false},
 		{"text": ("中继完成" if chinese else "Relay complete") if count >= SCOUTS_REQUIRED
-			else ("已到达" if chinese else "At relay"), "y": 551, "size": 15, "accent": true},
-		{"text": "%d/%d" % [count, SCOUTS_REQUIRED], "y": 582, "size": PROGRESS_SIZE, "accent": true},
+			else ("已到达" if chinese else "At relay"), "y": 562, "size": 15, "accent": true},
+		{"text": "%d/%d" % [count, SCOUTS_REQUIRED], "y": 603, "size": PROGRESS_SIZE, "accent": true},
 	]
 
 
