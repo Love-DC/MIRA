@@ -6,6 +6,10 @@ on:
     paths:
       - 'experiments/assembly/**'
       - '.github/workflows/assembly-preview.yml'
+  pull_request:
+    paths:
+      - 'experiments/assembly/**'
+      - '.github/workflows/assembly-preview.yml'
   workflow_dispatch:
 
 permissions:
@@ -54,6 +58,45 @@ jobs:
           $godot = Join-Path $editor "Godot_v${tag}_win64_console.exe"
           if (-not (Test-Path $godot)) { throw "Console editor not found" }
           "godot=$godot" >> $env:GITHUB_OUTPUT
+      - name: Verify interchangeable adapter behavior
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://adapter_acceptance_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Adapter acceptance failed.' }
+      - name: Verify composition-specific saves across fresh processes
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          $profile = Join-Path $env:RUNNER_TEMP "mira-slots-$([guid]::NewGuid())"
+          New-Item -ItemType Directory $profile | Out-Null
+          $env:APPDATA = $profile
+          $a = Join-Path $project 'composition.json'
+          $b = Join-Path $project 'composition-alt.json'
+          $same = Join-Path $profile 'A copied to a new name & location.json'
+          Copy-Item -LiteralPath $a -Destination $same
+          function Assert-Slot([string]$phase, [string]$selection) {
+            $result = & $env:GODOT --headless --path $project --script res://verify_slots.gd -- $phase --composition $selection
+            $exitCode = $LASTEXITCODE
+            $result | ForEach-Object { Write-Host $_ }
+            $marker = @($result | Where-Object { $_ -like "MIRA_SLOT phase=$phase path=*" })
+            if ($exitCode -ne 0 -or $marker.Count -ne 1) {
+              throw "Composition checkpoint check failed: $phase"
+            }
+            return $marker[0].Substring(("MIRA_SLOT phase=$phase path=").Length)
+          }
+          $aSlot = Assert-Slot write $a
+          $bSlot = Assert-Slot miss $b
+          $sameSlot = Assert-Slot read $same
+          if ($aSlot -eq $bSlot -or $aSlot -ne $sameSlot) {
+            throw 'Composition checkpoint identity was not isolated and stable.'
+          }
       - name: Export an unsigned portable Windows sample
         shell: pwsh
         env:

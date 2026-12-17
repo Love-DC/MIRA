@@ -1,5 +1,5 @@
 extends SceneTree
-## Check real F5/F9 through the scene, with disposable Linux XDG state.
+## Check real F5/F9 through the scene, with a disposable OS profile.
 const START: Array[Vector2i] = [Vector2i(3, 4), Vector2i(5, 6)]
 const MOVED: Array[Vector2i] = [Vector2i(6, 4), Vector2i(7, 6)]
 
@@ -8,10 +8,16 @@ func _initialize() -> void:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var profile := OS.get_environment("XDG_DATA_HOME").simplify_path()
-	var userdata := ProjectSettings.globalize_path("user://").simplify_path()
-	if OS.get_name() != "Linux" or args.size() != 3 or args[1] != "--composition" 			or not profile.is_absolute_path() or not profile.get_file().begins_with("mira-slots-") 			or not userdata.begins_with(profile + "/") or args[0] not in ["write", "miss", "read"]:
-		printerr("Slot check requires an isolated Linux test profile.")
+	var windows := OS.get_name() == "Windows"
+	var profile := OS.get_environment("APPDATA" if windows else "XDG_DATA_HOME").replace("\\", "/").simplify_path()
+	var userdata := ProjectSettings.globalize_path("user://").replace("\\", "/").simplify_path()
+	if windows:
+		profile = profile.to_lower()
+		userdata = userdata.to_lower()
+	if (not windows and OS.get_name() != "Linux") or args.size() != 3 or args[1] != "--composition" \
+			or not profile.is_absolute_path() or not profile.get_file().begins_with("mira-slots-") \
+			or not userdata.begins_with(profile + "/") or args[0] not in ["write", "miss", "read"]:
+		printerr("Slot check requires an isolated test profile.")
 		quit(2)
 		return
 	if change_scene_to_file("res://main.tscn") != OK:
