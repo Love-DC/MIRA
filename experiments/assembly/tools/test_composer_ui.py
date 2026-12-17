@@ -652,6 +652,8 @@ class ComposerTest(unittest.TestCase):
             identity = ui.import_origin.fingerprint
             choose_mod("first")
             trial_visible()
+            self.assertTrue(ui.draft_play_button.winfo_viewable())
+            self.assertIn("可点「试玩草稿（不保存进度）」，无需另存", ui.status.get())
             self.assertTrue(ui.play_button.instate(["disabled"]))
             with patch("composer_ui.filedialog.asksaveasfilename", return_value=""):
                 ui.save_button.invoke()
@@ -675,6 +677,7 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(ui._draft_selection(), {**original, "relay_site": "east_relay"})
             self.assertEqual(ui.scout_names, ("河风", "新名字"))
             self.assertEqual(ui.import_origin.fingerprint, identity)
+            self.assertIn("其他草稿改动保留。可点「试玩草稿（不保存进度）」", ui.status.get())
             self.assertTrue(ui.play_button.instate(["disabled"]))
 
             choose_mod("first")
@@ -1142,6 +1145,12 @@ class ComposerTest(unittest.TestCase):
         self.assertTrue(ui.play_button.instate(["disabled"]))
         self.assertEqual(intake.read_bytes(), before)
         self.assertFalse(self.child.exists())
+
+    def test_mod_draft_preview_hint_does_not_promise_an_unconfigured_player(self):
+        _root, ui = self.make_window(preview_available=False)
+        self.assertFalse(hasattr(ui, "draft_play_button"))
+        self.assertIn("此工具未配置试玩", ui._mod_draft_preview_hint())
+        self.assertNotIn("无需另存", ui._mod_draft_preview_hint())
 
     def test_explicit_draft_preview_is_volatile_for_paired_and_source_engines(self):
         from unittest.mock import Mock
