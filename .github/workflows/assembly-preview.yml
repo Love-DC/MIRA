@@ -1,0 +1,96 @@
+name: MIRA Assembly Windows preview
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/assembly/**'
+      - '.github/workflows/assembly-preview.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-assembly:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify Godot 4.7.2 and Windows templates
+        id: sdk
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '4.7.2-stable'
+          $base = "https://github.com/godotengine/godot/releases/download/$tag"
+          $files = @{
+            "Godot_v${tag}_win64.exe.zip" = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
+            "Godot_v${tag}_export_templates.tpz" = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
+          }
+          foreach ($item in $files.GetEnumerator()) {
+            $target = Join-Path $env:RUNNER_TEMP $item.Key
+            curl.exe --fail --location --silent --show-error "$base/$($item.Key)" --output $target
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $target -Algorithm SHA256).Hash -ine $item.Value) {
+              throw "Godot SDK or template verification failed: $($item.Key)"
+            }
+          }
+          $editor = Join-Path $env:RUNNER_TEMP 'mira-assembly-editor'
+          Expand-Archive (Join-Path $env:RUNNER_TEMP "Godot_v${tag}_win64.exe.zip") $editor
+          $templateDir = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
+          New-Item -ItemType Directory -Force $templateDir | Out-Null
+          $tpz = [IO.Compression.ZipFile]::OpenRead((Join-Path $env:RUNNER_TEMP "Godot_v${tag}_export_templates.tpz"))
+          try {
+            foreach ($name in @('version.txt', 'windows_release_x86_64.exe')) {
+              $entry = $tpz.GetEntry("templates/$name")
+              if ($null -eq $entry) { throw "Missing required template entry: $name" }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $templateDir $name), $true)
+            }
+          } finally {
+            $tpz.Dispose()
+          }
+          $godot = Join-Path $editor "Godot_v${tag}_win64_console.exe"
+          if (-not (Test-Path $godot)) { throw "Console editor not found" }
+          "godot=$godot" >> $env:GITHUB_OUTPUT
+      - name: Export an unsigned portable Windows sample
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          $dist = Join-Path $env:RUNNER_TEMP 'mira-assembly'
+          New-Item -ItemType Directory -Force $dist | Out-Null
+          $exe = Join-Path $dist 'MIRA-Assembly.exe'
+          & $env:GODOT --headless --path $project --export-release 'Windows x86_64' $exe
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { throw "Windows export failed." }
+          foreach ($mode in @('default', 'alternate')) {
+            $log = Join-Path $env:RUNNER_TEMP "mira-assembly-$mode.log"
+            $args = @('--headless', '--log-file', ('"' + $log + '"'), '--', '--smoke')
+            if ($mode -eq 'alternate') { $args += '--alternate' }
+            $process = Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $dist -PassThru
+            if (-not $process.WaitForExit(30000)) {
+              Stop-Process -Id $process.Id -Force
+              throw "Exported sample did not exit ($mode)."
+            }
+            $process.Refresh()
+            if ($process.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Sample smoke failed ($mode)." }
+            $expected = if ($mode -eq 'default') { 'provider=grid_astar fog=true' } else { 'provider=external fog=false' }
+            if (-not (Select-String -LiteralPath $log -Pattern "MIRA_ASSEMBLY_SMOKE $expected" -SimpleMatch -Quiet)) {
+              throw "Exported sample was not assembled as requested ($mode)."
+            }
+            Write-Host "Verified extracted Windows sample: $expected"
+          }
+          Copy-Item (Join-Path $project 'README.md') $dist
+          Copy-Item (Join-Path $project 'upstream') $dist -Recurse
+          "$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant())  MIRA-Assembly.exe" |
+            Set-Content (Join-Path $dist 'SHA256SUMS.txt')
+          "$env:GITHUB_SHA" | Set-Content (Join-Path $dist 'SOURCE-COMMIT.txt')
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MIRA-Assembly-windows-x64
+          path: ${{ runner.temp }}/mira-assembly/
+          if-no-files-found: error
+          retention-days: 14

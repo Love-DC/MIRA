@@ -1,0 +1,53 @@
+extends RefCounted
+## Owns integer positions, selected units and queued moves. No renderer or disk.
+
+var cells: Array[Vector2i] = []
+var selected: Array[int] = []
+var queues: Dictionary = {}
+
+func reset(positions: Array[Vector2i]) -> void:
+	cells = positions.duplicate()
+	selected.clear()
+	queues.clear()
+
+func select_pixels(area: Rect2, click_cell: Vector2i, center: Callable) -> void:
+	selected.clear()
+	var click := area.size.length_squared() < 16.0
+	for i in range(cells.size()):
+		if (click and cells[i] == click_cell) or (not click and area.has_point(center.call(cells[i]))):
+			selected.append(i)
+
+func order(goal: Vector2i, route: Callable, walkable: Callable) -> int:
+	var assigned := {}
+	var count := 0
+	for i in selected:
+		queues.erase(i)
+		# The target is first pick; squad partners take nearby free cells.
+		for offset in [Vector2i.ZERO, Vector2i.DOWN, Vector2i.RIGHT, Vector2i.UP,
+				Vector2i.LEFT, Vector2i(1, 1), Vector2i(-1, 1), Vector2i(0, 2)]:
+			var end: Vector2i = goal + offset
+			if assigned.has(end) or not walkable.call(end):
+				continue
+			if cells.has(end) and cells[i] != end:
+				continue
+			var steps: Array = route.call(cells[i], end)
+			if steps.is_empty() and cells[i] != end:
+				continue
+			assigned[end] = true
+			queues[i] = steps.duplicate()
+			count += 1
+			break
+	return count
+
+func step() -> bool:
+	var moved := false
+	for i in queues.keys():
+		var route: Array = queues[i]
+		if route.is_empty():
+			queues.erase(i)
+			continue
+		cells[i] = route.pop_front()
+		if route.is_empty():
+			queues.erase(i)
+		moved = true
+	return moved

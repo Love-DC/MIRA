@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "terrain": "chunk_map",
+  "orders": "rts_units",
+  "routes": "grid_astar",
+  "fog": "simple_fog",
+  "snapshot": "local_json"
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "providers": {
+    "chunk_map": {"capability": "terrain.cells", "contract": 1, "script": "grid_world.gd"},
+    "rts_units": {"capability": "units.orders", "contract": 1, "script": "unit_orders.gd"},
+    "grid_astar": {"capability": "routes.cardinal", "contract": 1, "script": "path_grid.gd"},
+    "external": {"capability": "routes.cardinal", "contract": 1, "script": "path_external.gd"},
+    "simple_fog": {"capability": "vision.tiles", "contract": 1, "script": "fog_basic.gd"},
+    "local_json": {"capability": "snapshot.unit_tiles", "contract": 1, "script": "save_json.gd"}
+  }
+}
