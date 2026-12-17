@@ -14,8 +14,8 @@ from tools.mod_creator import canonical, validate
 MAX_ZIP = 2 * profile.MAX + 4096
 
 
-def import_package(package: Path, library: Path):
-    """Return the verified descriptor. The caller supplies a private library."""
+def import_package(package: Path, library: Path, *, require_content=None):
+    """Return the verified descriptor. Optional game validation runs before publication."""
     package, library = Path(package), Path(library)
     profile.need(stat.S_ISREG(package.lstat().st_mode), "需要普通 ZIP 文件")
     profile.need(stat.S_ISDIR(library.lstat().st_mode), "本地库必须是真实目录")
@@ -53,6 +53,8 @@ def import_package(package: Path, library: Path):
             payload, verified = validate(manifest)
             profile.need(original == payload and cat.read_bytes() == canonical({"schema": 1, "modules": [verified]}),
                          "清单内容与规范化目录或摘要不一致")
+            if require_content is not None:
+                require_content(json.loads(payload))
             destination = library / (verified["sha256"] + ".json")
             try:
                 os.link(manifest, destination)
