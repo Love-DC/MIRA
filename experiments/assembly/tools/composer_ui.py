@@ -22,7 +22,7 @@ TERRAIN_PLAY_HINTS = {
     "chunk_map": "一道山脊有两个缺口；可自由练习移动，没有任务目标。",
     "canal_crossings": "两道水道各有一个闸口；把两名侦察员送到金色中继区的不同格。",
 }
-SITE_TITLES = ("东侧中继站", "下游中继站")
+SITE_TITLES = ("东侧中继站", "下游中继站", "分站值守")
 CATALOG = compose.DEMO / "components.json"
 DEFAULT_PARENT = compose.DEMO / "composition.json"
 
@@ -193,7 +193,7 @@ class Composer(ttk.Frame):
         self.fog = ttk.Combobox(self, state="readonly")
         self.routes.grid(row=5, column=1, sticky="ew", padx=(10, 0))
         self.fog.grid(row=6, column=1, sticky="ew", padx=(10, 0))
-        self.site_label = ttk.Label(self, text="任务中继站")
+        self.site_label = ttk.Label(self, text="中继任务")
         self.site_label.grid(row=7, sticky="w")
         self.relay_site = ttk.Combobox(self, state="readonly", values=SITE_TITLES)
         self.relay_site.grid(row=7, column=1, sticky="ew", padx=(10, 0))
@@ -395,12 +395,15 @@ class Composer(ttk.Frame):
         value = self.parent_value
         if value is not None:
             role = "继承" if self.parent_path is not None else "固定组件"
-            map_hint = TERRAIN_PLAY_HINTS.get(self._terrain_id())
+            split = has_relay and self.relay_site.get() == "分站值守"
+            map_hint = ("两道水道各有一个闸口；让每站各留一人。" if split
+                        else TERRAIN_PLAY_HINTS.get(self._terrain_id()))
             self.preview.set(
                 f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
                 f"新组合：地图 {self.terrain.get()}、寻路 {self.routes.get()}、迷雾 {self.fog.get()}"
                 + (f"\n{map_hint}" if map_hint else "")
-                + (f"\n中继站：{self.relay_site.get()}" if has_relay else "")
+                + (f"\n任务：{self.relay_site.get()}" if has_relay else "")
+                + ("（每站各一人）" if split else "")
                 + (f"\n姓名：{' / '.join(self.scout_names)}" if self.scout_names else "")
             )
 

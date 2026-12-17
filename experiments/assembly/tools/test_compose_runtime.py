@@ -126,7 +126,7 @@ class CompositionRuntimeTest(unittest.TestCase):
                 self.selection.write_text(data, encoding="utf-8")
                 self.check_rejected(self.smoke("--composition", self.selection), message)
 
-    def test_runtime_accepts_only_two_versioned_relay_sites(self):
+    def test_runtime_accepts_only_known_versioned_relay_sites(self):
         canal = {**self.base, "terrain": "canal_crossings"}
         self.selection.write_text(json.dumps(canal), encoding="utf-8")
         original = self.smoke("--composition", self.selection)
@@ -137,7 +137,13 @@ class CompositionRuntimeTest(unittest.TestCase):
             played = self.smoke("--composition", self.selection)
             self.check_plays(played, "grid_astar", "true")
             self.assertIn(f"MIRA_ASSEMBLY_RELAY_SITE id={site} center={center}", played.stdout)
+        self.selection.write_text(json.dumps({**canal, "schema": 2, "relay_site": "split_relay"}), encoding="utf-8")
+        split = self.smoke("--composition", self.selection)
+        self.check_plays(split, "grid_astar", "true")
+        self.assertIn("MIRA_ASSEMBLY_RELAY_SITE id=split_relay centers=(25, 11),(25, 19)", split.stdout)
         for invalid, message in (
+            ({**canal, "relay_site": "split_relay"}, "unknown field"),
+            ({**self.base, "schema": 2, "relay_site": "split_relay"}, "fixed relay site"),
             ({**canal, "relay_site": "lower_relay"}, "unknown field"),
             ({**canal, "schema": 2}, "fixed relay site"),
             ({**canal, "schema": 2, "relay_site": {"x": 25, "y": 19}}, "fixed relay site"),

@@ -276,7 +276,7 @@ class ComposerTest(unittest.TestCase):
                 ui.open_button.invoke()
             root.update()
             self.assertTrue(ui.relay_site.winfo_ismapped())
-            self.assertEqual(tuple(ui.relay_site["values"]), ("东侧中继站", "下游中继站"))
+            self.assertEqual(tuple(ui.relay_site["values"]), ("东侧中继站", "下游中继站", "分站值守"))
             self.assertEqual(ui.relay_site.get(), "东侧中继站")
             process.assert_not_called()
             ui.play_button.invoke()
@@ -447,7 +447,7 @@ class ComposerTest(unittest.TestCase):
         author.new_button.invoke()
         for control, choice in (
             (author.terrain, "双闸水道"), (author.routes, "external"),
-            (author.fog, NO_FOG), (author.relay_site, "下游中继站"),
+            (author.fog, NO_FOG), (author.relay_site, "分站值守"),
         ):
             control.current(list(control["values"]).index(choice))
             control.event_generate("<<ComboboxSelected>>")
@@ -499,7 +499,7 @@ class ComposerTest(unittest.TestCase):
             self.assertIn("可直接试玩", reader.status.get())
             self.assertIn("原包不变", reader.status.get())
             check_visible_workflow()
-            self.assertIn("下游中继站", reader.preview.get())
+            self.assertIn("分站值守（每站各一人）", reader.preview.get())
             self.assertIn("河风 / 砾光", reader.preview.get())
             process.assert_not_called()
             imported = reader.parent_path
@@ -523,6 +523,7 @@ class ComposerTest(unittest.TestCase):
             self.assertIn("要分享请点「分享作品…」", reader.status.get())
             self.assertIn("单发 JSON 不含姓名", reader.status.get())
             self.assertEqual(json.loads(remix.read_bytes())["fog"], "simple_fog")
+            self.assertEqual(json.loads(remix.read_bytes())["relay_site"], "split_relay")
             self.assertEqual(attachment_for(remix).read_bytes(), originals[attachment_for(self.child)])
             self.assertEqual(process.call_count, 1)
 
@@ -545,6 +546,7 @@ class ComposerTest(unittest.TestCase):
         with patch("tkinter.filedialog.askopenfilename", return_value=str(bundle_to_c)):
             recipient.open_button.invoke()
         self.assertEqual(recipient.scout_names, ("河风", "砾光"))
+        self.assertIn("分站值守（每站各一人）", recipient.preview.get())
         self.assertIn("河风 / 砾光", recipient.preview.get())
         self.assertEqual(raw.read_bytes(), remix.read_bytes())
 
