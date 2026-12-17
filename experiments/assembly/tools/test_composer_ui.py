@@ -9,7 +9,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from composer_ui import Composer, DEFAULT_PARENT, NO_FOG, inspect, save_selection
+from composer_ui import Composer, DEFAULT_PARENT, NO_FOG, inspect, preview_args, save_selection
 
 
 class ComposerTest(unittest.TestCase):
@@ -20,7 +20,10 @@ class ComposerTest(unittest.TestCase):
         self.parent = folder / "parent.json"
         shutil.copyfile(DEFAULT_PARENT, self.parent)
         self.original = self.parent.read_bytes()
-        self.child = folder / "my version.json"
+        self.child = folder / "my & version.json"
+        self.engine = folder / "trusted Godot.exe"
+        self.engine.touch()
+        self.engine.chmod(0o700)
 
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog = inspect(self.parent)
@@ -37,7 +40,20 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(self.child.read_bytes(), after)
         self.assertEqual(self.parent.read_bytes(), self.original)
 
-    def make_window(self):
+    def test_preview_arguments_are_local_fixed_and_refuse_modified_selection(self):
+        save_selection(self.parent, self.child, "external", NO_FOG)
+        saved = json.loads(self.child.read_bytes())
+        args = preview_args(self.engine, self.child, saved)
+        self.assertEqual(args, [str(self.engine), "--path", str(DEFAULT_PARENT.parent),
+                                "--", "--composition", str(self.child)])
+        for unconfigured in (None, Path("godot"), self.engine.with_suffix(".missing")):
+            with self.subTest(engine=unconfigured), self.assertRaises(ValueError):
+                preview_args(unconfigured, self.child, saved)
+        self.child.write_text(json.dumps({**saved, "fog": "simple_fog"}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "组合有变化"):
+            preview_args(self.engine, self.child, saved)
+
+    def make_window(self, *, godot=None):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -45,7 +61,7 @@ class ComposerTest(unittest.TestCase):
                 raise
             self.skipTest(f"Tk display unavailable: {exc}")
         self.addCleanup(root.destroy)
-        ui = Composer(root, self.parent)
+        ui = Composer(root, self.parent, godot=godot)
         root.update()
         self.assertTrue(ui.winfo_viewable())
         return root, ui
@@ -64,6 +80,7 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(json.loads(self.child.read_bytes()),
                          {**json.loads(self.original), "routes": "external", "fog": None})
         self.assertIn("新组合已保存", ui.status.get())
+        self.assertTrue(ui.play_button.instate(["disabled"]))
         original_child = self.child.read_bytes()
         for conflict, contents in ((self.child, original_child), (self.parent, self.original)):
             with patch("tkinter.filedialog.asksaveasfilename", return_value=str(conflict)):
@@ -79,3 +96,20 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
         self.assertIn("父组合已变化", ui.status.get())
         self.assertFalse(self.child.exists())
+
+    def test_play_requires_opt_in_save_and_its_own_click(self):
+        _, ui = self.make_window(godot=self.engine)
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        with patch("composer_ui.subprocess.Popen") as process:
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+                ui.save_button.invoke()
+            process.assert_not_called()
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            ui.play_button.invoke()
+            self.assertFalse(process.call_args.kwargs["shell"])
+            self.assertEqual(process.call_args.args[0][-2:], ["--composition", str(self.child)])
+            process.return_value.poll.return_value = None
+            ui.play_button.invoke()
+            process.assert_called_once()
+            ui.routes.event_generate("<<ComboboxSelected>>")
+            self.assertTrue(ui.play_button.instate(["disabled"]))

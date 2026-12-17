@@ -1,4 +1,4 @@
-"""Verify only the two local, pinned GridSearch upstream input files."""
+"""Verify local, pinned upstream source and license inputs."""
 import argparse
 from hashlib import file_digest
 from pathlib import Path
@@ -9,6 +9,11 @@ URL = f"https://raw.githubusercontent.com/gabrielegilardi/GridSearch/{COMMIT}"
 SOURCE_SHA256 = "3e80c82369585edb6b90be17dced8c4644c274f69d6bcb9588d93c74a99f5d92"
 LICENSE_SHA256 = "5612e8761de39d8f5d52670c169f1e22d31333075bfe42e16e16e5ef160ebb78"
 LOCAL_NOTICE = Path(__file__).resolve().parent.parent / "upstream" / "GridSearch-LICENSE.txt"
+SHADOW_COMMIT = "691243e65969a377a0a69a0ebd53ea00205d36f3"
+SHADOW_URL = f"https://raw.githubusercontent.com/370417/symmetric-shadowcasting/{SHADOW_COMMIT}"
+SHADOW_SOURCE_SHA256 = "801ed5d474c077480eecd3e97e59f39fb53f5abb67a49ec6bbf675f6669521ce"
+SHADOW_LICENSE_SHA256 = "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+SHADOW_NOTICE = LOCAL_NOTICE.with_name("SymmetricShadowcasting-CC0.txt")
 
 
 def verify_file(path, expected, label):
@@ -25,20 +30,29 @@ def main(argv=None):
         description=__doc__,
         epilog=(
             f"Inputs, obtained separately: {URL}/Code_Python/GridSearch.py and {URL}/LICENSE. "
+            f"For shadow_fog: {SHADOW_URL}/shadowcasting.py and {SHADOW_URL}/LICENSE.txt. "
             "No downloading, importing, or execution of upstream code."
         ),
     )
-    parser.add_argument("--source", type=Path, required=True, help="original GridSearch.py")
-    parser.add_argument("--license", type=Path, required=True, help="original upstream LICENSE")
+    parser.add_argument("--provider", choices=("external", "shadow_fog"), default="external",
+                        help="adapter to verify (default: external, for GridSearch)")
+    parser.add_argument("--source", type=Path, required=True, help="original upstream source file")
+    parser.add_argument("--license", type=Path, required=True, help="original upstream license file")
     args = parser.parse_args(argv)
+    if args.provider == "shadow_fog":
+        name, revision, license_id = "Symmetric Shadowcasting", SHADOW_COMMIT, "CC0"
+        source_sha, license_sha, notice = SHADOW_SOURCE_SHA256, SHADOW_LICENSE_SHA256, SHADOW_NOTICE
+    else:
+        name, revision, license_id = "GridSearch", COMMIT, "MIT"
+        source_sha, license_sha, notice = SOURCE_SHA256, LICENSE_SHA256, LOCAL_NOTICE
     try:
-        verify_file(args.source, SOURCE_SHA256, "Upstream source")
-        verify_file(args.license, LICENSE_SHA256, "Upstream MIT license")
-        verify_file(LOCAL_NOTICE, LICENSE_SHA256, "MIRA's preserved MIT notice")
+        verify_file(args.source, source_sha, "Upstream source")
+        verify_file(args.license, license_sha, f"Upstream {license_id} license")
+        verify_file(notice, license_sha, f"MIRA's preserved {license_id} notice")
     except (OSError, ValueError) as error:
-        print(f"GridSearch verification failed: {error}", file=sys.stderr)
+        print(f"{name} verification failed: {error}", file=sys.stderr)
         return 1
-    print(f"Verified GridSearch {COMMIT}: exact source and byte-identical MIT notice.")
+    print(f"Verified {name} {revision}: exact source and byte-identical {license_id} notice.")
     print("This checks upstream inputs only; it does not execute upstream code or test the adapter.")
     return 0
 

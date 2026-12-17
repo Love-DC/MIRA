@@ -1,8 +1,11 @@
-"""Standalone, offline Assembly Field creator dialog; no game execution."""
+"""Offline Assembly Field composer with an opt-in local preview engine."""
 
+import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
+import subprocess
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -42,8 +45,26 @@ def save_selection(parent, destination, routes, fog, catalog=CATALOG):
     return None if code == 0 else error.getvalue().strip().removeprefix("compose_demo: ")
 
 
+def preview_args(engine, selection, expected):
+    """Only the explicitly configured engine, bundled project and saved JSON."""
+    if engine is None:
+        raise ValueError("未配置可信的本地 Godot。")
+    engine = Path(engine)
+    selection = Path(selection)
+    if (not engine.is_absolute() or engine.as_posix().startswith("//") or not engine.is_file()
+            or (os.name == "nt" and engine.suffix.lower() != ".exe")
+            or (os.name != "nt" and not os.access(engine, os.X_OK))):
+        raise ValueError("Godot 必须是可信的本地可执行文件，且使用绝对路径。")
+    if (not selection.is_absolute() or selection.as_posix().startswith("//")
+            or selection.suffix.lower() != ".json" or selection.is_symlink() or not selection.is_file()):
+        raise ValueError("请选择已保存的本地组合 JSON。")
+    if inspect(selection)[0] != expected:
+        raise ValueError("已保存的组合有变化，请先重新预览并另存。")
+    return [str(engine), "--path", str(compose.DEMO), "--", "--composition", str(selection)]
+
+
 class Composer(ttk.Frame):
-    def __init__(self, master, parent=DEFAULT_PARENT):
+    def __init__(self, master, parent=DEFAULT_PARENT, *, godot=None):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
@@ -51,6 +72,9 @@ class Composer(ttk.Frame):
         master.title("MIRA · 组装实验")
         self.parent_path = None
         self.parent_value = None
+        self.godot = godot
+        self.saved_preview = None
+        self.preview_process = None
         self.parent_label = tk.StringVar()
         self.preview = tk.StringVar()
         self.status = tk.StringVar()
@@ -74,9 +98,15 @@ class Composer(ttk.Frame):
         ttk.Label(self, textvariable=self.preview, justify="left").grid(
             row=5, columnspan=2, sticky="w", pady=12)
         self.save_button = ttk.Button(self, text="另存为新组合…", command=self._save)
-        self.save_button.grid(row=6, columnspan=2, sticky="e")
+        self.save_button.grid(row=6, column=0, sticky="w")
+        self.play_button = ttk.Button(self, text="试玩已保存组合", command=self._play)
+        self.play_button.grid(row=6, column=1, sticky="e")
+        self.play_button.state(["disabled"])
+        ttk.Label(self, text=("仅在点击试玩时启动已配置的本地 Godot。"
+                             if godot else "试玩未配置：可用 --godot 指定可信的本地 Godot。"),
+                  wraplength=520).grid(row=7, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Label(self, textvariable=self.status, wraplength=520, justify="left").grid(
-            row=7, columnspan=2, sticky="w", pady=(8, 0))
+            row=8, columnspan=2, sticky="w", pady=(8, 0))
         self.save_button.state(["disabled"])
         self._load(parent)
 
@@ -103,6 +133,8 @@ class Composer(ttk.Frame):
         self.save_button.state(["!disabled"])
 
     def _preview(self, _event=None):
+        self.saved_preview = None
+        self.play_button.state(["disabled"])
         value = self.parent_value
         if value is not None:
             self.preview.set(
@@ -124,16 +156,46 @@ class Composer(ttk.Frame):
         except (OSError, ValueError) as exc:
             self.status.set(f"父组合无法读取：{exc}")
             return
-        error = save_selection(self.parent_path, Path(path), self.routes.get(), self.fog.get())
+        destination = Path(path).absolute()
+        if destination.suffix.lower() != ".json":
+            self.status.set("请使用 .json 扩展名。")
+            return
+        routes, fog = self.routes.get(), self.fog.get()
+        error = save_selection(self.parent_path, destination, routes, fog)
         if error:
             self.status.set(f"未保存：{error}")
         else:
             self.status.set(f"新组合已保存：{path}\n父组合未改变，未启动游戏。")
+            self.saved_preview = (destination, {
+                **self.parent_value, "routes": routes, "fog": None if fog == NO_FOG else fog,
+            })
+            if self.godot is not None:
+                self.play_button.state(["!disabled"])
+
+    def _play(self):
+        if self.godot is None or self.saved_preview is None:
+            return
+        if self.preview_process is not None and self.preview_process.poll() is None:
+            self.status.set("试玩已在运行。关闭该窗口后再启动另一个组合。")
+            return
+        try:
+            args = preview_args(self.godot, *self.saved_preview)
+            self.preview_process = subprocess.Popen(
+                args, cwd=compose.DEMO, shell=False,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+        except (OSError, ValueError) as exc:
+            self.status.set(f"未启动试玩：{exc}")
+        else:
+            self.status.set("已请求启动组装实验。")
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Create a local Assembly Field composition.")
+    parser.add_argument("--godot", type=Path, help="optional absolute path to your trusted local Godot 4 executable")
+    args = parser.parse_args()
     root = tk.Tk()
-    Composer(root)
+    Composer(root, godot=args.godot)
     root.mainloop()
 
 
