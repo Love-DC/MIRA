@@ -29,11 +29,23 @@ def run(argv):
         return
     options = {}
     if frozen_root is not None:
-        from desktop.bundled_creator import creator_action
+        from desktop.bundled_creator import _verified as verified_creator, creator_action
         try:
             from mira_companion_pin import FILES
         except ModuleNotFoundError:
             FILES = {}
+        if argv == ["--check-bundled-creator"]:
+            if not FILES:
+                if (root / "creator").exists():
+                    raise SystemExit("Unpaired files present in standard launcher")
+                print("creator=absent")
+                return
+            try:
+                verified_creator(root, FILES)
+            except (OSError, ValueError):
+                raise SystemExit("Installed bundled creator is missing or changed")
+            print("creator=verified")
+            return
         if FILES:
             action = creator_action(root, FILES)
             if action is not None:

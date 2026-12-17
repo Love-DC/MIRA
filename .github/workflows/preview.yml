@@ -139,7 +139,9 @@ jobs:
           if ($iscc) { $exe = $iscc.Source }
           else { $exe = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $exe)) { throw 'Inno Setup 6 is missing from this runner' }
-          & $exe packaging/windows/FrontierHub.iss
+          $installerFlags = @()
+          if ($env:MIRA_PACK_CREATOR -eq '1') { $installerFlags += '/DMiraWithCreator=1' }
+          & $exe @installerFlags packaging/windows/FrontierHub.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
       - name: Reject actual unsigned preview in the native Authenticode guard
         shell: pwsh
@@ -171,7 +173,8 @@ jobs:
           $setup = (Resolve-Path packaging/windows/output/FrontierHub-Preview-Windows-x64.exe).Path
           $group = "MIRA Preview Smoke " + [guid]::NewGuid().ToString('N')
           $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
-          $shortcut = Join-Path (Join-Path $programs $group) 'MIRA Preview.lnk'
+          $shortcutName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview with Creator.lnk' } else { 'MIRA Preview.lnk' }
+          $shortcut = Join-Path (Join-Path $programs $group) $shortcutName
           function Install-Preview([string]$log) {
             $start = Start-Process -FilePath $setup -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL',
@@ -193,6 +196,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Invalid installed Windows entry point subsystems' }
           & $cli --check-bundled-fixtures | Tee-Object -FilePath (Join-Path $work 'bundle.log')
           if ($LASTEXITCODE -ne 0) { throw 'Installed preview fixtures failed verification' }
+          $paired = & $cli --check-bundled-creator
+          $expectedPair = if ($env:MIRA_PACK_CREATOR -eq '1') { 'creator=verified' } else { 'creator=absent' }
+          if ($LASTEXITCODE -ne 0 -or $paired -cne $expectedPair) { throw 'Installed creator boundary check failed' }
           $output = & $cli --headless
           if ($LASTEXITCODE -ne 0) { throw "Installed preview did not start" }
           $apps = $output | ConvertFrom-Json

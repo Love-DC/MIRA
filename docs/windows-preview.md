@@ -52,7 +52,7 @@ Python、Go、Godot 或游戏。
 ## 可选创作预览
 
 常规安装器不包含创作器。选择 Actions 的 `with_creator` 构建选项才会打出
-`mira-windows-with-creator-test-only`。这份独立预览把同一提交中的创作器和
+`mira-windows-with-creator-test-only`。安装向导显示 **MIRA Preview with Creator**，默认安装路径与常规预览分开。此预览把同一提交中的创作器和
 Assembly Field 播放器放入同一安装器，不额外下载游戏、不会让任何游戏条目可安装，
 也不接入 UF。安装后，在应用库点击「创作并试玩」；创作器内另存一份本地组合，
 再单独点击「试玩已保存组合」。关闭试玩窗口不会退出 MIRA。
