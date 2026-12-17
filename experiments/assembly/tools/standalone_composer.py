@@ -82,7 +82,8 @@ def main(argv=None):
         run_smoke(args.verify_save, verify_player=args.verify_player)
         return
     root = tk.Tk()
-    composer_ui.Composer(root, preview_available=PAIRED_ROOT is not None, paired_root=PAIRED_ROOT)
+    composer_ui.Composer(root, preview_available=PAIRED_ROOT is not None, paired_root=PAIRED_ROOT,
+                         allow_library_choice=PAIRED_ROOT is not None)
     root.mainloop()
 
 

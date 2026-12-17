@@ -39,7 +39,8 @@ if os.name == "nt":
 
 a = Analysis(
     [str(tools / "standalone_composer.py")],
-    pathex=[str(tools)],
+    pathex=[str(tools), str(demo.parents[1])],
+    hiddenimports=["assembly_mod_profile"] if os.name == "nt" else [],
     binaries=[],
     # The frozen entry point selects this fixed directory before importing the Tk UI.
     datas=[(str(demo / name), "assembly") for name in resources] + [

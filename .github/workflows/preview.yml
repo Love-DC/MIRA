@@ -222,8 +222,14 @@ jobs:
           $output | Set-Content (Join-Path $work 'launch.json') -Encoding UTF8
           if ($env:MIRA_PACK_CREATOR -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
             $env:PYTHONPATH = $PWD.Path
+            python packaging/windows/creator_mod_library_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-mod-library.log')
+            $modLibraryProof = $LASTEXITCODE
             python packaging/windows/creator_visible_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-visible.log')
-            if ($LASTEXITCODE -ne 0) { throw 'Installed visible creator/player proof failed' }
+            $visibleCreatorProof = $LASTEXITCODE
+            Write-Host "Installed proof exit codes: local MOD library=$modLibraryProof; visible creator/player=$visibleCreatorProof"
+            if ($modLibraryProof -ne 0 -or $visibleCreatorProof -ne 0) {
+              throw 'One or more installed Creator proofs failed; see the separately labeled logs and exit codes above.'
+            }
           }
           $profile = Join-Path $work 'isolated-appdata'
           $userData = $env:LOCALAPPDATA
@@ -284,6 +290,7 @@ jobs:
           name: frontier-hub-windows-runner-evidence
           path: |
             ${{ runner.temp }}/frontier-win-smoke-*/*.log
+            ${{ runner.temp }}/frontier-win-smoke-*/creator-mod-library/*.png
             ${{ runner.temp }}/frontier-win-smoke-*/launch.json
             ${{ runner.temp }}/frontier-win-smoke-*/fixture-status.json
             ${{ runner.temp }}/frontier-win-fixture-*/fixture.log

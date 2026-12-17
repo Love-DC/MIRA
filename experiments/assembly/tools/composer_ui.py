@@ -193,7 +193,7 @@ class LocalModDialog(simpledialog.Dialog):
 
 class Composer(ttk.Frame):
     def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None,
-                 mod_library=None):
+                 mod_library=None, allow_library_choice=False):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
@@ -280,9 +280,17 @@ class Composer(ttk.Frame):
             preview_help = "试玩未配置：可用 --godot 指定可信的本地 Godot。"
         ttk.Label(self, text=preview_help, wraplength=520).grid(
             row=10, columnspan=2, sticky="w", pady=(8, 0))
-        if self.mod_library is not None:
-            ttk.Button(self, text="本地 MOD → 草稿…", name="apply_local_mod", command=self._apply_local_mod).grid(
-                row=11, columnspan=2, sticky="w", pady=(6, 0))
+        if allow_library_choice or self.mod_library is not None:
+            library_actions = ttk.Frame(self, name="local_mod_actions")
+            library_actions.grid(row=11, columnspan=2, sticky="w", pady=(6, 0))
+            if allow_library_choice:
+                ttk.Button(library_actions, text="选择本地 MOD 库…", name="choose_local_library",
+                           command=self._choose_mod_library).pack(side="left", padx=(0, 8))
+            self.apply_mod_button = ttk.Button(library_actions, text="本地 MOD → 草稿…", name="apply_local_mod",
+                                                command=self._apply_local_mod)
+            self.apply_mod_button.pack(side="left")
+            if self.mod_library is None:
+                self.apply_mod_button.state(["disabled"])
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -509,13 +517,30 @@ class Composer(ttk.Frame):
             fog="none" if fog == NO_FOG else fog, relay_site=relay_site,
         )
 
+    @staticmethod
+    def _mod_adapter():
+        prefix = f"{__package__}." if __package__ else ""
+        return import_module(prefix + "assembly_mod_profile")
+
+    def _choose_mod_library(self):
+        path = filedialog.askdirectory(parent=self, title="选择本地 MOD 库",
+                                       initialdir=self.mod_library or Path.cwd(), mustexist=True)
+        if not path:
+            return
+        try:
+            library = self._mod_adapter().private_library(Path(path))
+        except (ImportError, OSError, ValueError, RuntimeError) as exc:
+            self.status.set(f"未选择本地 MOD 库：{exc}")
+            return
+        self.mod_library = library
+        self.apply_mod_button.state(["!disabled"])
+        self.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
+
     def _apply_local_mod(self):
         if self.mod_library is None or self.parent_value is None:
             return
         try:
-            # Optional source tool only; the frozen paired app has no library binding.
-            prefix = f"{__package__}." if __package__ else ""
-            library = import_module(prefix + "assembly_mod_profile")
+            library = self._mod_adapter()
             choices = library.imported_choices(self.mod_library)
             if not choices:
                 self.status.set("本地库中没有可用于组装实验的 MOD。")
