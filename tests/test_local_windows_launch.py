@@ -54,8 +54,10 @@ class LocalWindowsLaunchTest(TestCase):
         self.save.write_text("preserve")
 
     def set_active(self, record):
-        self.store.pointer.write_text(json.dumps({**self.row, "current": asdict(record),
-                                                  "previous": None, "highest": record.sequence}))
+        # A fake install can publish while Tk reads the pointer. Match the real
+        # commit's atomic publication instead of truncating the live JSON file.
+        with TemporaryDirectory(dir=self.store.home) as scratch:
+            self.store._commit(record, None, record.sequence, Path(scratch))
 
     def approval(self, pin):
         data = {
