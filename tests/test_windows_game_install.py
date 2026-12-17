@@ -82,7 +82,8 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 inspector_calls.append("verified")
                 return process_run(cmd, *args, **kwargs)
 
-            async def choose(sequence, *, received_pin=pin, sidecar_pin=None):
+            async def choose(sequence, *, received_pin=pin, sidecar_pin=None, declared_store=install,
+                             declared_arch="x86_64"):
                 folder = feed / str(sequence)
                 metadata = {"/" + path.relative_to(folder).as_posix(): path.read_bytes()
                             for path in folder.rglob("*") if path.is_file()}
@@ -91,7 +92,8 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                                       target_base_url=signed.ORIGIN + "targets/",
                                       bootstrap=root, fetcher=signed.LocalFixture(metadata))
                     return await install_approved_windows_app(
-                        updater, install, approved_sequence=sequence,
+                        updater, declared_store, platform="windows", arch=declared_arch,
+                        approved_sequence=sequence,
                         approved_sha256=digests[sequence - 1], publisher_sha256=received_pin,
                         entrypoint=ENTRY,
                         sidecars={SIDECAR: sidecar_pin if sidecar_pin is not None
@@ -100,6 +102,12 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
             process_run = subprocess.run
             future = install.home / "installed" / digests[1]
             with patch("platform_core.windows_publisher.subprocess.run", side_effect=run_only_os_signature_tool):
+                with self.assertRaisesRegex(ValueError, "explicit Windows x64"):
+                    await choose(1, declared_arch="arm64")
+                with self.assertRaisesRegex(ValueError, "应用或渠道未发布"):
+                    await choose(1, declared_store=second)
+                self.assertFalse(install.pointer.exists())
+                self.assertFalse(second.pointer.exists())
                 first = await choose(1)
                 self.assertEqual(first.record, install.verified_state()["current"])
                 self.assertEqual((first.directory / ENTRY).read_bytes(), tool_bytes)

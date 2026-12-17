@@ -32,7 +32,7 @@ def _real_private_directory(directory: Path):
 
 
 async def install_approved_windows_app(updater, store: VersionStore, *,
-                                       approved_sequence: int, approved_sha256: str,
+                                       platform: str, arch: str, approved_sequence: int, approved_sha256: str,
                                        publisher_sha256: str, entrypoint: str,
                                        sidecars: dict[str, str]) -> InstalledWindowsApp:
     """Install, but do not launch, one independently approved Windows ZIP.
@@ -43,6 +43,8 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
     permitted sidecars and pins come from independent approval, never from a
     release manifest. Previously installed trees are not overwritten.
     """
+    if (platform, arch) != ("windows", "x86_64"):
+        raise ValueError("an explicit Windows x64 installation target is required")
     if (type(approved_sequence) is not int or not 1 <= approved_sequence < 2**53
             or not _sha256(approved_sha256) or not _sha256(publisher_sha256)):
         raise ValueError("an explicit Windows sequence, package SHA-256 and publisher pin are required")
@@ -107,7 +109,7 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
             raise
 
     with stage_signed_release(updater, app_id=store.app_id, channel=store.channel,
-                              platform="windows", arch="x86_64",
+                              platform=platform, arch=arch,
                               highest_sequence=current["highest"]) as release:
         if (release.sequence, release.sha256) != (approved_sequence, approved_sha256):
             raise ValueError("signed Windows candidate changed since approval")
