@@ -449,7 +449,9 @@ class Composer(ttk.Frame):
             self.status.set(f"未保存：{error}")
         else:
             message = "新组合已保存" if self.parent_path is None else "你的副本已另存"
-            action = "现在可以试玩或分享。" if self.preview_configured else "现在可以分享。"
+            action = "可试玩；要分享请点「分享作品…」。" if self.preview_configured else "要分享请点「分享作品…」。"
+            if self.scout_names:
+                action += "单发 JSON 不含姓名。"
             self.status.set(f"{message}：{destination.name}。{action}")
             self._remember_saved(destination, next_value, self.scout_names)
 
