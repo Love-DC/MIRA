@@ -15,6 +15,15 @@ class Invalid(ValueError):
     pass
 
 
+class DependencyNotSelected(Invalid):
+    """A declared exact dependency was not among the enabled explicit pins."""
+
+    def __init__(self, module_id, dependency_id, version):
+        self.dependency_id = dependency_id
+        self.version = version
+        super().__init__(f"{module_id}: enable dependency {dependency_id} at version {version}")
+
+
 def need(ok, label):
     if not ok:
         raise Invalid(label)
@@ -92,7 +101,8 @@ def plan(root):
         for other in sorted(enabled.intersection(spec["conflicts"])):
             raise Invalid(f"conflict: {name} / {other}")
         for other, exact in sorted(spec["requires"].items()):
-            need(other in enabled, f"{name}: enable dependency {other} at version {exact}")
+            if other not in enabled:
+                raise DependencyNotSelected(name, other, exact)
             need(modules[other]["version"] == exact, f"{name}: {other} must be version {exact}")
         edges[name] = set(spec["requires"])
     ordered = []

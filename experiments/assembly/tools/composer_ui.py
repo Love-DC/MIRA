@@ -65,6 +65,11 @@ def mod_player_changes(draft, updated):
     return "预计改动：" + "；".join(changes) + f"。{unchanged}地图、任务和姓名不变。"
 
 
+def dependency_hint(error):
+    return (f"此 MOD 需要 {error.dependency_id} 版本 {error.version}。"
+            "创作器目前只试单个 MOD，不会替你选择或启用依赖包，也不会自动选取指纹。")
+
+
 def inspect(parent, catalog=CATALOG):
     return inspect_selection(compose._read_composition(parent), catalog)
 
@@ -642,6 +647,8 @@ class Composer(ttk.Frame):
         if self.mod_library is None or self.parent_value is None:
             return
         try:
+            from mods.profile import DependencyNotSelected
+
             library = self._mod_adapter()
             choices = library.imported_choices(self.mod_library)
             if not choices:
@@ -659,11 +666,21 @@ class Composer(ttk.Frame):
                     raise ValueError("这个版本的组装实验不支持该组件。")
                 return draft, updated
 
-            selected = LocalModDialog(self, choices, lambda choice: mod_player_changes(*inspect_choice(choice))).result
+            def preview_choice(choice):
+                try:
+                    return mod_player_changes(*inspect_choice(choice))
+                except DependencyNotSelected as error:
+                    return dependency_hint(error)
+
+            selected = LocalModDialog(self, choices, preview_choice).result
             if selected is None:
                 return
             # Do not treat the read-only preview as approval or cache validation.
-            _, updated = inspect_choice(selected)
+            try:
+                _, updated = inspect_choice(selected)
+            except DependencyNotSelected as error:
+                self.status.set("未应用：" + dependency_hint(error))
+                return
             route = updated["routes"]
             fog = NO_FOG if updated["fog"] is None else updated["fog"]
         except (ImportError, OSError, ValueError, RuntimeError, KeyError, RecursionError) as exc:
