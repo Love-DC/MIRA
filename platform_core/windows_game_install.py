@@ -194,7 +194,8 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
 
     with stage_signed_release(updater, app_id=store.app_id, channel=store.channel,
                               platform=platform, arch=arch,
-                              highest_sequence=current["highest"]) as release:
+                              highest_sequence=current["highest"],
+                              expected_candidate=(approved_sequence, approved_sha256)) as release:
         if (release.sequence, release.sha256) != (approved_sequence, approved_sha256):
             raise ValueError("signed Windows candidate changed since approval")
         # Helpers above perform the content checks under the lock. Health/launch

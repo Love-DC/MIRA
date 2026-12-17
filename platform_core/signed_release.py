@@ -46,7 +46,8 @@ def read_signed_catalog(updater):
 
 
 @contextmanager
-def stage_signed_release(updater, *, app_id, channel, platform, arch, highest_sequence=0):
+def stage_signed_release(updater, *, app_id, channel, platform, arch, highest_sequence=0,
+                         expected_candidate: tuple[int, str] | None = None):
     """Yield bytes in a private temporary directory after TUF validation.
 
     The caller supplies a python-tuf Updater initialized with its independently
@@ -70,6 +71,9 @@ def stage_signed_release(updater, *, app_id, channel, platform, arch, highest_se
         target = _target(updater, artifact["target"], artifact["size"])
         require((target.length, target.hashes["sha256"]) == (artifact["size"], artifact["sha256"]),
                 "清单和 TUF 制品要求不一致")
+        if expected_candidate is not None:
+            require((release["sequence"], artifact["sha256"]) == expected_candidate,
+                    "已验证的发行版本或摘要与独立批准不一致；未下载制品。")
         path = directory / ("package." + artifact["kind"])
         updater.download_target(target, str(path))
         with path.open("rb") as stream:
