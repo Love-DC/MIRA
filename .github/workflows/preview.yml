@@ -224,6 +224,8 @@ jobs:
             $env:PYTHONPATH = $PWD.Path
             python packaging/windows/creator_visible_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-visible.log')
             if ($LASTEXITCODE -ne 0) { throw 'Installed visible creator/player proof failed' }
+            python packaging/windows/creator_mod_library_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-mod-library.log')
+            if ($LASTEXITCODE -ne 0) { throw 'Installed local MOD library proof failed' }
           }
           $profile = Join-Path $work 'isolated-appdata'
           $userData = $env:LOCALAPPDATA

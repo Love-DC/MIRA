@@ -71,4 +71,4 @@ godot --path experiments/assembly -- --composition "/absolute/path/to/shadow-fie
 python -m experiments.assembly.tools.composer_ui --mod-library /absolute/private/library
 ```
 
-只有指定目录才显示「本地 MOD → 草稿…」。选择已导入的版本并确认后，只会把受支持的寻路和迷雾选项应用到当前草稿；地图、任务、侦察员姓名与作品来源仍由作者控制。不会启用 MOD、修改库、自动保存或试玩。配套 Windows 预览版没有绑定该库的入口。
+只有指定目录才显示「本地 MOD → 草稿…」。选择已导入的版本并确认后，只会把受支持的寻路和迷雾选项应用到当前草稿；地图、任务、侦察员姓名与作品来源仍由作者控制。不会启用 MOD、修改库、自动保存或试玩。Windows 带创作器预览版可点「选择本地 MOD 库…」，选择已导入 MOD 的私有目录。选择只在这次打开组装器时有效；取消不更改现有选择，也不搜索任何默认目录。常规安装版不包含此功能。

@@ -67,7 +67,8 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(json.loads(self.child.read_bytes()), candidate)
         self.assertEqual(self.parent.read_bytes(), self.original)
 
-    def make_window(self, *, godot=None, preview_available=True, paired_root=None, mod_library=None):
+    def make_window(self, *, godot=None, preview_available=True, paired_root=None, mod_library=None,
+                    allow_library_choice=False):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -76,7 +77,7 @@ class ComposerTest(unittest.TestCase):
             self.skipTest(f"Tk display unavailable: {exc}")
         self.addCleanup(root.destroy)
         ui = Composer(root, self.parent, godot=godot, preview_available=preview_available,
-                      paired_root=paired_root, mod_library=mod_library)
+                      paired_root=paired_root, mod_library=mod_library, allow_library_choice=allow_library_choice)
         root.update()
         self.assertTrue(ui.winfo_viewable())
         return root, ui
@@ -146,6 +147,45 @@ class ComposerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "配套播放器缺失"):
             preview_args(self.engine, self.child, value, paired_root=bundle)
 
+    def test_paired_library_chooser_is_explicit_and_scoped_to_one_window(self):
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, allow_library_choice=True)
+        root.geometry("620x460")
+        root.update()
+        choose = ui.nametowidget("local_mod_actions.choose_local_library")
+        apply = ui.apply_mod_button
+        self.assertTrue(choose.winfo_ismapped())
+        self.assertLessEqual(choose.winfo_rooty() + choose.winfo_height(),
+                             root.winfo_rooty() + root.winfo_height())
+        self.assertTrue(apply.instate(["disabled"]))
+        original = ui._draft_selection()
+        folder = self.parent.parent / "explicit private library"
+        with (patch("composer_ui.filedialog.askdirectory") as dialog,
+              patch("composer_ui.import_module") as adapter,
+              patch("composer_ui.subprocess.Popen") as process):
+            adapter.assert_not_called()
+            dialog.return_value = ""
+            choose.invoke()
+            adapter.assert_not_called()
+            self.assertIsNone(ui.mod_library)
+            dialog.return_value = str(folder)
+            adapter.return_value.private_library.side_effect = ValueError("not private")
+            choose.invoke()
+            self.assertIsNone(ui.mod_library)
+            self.assertTrue(apply.instate(["disabled"]))
+            adapter.return_value.private_library.side_effect = None
+            adapter.return_value.private_library.return_value = folder
+            choose.invoke()
+            self.assertEqual(ui.mod_library, folder)
+            self.assertTrue(apply.instate(["!disabled"]))
+            self.assertEqual(ui._draft_selection(), original)
+            dialog.return_value = ""
+            choose.invoke()
+            self.assertEqual(ui.mod_library, folder)
+            self.assertEqual(ui._draft_selection(), original)
+            process.assert_not_called()
+        self.assertFalse(self.child.exists())
+
     def test_explicit_local_mod_choice_changes_only_the_in_memory_draft(self):
         from types import SimpleNamespace
         from scout_names import write_pair
@@ -153,12 +193,12 @@ class ComposerTest(unittest.TestCase):
 
         bundle, _player = self.make_paired_player()
         _root, ordinary = self.make_window(paired_root=bundle)
-        self.assertNotIn("apply_local_mod", ordinary.children)
+        self.assertNotIn("local_mod_actions", ordinary.children)
 
         folder = self.child.parent / "private imported library"
         root, ui = self.make_window(godot=self.engine, mod_library=folder)
         root.geometry("620x460")
-        mod_button = ui.nametowidget("apply_local_mod")
+        mod_button = ui.nametowidget("local_mod_actions.apply_local_mod")
         seed = self.child.with_name("named input.json")
         value = {**json.loads(self.original), "terrain": "canal_crossings", "schema": 2, "relay_site": "split_relay"}
         write_pair(seed, value, ("河风", "砾光"))

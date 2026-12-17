@@ -11,7 +11,10 @@ from tempfile import TemporaryDirectory
 from mods import profile
 from mods.library_profiles import plan_library, private_library
 from tools.mod_creator import validate
-from . import compose_demo
+if __package__:
+    from . import compose_demo
+else:
+    import compose_demo
 
 
 @dataclass(frozen=True)
