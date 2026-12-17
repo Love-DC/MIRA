@@ -28,7 +28,7 @@ godot --headless --path experiments/assembly --export-release "Windows x86_64" C
 
 ## 生成和试玩自己的组合
 
-如果已经装有 Python/Tk，可以运行 `pythonw experiments/assembly/tools/composer_ui.py`（Windows）或用 `python` 启动这份独立图形工具。选父组合、查看继承的地图/指挥/存档能力、选寻路/迷雾，再另存为新的 JSON。工具不启动游戏，也不会覆盖已有文件。目前它不打包进样机或主启动器。
+如果已经装有 Python/Tk，可以运行 `pythonw experiments/assembly/tools/composer_ui.py`（Windows）或用 `python` 启动这份独立图形工具。选父组合、查看继承的地图/指挥/存档能力、选寻路/迷雾，再另存为新的 JSON。工具不启动游戏，也不会覆盖已有文件。目前它不打包进样机或主启动器。 默认不启动任何程序。如果你已经安装并信任某个本地 Godot，可以在打开工具时用 `--godot "C:/Path To/Godot.exe"` 显式配置它。另存成功后，只有再单独点击「试玩已保存组合」才会启动这个固定样机。也可以保持未配置，继续使用上面的命令启动。
 
 先把示例路径换成尚不存在的本地绝对路径（Windows 可用 `C:/Temp/my-selection.json`）：
 
