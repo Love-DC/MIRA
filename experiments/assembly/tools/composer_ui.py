@@ -48,6 +48,23 @@ def player_changes(original, terrain, fog, relay):
                     in zip(("地图", "中继", "迷雾"), before, after) if left != right)
 
 
+def mod_player_changes(draft, updated):
+    """Reuse the game-facing effect labels; an Assembly MOD only controls two choices."""
+    changes = []
+    if draft["routes"] != updated["routes"]:
+        titles = {"grid_astar": "原生 A*", "external": "GridSearch"}
+        changes.append(f"寻路 {titles[draft['routes']]}→{titles[updated['routes']]}")
+    fog_change = player_changes(draft, updated["terrain"], updated["fog"],
+                                updated.get("relay_site", "east_relay"))
+    if fog_change:
+        changes.append(fog_change)
+    if not changes:
+        return "与当前草稿相同；不会更改选项。"
+    unchanged = ("寻路、" if draft["routes"] == updated["routes"] else
+                 "迷雾、" if draft["fog"] == updated["fog"] else "")
+    return "预计改动：" + "；".join(changes) + f"。{unchanged}地图、任务和姓名不变。"
+
+
 def inspect(parent, catalog=CATALOG):
     return inspect_selection(compose._read_composition(parent), catalog)
 
@@ -167,8 +184,9 @@ class ScoutNameDialog(simpledialog.Dialog):
 
 
 class LocalModDialog(simpledialog.Dialog):
-    def __init__(self, parent, choices):
+    def __init__(self, parent, choices, preview_effect):
         self.choices = choices
+        self.preview_effect = preview_effect
         super().__init__(parent, title="从本地 MOD 应用到草稿")
 
     def body(self, master):
@@ -180,8 +198,24 @@ class LocalModDialog(simpledialog.Dialog):
         self.selector.pack(fill="x", padx=8, pady=(0, 6))
         self.selector.current(0)
         self.copy_status = tk.StringVar(master=master)
+        self.effect = tk.StringVar(master=master)
+        ttk.Label(master, textvariable=self.effect, wraplength=360, justify="left").pack(
+            fill="x", anchor="w", padx=8, pady=(0, 6))
         ttk.Label(master, textvariable=self.copy_status).pack(anchor="w", padx=8)
+        self.selector.bind("<<ComboboxSelected>>", self.refresh_effect)
+        self.refresh_effect()
         return self.selector
+
+    def refresh_effect(self, _event=None):
+        self.copy_status.set("")
+        index = self.selector.current()
+        if not 0 <= index < len(self.choices):
+            self.effect.set("请选择要预览的版本。")
+            return
+        try:
+            self.effect.set(self.preview_effect(self.choices[index]))
+        except (OSError, ValueError, RuntimeError, KeyError):
+            self.effect.set("无法核验所选版本：文件缺失、指纹不符或组件不受支持。")
 
     def copy_version_reference(self, _event=None):
         index = self.selector.current()
@@ -602,18 +636,25 @@ class Composer(ttk.Frame):
             if not choices:
                 self.status.set("没有可用的组装 MOD。可点「导入本地 MOD ZIP…」。")
                 return
-            selected = LocalModDialog(self, choices).result
+            def inspect_choice(choice):
+                draft = self._draft_selection()
+                updated = library.apply_imported_choice(
+                    self.mod_library, mod_id=choice.mod_id, version=choice.version,
+                    sha256=choice.sha256, draft=draft,
+                )
+                route = updated["routes"]
+                fog = NO_FOG if updated["fog"] is None else updated["fog"]
+                if route not in self.routes["values"] or fog not in self.fog["values"]:
+                    raise ValueError("这个版本的组装实验不支持该组件。")
+                return draft, updated
+
+            selected = LocalModDialog(self, choices, lambda choice: mod_player_changes(*inspect_choice(choice))).result
             if selected is None:
                 return
-            draft = self._draft_selection()
-            updated = library.apply_imported_choice(
-                self.mod_library, mod_id=selected.mod_id, version=selected.version,
-                sha256=selected.sha256, draft=draft,
-            )
+            # Do not treat the read-only preview as approval or cache validation.
+            _, updated = inspect_choice(selected)
             route = updated["routes"]
             fog = NO_FOG if updated["fog"] is None else updated["fog"]
-            if route not in self.routes["values"] or fog not in self.fog["values"]:
-                raise ValueError("这个版本的组装实验不支持该组件。")
         except (ImportError, OSError, ValueError, RuntimeError, KeyError, RecursionError) as exc:
             self.status.set(f"未应用本地 MOD：{exc}")
             return
