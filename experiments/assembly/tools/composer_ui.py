@@ -405,6 +405,9 @@ class Composer(ttk.Frame):
         path = Path(path).absolute()
         if path.name.lower().endswith(share_assembly.SUFFIX):
             self._open_package(path)
+        elif path.suffix.lower() == ".zip":
+            self.status.set("这个 ZIP 不能从「打开组合或作品包」打开。"
+                            "如果它是数据 MOD，请用「导入本地 MOD ZIP…」。")
         else:
             self._load(path, opened=True)
 
@@ -619,9 +622,17 @@ class Composer(ttk.Frame):
                                           filetypes=[("MOD ZIP", "*.zip")])
         if not path:
             return
+        path = Path(path)
+        if path.name.lower().endswith(share_assembly.SUFFIX):
+            self.status.set("这个文件名是作品包格式。请用「打开组合或作品包…」，"
+                            "不要用「导入本地 MOD ZIP…」。")
+            return
         try:
-            selected = self._mod_adapter().import_assembly_mod(Path(path), self.mod_library)
-        except (BadZipFile, ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
+            selected = self._mod_adapter().import_assembly_mod(path, self.mod_library)
+        except BadZipFile:
+            self.status.set("未导入本地 MOD：文件不是可读取的 ZIP，或 ZIP 已损坏。")
+            return
+        except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
             self.status.set(f"未导入本地 MOD：{exc}")
             return
         self.status.set(f"已导入 {selected.mod_id} · 版本 {selected.version} · {selected.sha256[:12]}。"
