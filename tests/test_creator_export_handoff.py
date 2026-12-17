@@ -37,9 +37,10 @@ class CreatorExportHandoffTest(unittest.TestCase):
         self.ui = ExportCallbacks()
 
     def export(self, chosen):
-        with patch.object(composer.simpledialog, "askstring", return_value="studio.fogless"), \
+        with patch.object(composer, "ModExportIDDialog") as id_dialog, \
                 patch.object(composer.simpledialog, "askinteger", return_value=1), \
                 patch.object(composer.filedialog, "asksaveasfilename", return_value=chosen):
+            id_dialog.return_value.result = "studio.fogless"
             self.ui._export_mod()
 
     def test_success_shows_copy_and_copies_only_on_request(self):

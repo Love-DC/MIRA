@@ -36,7 +36,7 @@ class ComposerTest(unittest.TestCase):
         target = self.parent.parent / "creator.zip"
         library = self.parent.parent / "library"
         library.mkdir(mode=0o700)
-        with patch("composer_ui.simpledialog.askstring") as mod_id, \
+        with patch("composer_ui.ModExportIDDialog") as mod_id, \
                 patch("composer_ui.simpledialog.askinteger", return_value=2), \
                 patch("composer_ui.filedialog.asksaveasfilename") as picker:
             ui.export_mod_button.invoke()
@@ -47,10 +47,10 @@ class ComposerTest(unittest.TestCase):
             mod_id.assert_not_called()
             ui.fog.set(NO_FOG)
             ui._preview()
-            mod_id.return_value = None
+            mod_id.return_value.result = None
             ui.export_mod_button.invoke()
             picker.assert_not_called()
-            mod_id.return_value = "studio.clear_fog"
+            mod_id.return_value.result = "studio.clear_fog"
             picker.return_value = ""
             ui.export_mod_button.invoke()
             self.assertFalse(target.exists())
@@ -113,12 +113,13 @@ class ComposerTest(unittest.TestCase):
                     support.write_bytes(other_bytes)
                 return 1
             with patch("composer_ui.filedialog.askopenfilename", return_value=choice), \
-                    patch("composer_ui.simpledialog.askstring", return_value="studio.work") as id_dialog, \
+                    patch("composer_ui.ModExportIDDialog") as id_dialog, \
                     patch("composer_ui.simpledialog.askinteger", side_effect=ask_version), \
                     patch("composer_ui.filedialog.asksaveasfilename", return_value=str(archive)) as save:
+                id_dialog.return_value.result = "studio.work"
                 author.export_support_mod_button.invoke()
                 if choice == str(support):
-                    message = id_dialog.call_args.args[1]
+                    message = id_dialog.call_args.args[2]
                     self.assertIn("需要 studio.core 版本 2", message)
                     self.assertIn("不代表签名", message)
                     save.assert_called_once()
@@ -198,6 +199,99 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(self.parent.read_bytes(), self.original)
             self.assertFalse(self.child.exists())
             launch.assert_not_called()
+
+    def test_creator_export_checks_first_id_before_version_or_path(self):
+        from composer_ui import ModExportIDDialog
+        from tools import mod_creator
+        from zipfile import ZipFile
+
+        folder = self.child.parent
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.geometry("481x439")
+        ui = Composer(root, paired_root=folder)
+        self.assertIsNone(ui.parent_path)
+        ui.fog.set(NO_FOG)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        updated = ui._draft_selection()
+        manifest = folder / "support.json"
+        manifest.write_text(json.dumps({"schema": 1, "id": "studio.core", "version": 2,
+                                        "provider": "content", "default_enabled": False}), encoding="utf-8")
+        payload, record = mod_creator.validate(manifest)
+        support = folder / "support.zip"
+        support.write_bytes(mod_creator.archive(payload, record))
+        valid = "a" * 20 + "." + "b" * 27
+        self.assertEqual(len(valid), 48)
+
+        def bytes_at_destination():
+            return {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+
+        for linked, button in ((False, ui.export_mod_button), (True, ui.export_support_mod_button)):
+            for cancel in (True, False):
+                with self.subTest(linked=linked, cancel=cancel):
+                    before = bytes_at_destination()
+                    output = folder / ("linked.zip" if linked else "default.zip")
+                    errors = []
+                    with patch("composer_ui.filedialog.askopenfilename", return_value=str(support)) as choose, \
+                            patch("composer_ui.simpledialog.askinteger", return_value=7) as version, \
+                            patch("composer_ui.filedialog.asksaveasfilename", return_value=str(output)) as save:
+                        def enter(attempt=0):
+                            dialog = next((w for w in ui.winfo_children() if isinstance(w, ModExportIDDialog)), None)
+                            entry = getattr(dialog, "entry", None)
+                            ready = (dialog is not None and entry is not None and dialog.winfo_viewable()
+                                     and entry.winfo_viewable() and entry.winfo_width() > 1)
+                            if not ready and attempt < 30:
+                                root.after(50, lambda: enter(attempt + 1))
+                                return
+                            if dialog is None:
+                                errors.append(AssertionError("export ID dialog did not appear"))
+                                root.destroy()
+                                return
+                            try:
+                                self.assertTrue(ready, "export ID entry did not map")
+                                invalid = ["我的无雾版本", "uf.clear", valid + "x"]
+                                if linked:
+                                    invalid.append("studio.core")
+                                for value in invalid:
+                                    entry.delete(0, "end")
+                                    entry.insert(0, value)
+                                    dialog.ok()
+                                    self.assertTrue(dialog.winfo_exists())
+                                    self.assertEqual(entry.get(), value)
+                                    self.assertTrue(dialog.error.get())
+                                    version.assert_not_called()
+                                    save.assert_not_called()
+                                if cancel:
+                                    dialog.cancel()
+                                else:
+                                    entry.delete(0, "end")
+                                    entry.insert(0, valid)
+                                    self.assertEqual(entry.get(), valid)
+                                    dialog.ok()
+                            except Exception as error:
+                                errors.append(error)
+                                if dialog.winfo_exists():
+                                    dialog.cancel()
+
+                        root.after(60, enter)
+                        button.invoke()
+                        if errors:
+                            raise errors[0]
+                        self.assertEqual(choose.call_count, int(linked))
+                        if cancel:
+                            version.assert_not_called()
+                            save.assert_not_called()
+                            self.assertEqual(bytes_at_destination(), before)
+                        else:
+                            version.assert_called_once()
+                            save.assert_called_once()
+                            with ZipFile(output) as package:
+                                data = json.loads(package.read(valid + ".json"))
+                                self.assertEqual((data["id"], data["version"]), (valid, 7))
+                                self.assertEqual(data["requires"], {"studio.core": 2} if linked else {})
+                    self.assertEqual(ui._draft_selection(), updated)
+                    self.assertIsNone(ui.saved_preview)
+                    self.assertEqual(support.read_bytes(), before[support.name])
 
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog, terrain = inspect(self.parent)
@@ -1189,7 +1283,8 @@ class ComposerTest(unittest.TestCase):
         with patch("composer_ui.filedialog.askopenfilename", return_value="") as import_picker:
             ui.import_mod_button.invoke()
             import_picker.assert_called_once()
-        with patch("composer_ui.simpledialog.askstring", return_value=None) as export_prompt:
+        with patch("composer_ui.ModExportIDDialog") as export_prompt:
+            export_prompt.return_value.result = None
             ui.export_mod_button.invoke()
             export_prompt.assert_called_once()
         with patch("composer_ui.filedialog.asksaveasfilename", return_value=""):
