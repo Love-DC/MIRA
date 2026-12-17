@@ -324,6 +324,138 @@ class ComposerTest(unittest.TestCase):
             self.assertFalse(self.child.exists())
             self.assertEqual({path.name: path.read_bytes() for path in library.iterdir()}, snapshot)
             process.assert_not_called()
+    def test_undo_unsaved_mod_trial_restores_only_latest_fields_and_keeps_work(self):
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+        from composer_ui import LocalModDialog
+        from scout_names import write_pair
+        from share_assembly import SUFFIX, pack
+
+        folder = self.child.parent
+        library = folder / "selected-private"
+        library.mkdir(mode=0o700)
+        original = {**json.loads(self.original), "terrain": "canal_crossings", "schema": 2,
+                    "relay_site": "split_relay", "routes": "external", "fog": "shadow_fog"}
+        names = ("河风", "砾光")
+        source = folder / "friend.json"
+        write_pair(source, original, names)
+        package = folder / ("friend" + SUFFIX)
+        output = folder / ("my-copy" + SUFFIX)
+        pack(source, package)
+        source_bytes = package.read_bytes()
+        for name, fields in (("first", {"routes": "grid_astar", "fog": None}),
+                             ("second", {"fog": "simple_fog"})):
+            archive = folder / (name + ".zip")
+            export_assembly_mod(archive, "friends." + name, 1, fields)
+            import_assembly_mod(archive, library)
+        snapshot = {path.name: path.read_bytes() for path in library.iterdir()}
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, mod_library=library, allow_library_choice=True)
+        root.geometry("481x439")
+        undo = ui.undo_mod_trial_button
+        errors = []
+
+        def open_friend():
+            with patch("composer_ui.filedialog.askopenfilename", return_value=str(package)):
+                ui.open_button.invoke()
+            root.update()
+            self.assertEqual(ui._draft_selection(), original)
+            self.assertEqual(undo.winfo_manager(), "")
+
+        def choose(name, attempt=0):
+            dialog = next((w for w in ui.winfo_children() if isinstance(w, LocalModDialog)), None)
+            ready = dialog is not None and dialog.winfo_viewable() and dialog.selector.winfo_viewable()
+            if not ready and attempt < 30:
+                root.after(50, lambda: choose(name, attempt + 1))
+                return
+            if dialog is None:
+                errors.append(AssertionError("MOD chooser did not appear"))
+                root.destroy()
+                return
+            try:
+                self.assertTrue(ready, "MOD chooser did not map")
+                if name is None:
+                    dialog.cancel()
+                    return
+                dialog.selector.current(next(i for i, item in enumerate(dialog.choices)
+                                             if item.mod_id == "friends." + name))
+                dialog.selector.event_generate("<<ComboboxSelected>>")
+                dialog.ok()
+            except Exception as exc:
+                errors.append(exc)
+                dialog.cancel()
+
+        def choose_mod(name):
+            root.after(60, lambda: choose(name))
+            ui.apply_mod_button.invoke()
+            if errors:
+                raise errors[0]
+            root.update()
+
+        def trial_visible():
+            self.assertTrue(undo.winfo_viewable())
+            self.assertLessEqual(undo.winfo_rooty() - root.winfo_rooty() + undo.winfo_height(),
+                                 root.winfo_height())
+
+        with patch("composer_ui.subprocess.Popen") as launch:
+            open_friend()
+            identity = ui.import_origin.fingerprint
+            choose_mod("first")
+            trial_visible()
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+            with patch("composer_ui.filedialog.asksaveasfilename", return_value=""):
+                ui.save_button.invoke()
+            choose_mod(None)  # Canceling either dialog does not throw the current trial away.
+            trial_visible()
+            self.assertFalse(output.exists())
+            self.assertEqual(ui._draft_selection(), {**original, "routes": "grid_astar", "fog": None})
+            undo.invoke()
+            self.assertEqual(ui._draft_selection(), original)
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            self.assertEqual(undo.winfo_manager(), "")
+
+            choose_mod("first")
+            ui.relay_site.current(0)
+            ui.relay_site.event_generate("<<ComboboxSelected>>")
+            with patch("composer_ui.ScoutNameDialog") as names_dialog:
+                names_dialog.return_value.result = ("河风", "新名字")
+                ui.names_button.invoke()
+            trial_visible()
+            undo.invoke()
+            self.assertEqual(ui._draft_selection(), {**original, "relay_site": "east_relay"})
+            self.assertEqual(ui.scout_names, ("河风", "新名字"))
+            self.assertEqual(ui.import_origin.fingerprint, identity)
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+
+            choose_mod("first")
+            ui.fog.set("simple_fog")
+            ui.fog.event_generate("<<ComboboxSelected>>")
+            selected = ui._draft_selection()
+            self.assertEqual(undo.winfo_manager(), "")
+            undo.invoke()
+            self.assertEqual(ui._draft_selection(), selected)
+
+            open_friend()
+            choose_mod("first")
+            choose_mod("second")
+            undo.invoke()
+            self.assertEqual(ui._draft_selection(), {**original, "routes": "grid_astar", "fog": None})
+            self.assertEqual(undo.winfo_manager(), "")
+            undo.invoke()
+            self.assertIsNone(ui._draft_selection()["fog"])
+
+            choose_mod("second")
+            trial_visible()
+            open_friend()  # Switching from a live trial must clear it.
+            choose_mod("first")
+            trial_visible()
+            with patch("composer_ui.filedialog.asksaveasfilename", return_value=str(output)):
+                ui.save_button.invoke()
+            self.assertTrue(output.is_file())
+            self.assertEqual(undo.winfo_manager(), "")
+            self.assertEqual(ui._draft_selection(), {**original, "routes": "grid_astar", "fog": None})
+            self.assertEqual(package.read_bytes(), source_bytes)
+            self.assertEqual({path.name: path.read_bytes() for path in library.iterdir()}, snapshot)
+            launch.assert_not_called()
 
     def test_single_dependency_requires_a_manually_chosen_exact_support_pin(self):
         from assembly_mod_profile import ImportedChoice, apply, apply_imported_choice, import_assembly_mod

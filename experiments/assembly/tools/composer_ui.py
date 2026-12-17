@@ -353,6 +353,7 @@ class Composer(ttk.Frame):
         self._preview_import_path = None
         self._imports = {}
         self.last_mod_export = None
+        self.mod_trial = None
         self.bind("<Destroy>", self._close_imports, add="+")
         self.parent_label = tk.StringVar()
         self.preview = tk.StringVar()
@@ -425,6 +426,9 @@ class Composer(ttk.Frame):
             if self.mod_library is None:
                 self.apply_mod_button.state(["disabled"])
                 self.import_mod_button.state(["disabled"])
+            self.undo_mod_trial_button = ttk.Button(
+                self, text="撤销本次 MOD 试用", command=self._undo_mod_trial,
+            )
         if self.paired_root is not None:
             export_actions = ttk.Frame(self)
             export_actions.grid(row=12, columnspan=2, sticky="w", pady=(6, 0))
@@ -502,6 +506,7 @@ class Composer(ttk.Frame):
         self.status.trace_add("write", lambda *_args: canvas.yview_moveto(0))
 
     def _new(self):
+        self._forget_mod_trial()
         self._forget_mod_export()
         self._clear_play_selection()
         try:
@@ -622,6 +627,7 @@ class Composer(ttk.Frame):
 
     def _show_selection(self, selection, path, label, *, names=()):
         # Switch save format only after a new selection has been validated.
+        self._forget_mod_trial()
         self._forget_mod_export()
         self.active_package = self.import_origin = None
         value, routes, fog, terrain = selection
@@ -653,6 +659,7 @@ class Composer(ttk.Frame):
                         if self.parent_path is None else "姓名只改显示。请另存自己的副本，原件不变。")
 
     def _remember_saved(self, path, selection, names):
+        self._forget_mod_trial()
         self.saved_preview = (path, selection)
         self.saved_names = names
         self.share_button.state(["!disabled"])
@@ -670,6 +677,8 @@ class Composer(ttk.Frame):
         return self._terrain_ids[index] if index >= 0 else None
 
     def _preview(self, _event=None):
+        if self.mod_trial is not None and not self._matches_mod_trial():
+            self._forget_mod_trial()
         self._clear_play_selection()
         if _event is not None:
             self.status.set("改动未保存。保存为新组合。"
@@ -829,13 +838,45 @@ class Composer(ttk.Frame):
         except (ImportError, OSError, ValueError, RuntimeError, KeyError, RecursionError) as exc:
             self.status.set(f"未应用本地 MOD：{exc}")
             return
-        if (route, fog) == (self.routes.get(), self.fog.get()):
+        previous_save = self.saved_preview, self.saved_names
+        changes = [(widget, widget.get(), after) for widget, after in ((self.routes, route), (self.fog, fog))
+                   if widget.get() != after]
+        self._forget_mod_trial()
+        if not changes:
             self.status.set("这个 MOD 与当前草稿的选项相同。")
             return
-        self.routes.set(route)
-        self.fog.set(fog)
+        for widget, _previous, after in changes:
+            widget.set(after)
         self._preview()
+        self.mod_trial = changes, previous_save
+        self.undo_mod_trial_button.grid(row=13, columnspan=2, sticky="w", pady=(6, 0))
         self.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
+
+    def _matches_mod_trial(self):
+        return all(widget.get() == after for widget, _previous, after in self.mod_trial[0])
+
+    def _forget_mod_trial(self):
+        self.mod_trial = None
+        if hasattr(self, "undo_mod_trial_button"):
+            self.undo_mod_trial_button.grid_remove()
+
+    def _undo_mod_trial(self):
+        if self.mod_trial is None:
+            return
+        if not self._matches_mod_trial():
+            self._forget_mod_trial()
+            self.status.set("试用的选项已手动修改，未撤销。")
+            return
+        changes, (saved, names) = self.mod_trial
+        self._forget_mod_trial()
+        for widget, previous, _after in changes:
+            widget.set(previous)
+        self._preview()
+        if saved is not None and self._draft_selection() == saved[1] and self.scout_names == names:
+            self._remember_saved(*saved, names)
+            self.status.set("已撤销本次试用，可试玩此前已保存的组合。")
+        else:
+            self.status.set("已撤销本次试用，其他草稿改动保留。要试玩请先另存。")
 
     def _save(self):
         if self.parent_value is None:
@@ -896,6 +937,7 @@ class Composer(ttk.Frame):
         except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
             self.status.set(f"未保存作品包：{exc}")
             return
+        self._forget_mod_trial()
         if self._open_package(destination):
             self.status.set(f"你的作品包已另存：{destination.name}。未启动试玩。\n" + self._receipt_hint())
         else:
