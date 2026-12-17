@@ -25,8 +25,7 @@ class ImportedChoice:
     sha256: str
 
 
-def imported_choices(library: Path) -> list[ImportedChoice]:
-    """List canonical Assembly records from one explicitly supplied private library."""
+def _matching_choices(library: Path, match) -> list[ImportedChoice]:
     library = private_library(library)
     choices = []
     with os.scandir(library) as entries:
@@ -43,7 +42,7 @@ def imported_choices(library: Path) -> list[ImportedChoice]:
                         or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                     continue
                 data, actual = profile.read(path)
-                if actual != digest or "assembly_selection" not in data:
+                if actual != digest or not match(data):
                     continue
                 _, record = validate(path)
                 if record["sha256"] != digest:
@@ -52,6 +51,53 @@ def imported_choices(library: Path) -> list[ImportedChoice]:
                 continue
             choices.append(ImportedChoice(record["id"], record["version"], digest))
     return sorted(choices, key=lambda item: (item.mod_id, item.version, item.sha256))
+
+
+def imported_choices(library: Path) -> list[ImportedChoice]:
+    """List canonical Assembly records from one explicitly supplied private library."""
+    return _matching_choices(library, lambda data: "assembly_selection" in data)
+
+
+def _pin_path(library, selected):
+    profile.need(profile.identity(selected.mod_id) and profile.version(selected.version)
+                 and isinstance(selected.sha256, str) and profile.DIGEST.fullmatch(selected.sha256),
+                 "invalid MOD pin")
+    path = library / (selected.sha256 + ".json")
+    attrs = path.lstat()
+    profile.need(stat.S_ISREG(attrs.st_mode)
+                 and not getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                 "selected MOD must be a regular non-link file")
+    return path
+
+
+def _exact_manifest(library, selected):
+    path = _pin_path(library, selected)
+    data, digest = profile.read(path)
+    _, record = validate(path)
+    profile.need(digest == record["sha256"] == selected.sha256
+                 and (record["id"], record["version"]) == (selected.mod_id, selected.version),
+                 "library pin SHA or identity mismatch")
+    return data
+
+
+def _required_support(library, main):
+    data = _exact_manifest(library, main)
+    _selection_values(data)
+    declared = data.get("requires", {})
+    profile.need(len(declared) == 1, "创作器只支持一项直接依赖，不会自动选择依赖")
+    return next(iter(declared.items()))
+
+
+def _is_support(data):
+    return "assembly_selection" not in data and not data.get("requires", {})
+
+
+def dependency_choices(library: Path, main: ImportedChoice) -> list[ImportedChoice]:
+    """Show existing exact-version leaf support packages; never select one."""
+    library = private_library(library)
+    needed = _required_support(library, main)
+    return _matching_choices(library, lambda data: _is_support(data)
+                             and (data.get("id"), data.get("version")) == needed)
 
 
 def _selection_values(manifest: dict) -> dict:
@@ -143,20 +189,24 @@ def apply(library: Path, pins: Path, parent: Path, output: Path) -> str | None:
 
 
 def apply_imported_choice(library: Path, *, mod_id: str, version: int, sha256: str,
-                          draft: dict) -> dict:
-    """Try just the selected imported MOD in a draft; no activation/save side effects."""
+                          draft: dict, dependency: ImportedChoice | None = None) -> dict:
+    """Validate the selected Assembly MOD and optional explicitly pinned leaf support."""
     library = private_library(library)
-    profile.need(profile.identity(mod_id) and profile.version(version)
-                 and isinstance(sha256, str) and profile.DIGEST.fullmatch(sha256), "invalid MOD pin")
-    attrs = (library / (sha256 + ".json")).lstat()
-    profile.need(stat.S_ISREG(attrs.st_mode)
-                 and not getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
-                 "selected MOD must be a regular non-link file")
+    main = ImportedChoice(mod_id, version, sha256)
+    _pin_path(library, main)
+    chosen = (main,)
+    if dependency is not None:
+        needed = _required_support(library, main)
+        profile.need((dependency.mod_id, dependency.version) == needed,
+                     f"依赖必须为 {needed[0]} 版本 {needed[1]}")
+        profile.need(_is_support(_exact_manifest(library, dependency)),
+                     "创作器不支持嵌套依赖或第二套 Assembly 选项")
+        chosen = (main, dependency)
     with TemporaryDirectory(prefix="mira-try-local-mod-") as scratch:
         pins = Path(scratch) / "pins.json"
-        pins.write_text(json.dumps({"schema": 1, "pins": {mod_id: {
-            "version": version, "sha256": sha256, "enabled": True,
-        }}}), encoding="utf-8")
+        pins.write_text(json.dumps({"schema": 1, "pins": {item.mod_id: {
+            "version": item.version, "sha256": item.sha256, "enabled": True,
+        } for item in chosen}}), encoding="utf-8")
         child, selected = _prepare(library, pins, draft)
     profile.need(selected == mod_id, "selected MOD does not contain Assembly routes or fog")
     return child
