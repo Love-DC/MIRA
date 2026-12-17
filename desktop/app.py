@@ -138,8 +138,20 @@ def main(argv=None, *, default_catalog=None, default_fixture_dir=None):
     parser.add_argument("--feed-cache", type=Path, help="已存在的仅当前用户可访问的专用缓存目录")
     parser.add_argument("--mod-import-root", type=Path, help="仅当前用户可用的预览 MOD 导入目录")
     parser.add_argument("--platform-check-dir", type=Path, help="选择已知 A/B 测试制品的目录，开启离线安装演示")
-    parser.add_argument("--headless", action="store_true", help="输出应用库视图 JSON")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--headless", action="store_true", help="输出应用库视图 JSON")
+    mode.add_argument("--fixture-status", action="store_true", help="只读查看 Platform Check 安装状态 JSON")
     args = parser.parse_args(argv)
+    if args.fixture_status:
+        from desktop.fixture_ui import default_store
+        from platform_core.fixture_status import fixture_status
+
+        try:
+            print(json.dumps(fixture_status(default_store())))
+        except (OSError, ValueError) as error:
+            parser.exit(2, f"无法读取测试版本状态：{error}\n")
+        return
+
     trusted = args.feed is not None
     if trusted and (args.feed_root is None or args.feed_cache is None):
         parser.error("--feed 需要同时设置 --feed-root 与 --feed-cache。")

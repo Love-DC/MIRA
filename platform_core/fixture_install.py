@@ -32,6 +32,36 @@ def _verified(path, slot):
     return data
 
 
+def fixture_prefix():
+    return "windows" if platform.system() == "Windows" else "linux"
+
+
+def _check_root(root):
+    attrs = root.lstat()
+    if not stat.S_ISDIR(attrs.st_mode) or _reparse(attrs):
+        raise ValueError("测试存储位置必须是真实目录")
+    if os.name == "posix" and (attrs.st_uid != os.geteuid() or attrs.st_mode & 0o077):
+        raise ValueError("测试存储位置必须是用户私有目录")
+
+
+def read_fixture_state(root):
+    """Inspect the activation record without creating a store or locking it."""
+    root = Path(root)
+    pointer = root / (fixture_prefix() + "-active")
+    try:
+        _check_root(root)
+        _regular(pointer)
+        with pointer.open("rb") as stream:
+            value = stream.read(4)
+    except FileNotFoundError:
+        return None, None
+    states = {b"A-": ("A", None), b"B-": ("B", None),
+              b"AB": ("A", "B"), b"BA": ("B", "A")}
+    if value not in states:
+        raise ValueError("测试版本记录无效")
+    return states[value]
+
+
 class FixtureStore:
     """Caller supplies a user-private local app directory, not a shared folder."""
 
@@ -39,15 +69,11 @@ class FixtureStore:
         self.root = Path(root)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._check_root()
-        self._prefix = "windows" if platform.system() == "Windows" else "linux"
+        self._prefix = fixture_prefix()
         self._pointer = self.root / (self._prefix + "-active")
 
     def _check_root(self):
-        attrs = self.root.lstat()
-        if not stat.S_ISDIR(attrs.st_mode) or _reparse(attrs):
-            raise ValueError("测试存储位置必须是真实目录")
-        if os.name == "posix" and (attrs.st_uid != os.geteuid() or attrs.st_mode & 0o077):
-            raise ValueError("测试存储位置必须是用户私有目录")
+        _check_root(self.root)
 
     @contextmanager
     def _locked(self):
@@ -78,17 +104,7 @@ class FixtureStore:
 
     def state(self):
         self._check_root()
-        try:
-            _regular(self._pointer)
-        except FileNotFoundError:
-            return None, None
-        with self._pointer.open("rb") as stream:
-            value = stream.read(4)
-        states = {b"A-": ("A", None), b"B-": ("B", None),
-                  b"AB": ("A", "B"), b"BA": ("B", "A")}
-        if value not in states:
-            raise ValueError("测试版本记录无效")
-        return states[value]
+        return read_fixture_state(self.root)
 
     def install(self, slot, binary):
         with self._locked():

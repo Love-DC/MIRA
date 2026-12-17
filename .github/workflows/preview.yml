@@ -121,11 +121,14 @@ jobs:
           $installed = Join-Path $work "install"
           New-Item -Path $work -ItemType Directory | Out-Null
           $setup = (Resolve-Path packaging/windows/output/FrontierHub-Preview-Windows-x64.exe).Path
-          $start = Start-Process -FilePath $setup -ArgumentList @(
-            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL',
-            '/NOICONS', '/SP-', ('/DIR="' + $installed + '"'), ('/LOG="' + (Join-Path $work 'setup.log') + '"')
-          ) -Wait -PassThru
-          if ($start.ExitCode -ne 0) { throw "Install failed: $($start.ExitCode)" }
+          function Install-Preview([string]$log) {
+            $start = Start-Process -FilePath $setup -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL',
+              '/NOICONS', '/SP-', ('/DIR="' + $installed + '"'), ('/LOG="' + (Join-Path $work $log) + '"')
+            ) -Wait -PassThru
+            if ($start.ExitCode -ne 0) { throw "Install failed: $($start.ExitCode)" }
+          }
+          Install-Preview 'setup.log'
           $launcher = Join-Path $installed "FrontierHub.exe"
           & $launcher --check-bundled-fixtures | Tee-Object -FilePath (Join-Path $work 'bundle.log')
           if ($LASTEXITCODE -ne 0) { throw 'Installed preview fixtures failed verification' }
@@ -134,10 +137,59 @@ jobs:
           $apps = $output | ConvertFrom-Json
           if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw "Unexpected installed preview state" }
           $output | Set-Content (Join-Path $work 'launch.json') -Encoding UTF8
-          $remove = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList @(
-            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + (Join-Path $work 'remove.log') + '"')
-          ) -Wait -PassThru
-          if ($remove.ExitCode -ne 0 -or (Test-Path $launcher)) { throw "Uninstall failed: $($remove.ExitCode)" }
+          $profile = Join-Path $work 'isolated-appdata'
+          $userData = $env:LOCALAPPDATA
+          $fixture = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
+          $save = Join-Path $work 'isolated-save'
+          New-Item -Path $profile,$save -ItemType Directory | Out-Null
+          $env:LOCALAPPDATA = $profile
+          $empty = & $launcher --fixture-status
+          if ($LASTEXITCODE -ne 0) { throw 'Installed fixture status command failed' }
+          $emptyState = $empty | ConvertFrom-Json
+          if ($emptyState.app_id -ne 'platform-check' -or $null -ne $emptyState.current -or $null -ne $emptyState.previous -or (Test-Path (Join-Path $profile 'MIRA'))) {
+            throw 'Read-only status changed or misreported an empty profile'
+          }
+          $env:PYTHONPATH = $PWD.Path
+          @'
+          from pathlib import Path
+          import sys
+          from desktop.fixture_ui import default_store
+          from platform_core.fixture_install import FixtureStore
+          fixtures, save = map(Path, sys.argv[1:])
+          store = FixtureStore(default_store())
+          store.install("A", fixtures / "A" / "platform-check.exe")
+          if store.launch(action="write", state_dir=save) != 0:
+              raise SystemExit("Native fixture save write failed")
+          store.install("B", fixtures / "B" / "platform-check.exe")
+          '@ | python - $fixture $save
+          if ($LASTEXITCODE -ne 0) { throw 'Could not prepare pinned fixture state' }
+          $marker = Join-Path $save 'platform-check-fixture-v1.marker'
+          $markerHash = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
+          $before = & $launcher --fixture-status
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture status failed before reinstall' }
+          $state = $before | ConvertFrom-Json
+          if ($state.app_id -ne 'platform-check' -or $state.current.slot -ne 'B' -or $state.previous.slot -ne 'A' -or -not $state.current.verified -or -not $state.previous.verified) {
+            throw 'Installed launcher did not verify both fixture versions'
+          }
+          $env:LOCALAPPDATA = $userData
+
+          function Remove-Preview([string]$log) {
+            $remove = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + (Join-Path $work $log) + '"')
+            ) -Wait -PassThru
+            if ($remove.ExitCode -ne 0 -or (Test-Path $launcher)) { throw "Uninstall failed: $($remove.ExitCode)" }
+          }
+          Remove-Preview 'remove.log'
+          Install-Preview 'setup-reinstall.log'
+          $env:LOCALAPPDATA = $profile
+          $after = & $launcher --fixture-status
+          if ($LASTEXITCODE -ne 0 -or $after -cne $before -or (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $markerHash) {
+            throw 'Reinstall changed fixture status or isolated save bytes'
+          }
+          $after | Set-Content (Join-Path $work 'fixture-status.json') -Encoding UTF8
+          "Reinstall preserved verified A/B state and fixture marker SHA256=$markerHash" | Tee-Object -FilePath (Join-Path $work 'reinstall-state.log')
+          $env:LOCALAPPDATA = $userData
+          Remove-Preview 'remove-reinstall.log'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -145,6 +197,7 @@ jobs:
           path: |
             ${{ runner.temp }}/frontier-win-smoke-*/*.log
             ${{ runner.temp }}/frontier-win-smoke-*/launch.json
+            ${{ runner.temp }}/frontier-win-smoke-*/fixture-status.json
             ${{ runner.temp }}/frontier-win-fixture-*/fixture.log
             ${{ runner.temp }}/frontier-win-fixture-*/fixture-store.log
           if-no-files-found: ignore
