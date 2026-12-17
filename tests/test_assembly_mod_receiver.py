@@ -3,6 +3,8 @@ from pathlib import Path
 import runpy
 from tempfile import TemporaryDirectory
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 receiver = runpy.run_path(str(TOOLS / "review_assembly_mod.pyw"))
@@ -42,3 +44,47 @@ class AssemblyModReceiverTests(unittest.TestCase):
             archive.write_bytes(mod_creator.archive(payload, descriptor))
             with self.assertRaises(ValueError):
                 receiver["inspect_zip"](archive)
+
+    def test_dialog_cancellation_and_invalid_selection_do_not_save_a_stale_choice(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            a, b = root / "a.zip", root / "b.zip"
+            invalid = root / "invalid.zip"
+            target = root / "new.json"
+            exporter["export_mod"](a, "studio.first", 1, "external", None)
+            exporter["export_mod"](b, "studio.second", 1, "grid_astar", "shadow_fog")
+            invalid.write_bytes(b"not a ZIP")
+            window = Mock()
+            pick = Mock(side_effect=["", str(a), str(invalid), str(b)])
+            save = Mock(side_effect=["", str(target)])
+            choose_widget, save_widget = Mock(), Mock()
+            buttons = Mock(side_effect=[choose_widget, save_widget])
+            tk = SimpleNamespace(
+                Tk=lambda: window,
+                StringVar=lambda **kwargs: Mock(),
+                filedialog=SimpleNamespace(askopenfilename=pick, asksaveasfilename=save),
+                ttk=SimpleNamespace(Frame=Mock(), Button=buttons, Label=Mock()),
+            )
+
+            def click_flow():
+                choose, save_choice = [call.kwargs["command"] for call in buttons.call_args_list]
+                choose()  # Cancel the open dialog.
+                save_choice()
+                save.assert_not_called()
+                choose()  # Valid A, but cancel the save dialog.
+                save_widget.state.assert_called_with(["!disabled"])
+                save_choice()
+                self.assertFalse(target.exists())
+                choose()  # Invalid replacement must forget the previously approved A.
+                save_widget.state.assert_called_with(["disabled"])
+                save_choice()
+                self.assertEqual(save.call_count, 1)
+                self.assertFalse(target.exists())
+                choose()  # A different valid ZIP can now be explicitly saved.
+                save_choice()
+
+            window.mainloop.side_effect = click_flow
+            with patch.dict("sys.modules", tkinter=tk):
+                receiver["main"]()
+            data = json.loads(target.read_bytes())
+            self.assertEqual((data["routes"], data["fog"]), ("grid_astar", "shadow_fog"))
