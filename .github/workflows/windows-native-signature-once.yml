@@ -24,8 +24,15 @@ jobs:
           go-version: '1.22.12'
           cache: false
       - run: python -m pip install -r requirements-release.txt
+      - name: Build harmless fixture locally
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'mira-ci-authenticode-fixture'
+          python fixtures/windows-app/build.py --target windows --output $work
+          if ($LASTEXITCODE -ne 0) { throw 'Harmless fixture failed to build' }
       - name: Test actual TUF and Windows Authenticode against a disposable code-signing fixture
         shell: pwsh
+        timeout-minutes: 4
         run: |
           $ErrorActionPreference = 'Stop'
           $id = [Guid]::NewGuid().ToString('N')
@@ -33,10 +40,10 @@ jobs:
           $cert = $null
           try {
             New-Item -Type Directory -Path $work | Out-Null
-            python fixtures/windows-app/build.py --target windows --output (Join-Path $work 'fixture')
-            if ($LASTEXITCODE -ne 0) { throw 'Harmless fixture failed to build' }
-            $binary = Join-Path $work 'fixture/A/platform-check.exe'
+            $binary = Join-Path $work 'fixture-to-sign.exe'
+            Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'mira-ci-authenticode-fixture/A/platform-check.exe') -Destination $binary
             $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=MIRA CI fixture ' + $id) -CertStoreLocation Cert:\CurrentUser\My -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddHours(1)
+            Write-Output 'MIRA_NATIVE_AUTHENTICODE certificate=generated'
             $sign = Set-AuthenticodeSignature -LiteralPath $binary -Certificate $cert -HashAlgorithm SHA256
             if ($null -eq $sign.SignerCertificate -or $sign.SignerCertificate.Thumbprint -cne $cert.Thumbprint) {
               throw 'Test fixture certificate did not sign its single executable'
@@ -44,12 +51,24 @@ jobs:
             if ((Get-AuthenticodeSignature -LiteralPath $binary).Status.ToString() -eq 'Valid') {
               throw 'Fixture unexpectedly trusted before temporary runner root setup'
             }
+            Write-Output 'MIRA_NATIVE_AUTHENTICODE fixture=signed_untrusted'
             $publicOnly = Join-Path $work 'fixture.cer'
             Export-Certificate -Cert $cert -FilePath $publicOnly | Out-Null
-            Import-Certificate -FilePath $publicOnly -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+            # Bound the test-only root import to this one ephemeral console process
+            # and this one generated certificate. Do not change any trust policy.
+            $certutil = Join-Path $env:SystemRoot 'System32\certutil.exe'
+            $arguments = @('-user', '-f', '-addstore', 'Root', ('"' + $publicOnly + '"'))
+            $import = Start-Process -FilePath $certutil -ArgumentList $arguments -RedirectStandardOutput (Join-Path $work 'root-out.txt') -RedirectStandardError (Join-Path $work 'root-err.txt') -PassThru
+            if (-not $import.WaitForExit(30000)) {
+              $import.Kill()
+              $import.WaitForExit()
+              throw 'Test-only CurrentUser certificate import timed out'
+            }
+            if ($import.ExitCode -ne 0) { throw 'Test-only CurrentUser certificate import failed' }
             if ((Get-AuthenticodeSignature -LiteralPath $binary).Status.ToString() -ne 'Valid') {
               throw 'Fresh disposable runner root did not validate the fixture'
             }
+            Write-Output 'MIRA_NATIVE_AUTHENTICODE fixture=locally_trusted'
             $sha = [System.Security.Cryptography.SHA256]::Create()
             try {
               $env:MIRA_NATIVE_PUBLISHER_SHA256 = [Convert]::ToHexString($sha.ComputeHash($cert.RawData)).ToLowerInvariant()
@@ -70,6 +89,8 @@ jobs:
                 if (Test-Path -LiteralPath $runnerKey) { Remove-Item -LiteralPath $runnerKey -DeleteKey -Force }
               }
             }
-            if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+            foreach ($folder in @($work, (Join-Path $env:RUNNER_TEMP 'mira-ci-authenticode-fixture'))) {
+              if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
+            }
           }
           Write-Output 'MIRA_NATIVE_AUTHENTICODE_TUF result=passed'
