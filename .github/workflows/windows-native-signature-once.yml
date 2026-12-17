@@ -8,6 +8,7 @@ on:
       - 'tests/test_native_stage_switch.py'
 permissions:
   contents: read
+  actions: read
 jobs:
   windows-authenticode:
     if: github.repository == 'Love-DC/MIRA' && github.ref == 'refs/heads/ci/windows-native-signature-once'
@@ -20,17 +21,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.5'
-          cache: false
       - run: python -m pip install -r requirements-release.txt
-      - name: Build harmless fixture locally
-        shell: pwsh
-        run: |
-          $work = Join-Path $env:RUNNER_TEMP 'mira-ci-authenticode-fixture'
-          python fixtures/windows-app/build.py --target windows --output $work
-          if ($LASTEXITCODE -ne 0) { throw 'Harmless fixture failed to build' }
+      - name: Read the existing exact pinned fixture pair
+        uses: actions/download-artifact@v4
+        with:
+          name: mira-pinned-windows-fixtures-test-only
+          path: ${{ runner.temp }}/mira-ci-authenticode-fixture
+          repository: Love-DC/MIRA
+          run-id: '49963635293'
+          github-token: ${{ github.token }}
       - name: Test actual TUF and Windows Authenticode against a disposable code-signing fixture
         shell: pwsh
         timeout-minutes: 4
