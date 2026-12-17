@@ -223,10 +223,34 @@ class ComposerTest(unittest.TestCase):
         root, ui = self.make_window(paired_root=bundle)
         self.assertEqual(ui.terrain.get(), "默认山脊")
         self.assertEqual(tuple(ui.terrain["values"]), ("双闸水道", "默认山脊"))
+        root.geometry("620x460")
+        preview_label = next(child for child in ui.winfo_children() if child.winfo_class() == "TLabel"
+                             and child.cget("textvariable") == str(ui.preview))
+
+        def assert_unclipped():
+            root.update()
+            for widget in (preview_label, ui.status_label, ui.save_button):
+                self.assertTrue(widget.winfo_viewable())
+                self.assertGreaterEqual(widget.winfo_width(), widget.winfo_reqwidth())
+                self.assertGreaterEqual(widget.winfo_height(), widget.winfo_reqheight())
+                self.assertLessEqual(widget.winfo_rooty() - root.winfo_rooty() + widget.winfo_height(),
+                                     root.winfo_height())
+                self.assertLessEqual(widget.winfo_rootx() - root.winfo_rootx() + widget.winfo_width(),
+                                     root.winfo_width())
+
+        self.assertIn("可自由练习移动，没有任务目标", ui.preview.get())
+        self.assertNotIn("金色中继区", ui.preview.get())
+        assert_unclipped()
         ui.terrain.current(0)
         ui.terrain.event_generate("<<ComboboxSelected>>")
         root.update()
         self.assertIn("地图 双闸水道", ui.preview.get())
+        self.assertIn("两道水道各有一个闸口", ui.preview.get())
+        self.assertIn("金色中继区的不同格", ui.preview.get())
+        self.assertNotIn("没有任务目标", ui.preview.get())
+        self.assertIn("未保存", ui.status.get())
+        self.assertFalse(ui.save_button.instate(["disabled"]))
+        assert_unclipped()
         with (patch("composer_ui.subprocess.Popen") as process,
               patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child))):
             ui.save_button.invoke()
