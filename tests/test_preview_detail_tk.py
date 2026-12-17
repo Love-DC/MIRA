@@ -38,3 +38,54 @@ class PreviewDetailTkTests(unittest.TestCase):
             root.update()
             self.assertEqual(detail.yview()[0], 0.0)
             self.assertIn("使用下方", detail.get("1.0", "end"))
+
+    def test_scaled_keyboard_detail_does_not_trap_tab_or_clip_install_actions(self):
+        import tkinter as tk
+
+        rows = [
+            {"app_id": "unbroken-frontier", "channel": "preview"},
+            {"app_id": "platform-check", "channel": "preview"},
+        ]
+        real_tk = tk.Tk
+
+        def scaled():
+            root = real_tk()
+            root.tk.call("tk", "scaling", 2.5)
+            return root
+
+        with TemporaryDirectory() as home, patch("tkinter.Tk", side_effect=scaled), patch(
+            "desktop.fixture_ui.default_store", return_value=Path(home)
+        ):
+            root, listing, _, actions = make_window(rows, platform_check_dir=Path(home),
+                                                    fixture_download=lambda *_: None)
+            try:
+                root.geometry("545x400")
+                root.update()
+                root.focus_force()
+                listing.focus_set()
+                root.update()
+                shell = listing.master
+                description = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                listing.event_generate("<Tab>")
+                root.update()
+                self.assertIs(root.focus_get(), description)
+                self.assertGreater(description.winfo_height(), 3 * description.dlineinfo("1.0")[3])
+                description.event_generate("<Next>")
+                root.update()
+                self.assertGreater(description.yview()[0], 0.0)
+                description.event_generate("<Tab>")
+                root.update()
+                panel = shell.grid_slaves(row=4, column=0)[0]
+                self.assertIs(root.focus_get(), panel.nametowidget("install_a"))
+                download = panel.nametowidget("download_b")
+                self.assertLessEqual(download.winfo_rootx() - root.winfo_rootx() + download.winfo_width(),
+                                     root.winfo_width())
+                self.assertLessEqual(download.winfo_rooty() - root.winfo_rooty() + download.winfo_height(),
+                                     root.winfo_height())
+                description.focus_set()
+                description.event_generate("<Shift-Tab>")
+                root.update()
+                self.assertIs(root.focus_get(), listing)
+                self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+            finally:
+                root.destroy()
