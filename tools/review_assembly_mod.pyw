@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -20,7 +21,10 @@ def inspect_zip(package):
         work = Path(folder)
         library = work / "library"
         library.mkdir(mode=0o700)
-        mod = import_package(package, library)
+        try:
+            mod = import_package(package, library)
+        except (ValueError, BadZipFile) as error:
+            raise ValueError(f"不是有效的 MOD ZIP（作品包请用 Composer 打开）：{error}") from error
         pins = work / "pins.json"
         pins.write_text(json.dumps({"schema": 1, "pins": {mod["id"]: {
             "version": mod["version"], "sha256": mod["sha256"], "enabled": True,
@@ -41,7 +45,6 @@ def save_choice(output, choice):
 def main():
     import tkinter as tk
     from tkinter import filedialog, ttk
-    from zipfile import BadZipFile
 
     root = tk.Tk()
     root.title("Assembly · 检查数据 MOD")

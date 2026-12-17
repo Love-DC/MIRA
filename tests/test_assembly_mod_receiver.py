@@ -88,3 +88,27 @@ class AssemblyModReceiverTests(unittest.TestCase):
                 receiver["main"]()
             data = json.loads(target.read_bytes())
             self.assertEqual((data["routes"], data["fog"]), ("grid_astar", "shadow_fog"))
+
+    def test_real_work_and_mod_archives_are_not_interchangeable_when_renamed(self):
+        from experiments.assembly.tools import compose_demo, share_assembly
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            work = root / "work.mira-assembly.zip"
+            mod = root / "mod.zip"
+            share_assembly.pack(compose_demo.DEMO / "composition.json", work)
+            exporter["export_mod"](mod, "studio.example", 1, "external", None)
+            renamed_work = root / "work-renamed.zip"
+            renamed_work.write_bytes(work.read_bytes())
+            renamed_mod = root / "mod-renamed.mira-assembly.zip"
+            renamed_mod.write_bytes(mod.read_bytes())
+            output = root / "keep.json"
+            output.write_bytes(b"existing fixture")
+            baseline = {path.name: path.read_bytes() for path in root.iterdir()}
+            for archive in (work, renamed_work):
+                with self.assertRaisesRegex(ValueError, "作品包"):
+                    receiver["inspect_zip"](archive)
+            for archive in (mod, renamed_mod):
+                with self.assertRaises(ValueError):
+                    share_assembly.unpack(archive, output)
+            self.assertEqual({path.name: path.read_bytes() for path in root.iterdir()}, baseline)
