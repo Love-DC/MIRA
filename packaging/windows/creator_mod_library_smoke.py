@@ -282,8 +282,9 @@ def main():
 
         def export_dialog(stage, prior=None, *, native=False):
             def owned_modal():
-                handle = user.GetForegroundWindow()
-                if not handle or handle in (app, prior) or handle != window("导出数据 MOD ZIP"):
+                # Tk can map the next owned dialog without giving it foreground.
+                handle = window("导出数据 MOD ZIP")
+                if not handle or handle in (app, prior):
                     return None
                 if process_path(handle) != creator:
                     raise RuntimeError("Export modal did not belong to the installed Creator")
@@ -298,11 +299,14 @@ def main():
             return wait_for(owned_modal, stage)
 
         author_dialog = export_dialog("installed export MOD ID")
+        user.SetForegroundWindow(author_dialog)
+        wait_for(lambda: user.GetForegroundWindow() == author_dialog, "installed export MOD ID foreground", timeout=4)
         type_ascii("studio.exported_fog")
         send_to(author_dialog, 0x0D)
         version_dialog = export_dialog("installed export version", author_dialog)
         send_to(version_dialog, 0x0D)  # Author accepts the explicit default version 1.
         save_zip = export_dialog("installed native MOD Save As", version_dialog, native=True)
+        print("MIRA_GUI installed_mod_export=creator_owned_dialogs", flush=True)
         if exported.exists():
             raise RuntimeError("MOD ZIP existed before explicit Save As")
         fill_path(save_zip, exported)

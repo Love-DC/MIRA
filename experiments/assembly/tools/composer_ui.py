@@ -274,7 +274,8 @@ class Composer(ttk.Frame):
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
         elif self.paired_root is not None:
-            preview_help = "配套试玩不需要安装 Godot；只会在点击试玩后启动。"
+            preview_help = ("无需安装 Godot。没有 MOD 库？先新建空文件夹，再选择它。"
+                            if allow_library_choice else "配套试玩不需要安装 Godot；只会在点击试玩后启动。")
         elif self.godot is not None:
             preview_help = "仅在点击试玩时启动已配置的本地 Godot。"
         else:
@@ -568,7 +569,7 @@ class Composer(ttk.Frame):
             library = self._mod_adapter()
             choices = library.imported_choices(self.mod_library)
             if not choices:
-                self.status.set("本地库中没有可用于组装实验的 MOD。")
+                self.status.set("没有可用的组装 MOD。可点「导入本地 MOD ZIP…」。")
                 return
             selected = LocalModDialog(self, choices).result
             if selected is None:
