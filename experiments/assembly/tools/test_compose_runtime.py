@@ -1,0 +1,78 @@
+"""Run the real Assembly scene via Godot's command line."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+DEMO = Path(__file__).resolve().parents[1]
+TOOL = Path(__file__).resolve().with_name("compose_demo.py")
+GODOT = os.environ.get("GODOT_BIN") or shutil.which("godot") or shutil.which("godot4")
+
+
+@unittest.skipUnless(GODOT, "Set GODOT_BIN to a Godot 4 executable")
+class CompositionRuntimeTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.scratch = Path(tmp.name)
+        self.selection = self.scratch / "my version.json"
+        self.base = json.loads((DEMO / "composition.json").read_bytes())
+
+    def smoke(self, *options):
+        return subprocess.run(
+            [GODOT, "--headless", "--path", str(DEMO), "--", "--smoke", *map(str, options)],
+            cwd=self.scratch, capture_output=True, text=True, encoding="utf-8", timeout=30,
+        )
+
+    def check_plays(self, result, provider, fog):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, rf"MIRA_ASSEMBLY_SMOKE provider={provider} fog={fog} route=[1-9][0-9]*")
+
+    def check_rejected(self, result, diagnostic):
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(diagnostic, result.stderr)
+        self.assertNotIn("MIRA_ASSEMBLY_SMOKE provider=", result.stdout)
+
+    def test_bundled_compositions_still_play(self):
+        self.check_plays(self.smoke(), "grid_astar", "true")
+        self.check_plays(self.smoke("--alternate"), "external", "false")
+
+    def test_generated_selection_plays_actual_route(self):
+        before = (DEMO / "composition.json").read_bytes()
+        create = subprocess.run(
+            [sys.executable, str(TOOL), "derive", "--fog", "none", "--routes", "external",
+             "--output", str(self.selection)], cwd=self.scratch, capture_output=True,
+            text=True, encoding="utf-8", timeout=10,
+        )
+        self.assertEqual(create.returncode, 0, create.stderr)
+        self.check_plays(self.smoke("--composition", self.selection), "external", "false")
+        hybrid = self.scratch / "hybrid.json"
+        hybrid.write_text(json.dumps({**self.base, "routes": "external"}), encoding="utf-8")
+        self.check_plays(self.smoke("--composition", hybrid), "external", "true")
+        self.assertEqual((DEMO / "composition.json").read_bytes(), before)
+
+    def test_invalid_manifest_never_boots_default_composition(self):
+        trials = (
+            ("{", "not a valid JSON object"),
+            (json.dumps({**self.base, "script": "new.gd"}), "unknown field"),
+            (json.dumps({**self.base, "routes": "none"}), "shipped provider ID"),
+            (json.dumps({**self.base, "routes": "simple_fog"}), "incompatible provider"),
+            (json.dumps({key: val for key, val in self.base.items() if key != "fog"}), "missing the 'fog'"),
+        )
+        for data, message in trials:
+            with self.subTest(message=message):
+                self.selection.write_text(data, encoding="utf-8")
+                self.check_rejected(self.smoke("--composition", self.selection), message)
+
+    def test_missing_directory_and_conflicting_argument_are_refused(self):
+        self.check_rejected(self.smoke("--composition", self.selection), "file not found")
+        self.selection.mkdir()
+        self.check_rejected(self.smoke("--composition", self.selection), "file not found")
+        self.check_rejected(self.smoke("--composition"), "Use --composition once")
+        self.check_rejected(self.smoke("--alternate", "--composition", self.selection), "do not combine")

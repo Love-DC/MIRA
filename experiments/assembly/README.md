@@ -26,6 +26,24 @@ godot --headless --path experiments/assembly -- --smoke --alternate
 godot --headless --path experiments/assembly --export-release "Windows x86_64" C:/Temp/MIRA-Assembly.exe
 ```
 
+## 生成和试玩自己的组合
+
+先把示例路径换成尚不存在的本地绝对路径（Windows 可用 `C:/Temp/my-selection.json`）：
+
+```sh
+python experiments/assembly/tools/compose_demo.py list
+python experiments/assembly/tools/compose_demo.py derive --routes external --fog none --output /tmp/my-selection.json
+godot --path experiments/assembly -- --composition /tmp/my-selection.json
+```
+
+清单仅能选择演示随附的提供者，不接受脚本或链接。清单不合法时不会回退成默认游戏。用这里的源码重新导出的版本也接受相同开关，例如 `MIRA-Assembly.exe -- --composition C:/Temp/my-selection.json`；不要与 `--alternate` 混用。它不创建新的存档槽：启动时不读旧档，只有按 F9 才尝试读本演示的快照。
+
+引擎回归命令（可用 `GODOT_BIN` 指定可执行文件）：
+
+```sh
+python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -v
+```
+
 ## 谁负责什么
 
 `components.json` 识别本地提供者与能力；两个 `composition*.json` 选定实现。地图拥有区块格和阻挡数据；单位模块拥有坐标、选择和移动；寻路只读输入并返回步序；迷雾只返回可见格；存档只管隔离路径上的坐标快照。场景处理输入和绘制，再组合这些结果。清单只加载项目中已知本地脚本，不下载并执行代码。矩形地图和整数格约定仅供本次实验，不是通用标准。

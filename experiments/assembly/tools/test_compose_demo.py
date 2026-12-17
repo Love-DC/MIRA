@@ -1,0 +1,96 @@
+"""CLI integration tests against the actual shipped demo catalog and composition."""
+
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+HERE = Path(__file__).resolve().parent
+DEMO = HERE.parent
+TOOL = HERE / "compose_demo.py"
+
+
+class ComposeDemoTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.parent = self.work / "parent.json"
+        shutil.copyfile(DEMO / "composition.json", self.parent)
+        self.source = self.parent.read_bytes()
+        self.output = self.work / "child.json"
+
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(TOOL), *map(str, args)], cwd=self.work, text=True,
+            encoding="utf-8", capture_output=True, timeout=10,
+        )
+
+    def derive(self, *args, output=None, catalog=None, parent=None):
+        options = [] if catalog is None else ["--catalog", catalog]
+        return self.run_cli(*options, "derive", "--parent", parent or self.parent,
+                            "--output", output or self.output, *args)
+
+    def test_list_shows_actual_route_choices(self):
+        run = self.run_cli("list")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for provider in ("grid_astar", "external"):
+            self.assertIn(f"{provider}: routes.cardinal contract 1 (installed)", run.stdout)
+        self.assertIn("simple_fog: vision.tiles contract 1 (installed)", run.stdout)
+
+    def test_derive_matches_shipped_alternate_and_can_restore_fog(self):
+        run = self.derive("--routes", "external", "--fog", "none")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.parent.read_bytes(), self.source)
+        child = self.output.read_bytes()
+        self.assertEqual(json.loads(child), json.loads((DEMO / "composition-alt.json").read_bytes()))
+        grandchild = self.work / "grandchild.json"
+        run = self.derive("--fog", "simple_fog", output=grandchild, parent=self.output)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        expected = json.loads(child)
+        expected["fog"] = "simple_fog"
+        self.assertEqual(json.loads(grandchild.read_bytes()), expected)
+        self.assertEqual(self.output.read_bytes(), child)
+
+    def test_capability_mismatch_and_unknown_provider_are_actionable(self):
+        for provider, expected in (
+            ("simple_fog", "expected routes.cardinal contract 1"),
+            ("not_installed", "unknown provider 'not_installed'"),
+        ):
+            with self.subTest(provider=provider):
+                run = self.derive("--routes", provider)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(expected, run.stderr)
+                self.assertIn("available routes.cardinal providers: external, grid_astar", run.stderr)
+                self.assertFalse(self.output.exists())
+
+    def test_contract_mismatch_uses_real_catalog_with_altered_lock(self):
+        src = json.loads((DEMO / "components.json").read_bytes())
+        src["providers"]["external"]["contract"] = 2
+        catalog = self.work / "components.json"
+        catalog.write_text(json.dumps(src), encoding="utf-8")
+        for spec in src["providers"].values():
+            script = spec["script"]
+            shutil.copyfile(DEMO / script, self.work / script)
+        run = self.derive("--routes", "external", catalog=catalog)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("declares routes.cardinal contract 2", run.stderr)
+        self.assertIn("available routes.cardinal providers: grid_astar", run.stderr)
+        self.assertFalse(self.output.exists())
+
+    def test_refuses_overwriting_parent_or_other_output(self):
+        self.output.write_bytes(b"do not overwrite")
+        for output, before in ((self.output, b"do not overwrite"), (self.parent, self.source)):
+            with self.subTest(output=output):
+                run = self.derive("--fog", "none", output=output)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("output already exists", run.stderr)
+                self.assertEqual(output.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
