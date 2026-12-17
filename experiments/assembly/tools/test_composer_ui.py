@@ -73,6 +73,132 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(payload["assembly_selection"], {"fog": None})
             self.assertNotIn("scout_names", payload)
 
+    def test_author_optional_support_export_matches_a_fresh_recipient_workflow(self):
+        from composer_ui import LocalModDialog
+        from tools import mod_creator
+        from zipfile import ZipFile
+
+        folder = self.child.parent
+        archive = folder / "main.zip"
+        library = folder / "receiver-library"
+        library.mkdir(mode=0o700)
+        bundle, _player = self.make_paired_player()
+        author_root, author = self.make_window(paired_root=bundle)
+        author_root.geometry("481x439")
+        author.fog.set(NO_FOG)
+        author.fog.event_generate("<<ComboboxSelected>>")
+        author_root.update()
+        self.assertTrue(author.export_support_mod_button.winfo_viewable())
+        self.assertLessEqual(author.export_support_mod_button.winfo_rootx() - author_root.winfo_rootx()
+                             + author.export_support_mod_button.winfo_width(), author_root.winfo_width())
+
+        def support_archive(stem, **fields):
+            record = folder / (stem + ".json")
+            record.write_text(json.dumps({"schema": 1, "id": "studio.core", "version": 2,
+                                          "provider": "content", "default_enabled": False, **fields}),
+                              encoding="utf-8")
+            payload, descriptor = mod_creator.validate(record)
+            destination = record.with_suffix(".zip")
+            destination.write_bytes(mod_creator.archive(payload, descriptor))
+            return destination, descriptor["sha256"]
+
+        support, support_sha = support_archive("validated", work_time_factor=1.25)
+        other_bytes = support_archive("other-same-version", work_time_factor=0.75)[0].read_bytes()
+        wrong, _ = support_archive("not-a-leaf", requires={"studio.other": 1})
+        original = support.read_bytes()
+
+        def author_export(choice, *, mutate=False):
+            def ask_version(*_args, **_kwargs):
+                if mutate:
+                    support.write_bytes(other_bytes)
+                return 1
+            with patch("composer_ui.filedialog.askopenfilename", return_value=choice), \
+                    patch("composer_ui.simpledialog.askstring", return_value="studio.work") as id_dialog, \
+                    patch("composer_ui.simpledialog.askinteger", side_effect=ask_version), \
+                    patch("composer_ui.filedialog.asksaveasfilename", return_value=str(archive)) as save:
+                author.export_support_mod_button.invoke()
+                if choice == str(support):
+                    message = id_dialog.call_args.args[1]
+                    self.assertIn("需要 studio.core 版本 2", message)
+                    self.assertIn("不代表签名", message)
+                    save.assert_called_once()
+                else:
+                    save.assert_not_called()
+
+        author_export("")
+        self.assertFalse(archive.exists())
+        author_export(str(wrong))
+        self.assertIn("不支持嵌套依赖", author.status.get())
+        self.assertFalse(archive.exists())
+        try:
+            author_export(str(support), mutate=True)
+            self.assertIn("在预览后已变化", author.status.get())
+            self.assertFalse(archive.exists())
+        finally:
+            support.write_bytes(original)
+        author_export(str(support))
+        self.assertIn("请一并发送原支持 ZIP", author.status.get())
+        self.assertTrue(archive.is_file())
+        self.assertEqual(support.read_bytes(), original)
+        self.assertEqual(list(library.iterdir()), [])
+        with ZipFile(archive) as packed:
+            data = json.loads(packed.read("studio.work.json"))
+            self.assertEqual(data["requires"], {"studio.core": 2})
+            self.assertEqual(data["assembly_selection"], {"fog": None})
+
+        root, receiver = self.make_window(paired_root=bundle, mod_library=library)
+        root.geometry("481x439")
+        initial = receiver._draft_selection()
+        with patch("composer_ui.filedialog.askopenfilename", return_value=str(archive)):
+            receiver.import_mod_button.invoke()
+        self.assertEqual(receiver._draft_selection(), initial)
+        errors = []
+
+        def inspect(support_mode, attempt=0):
+            dialog = next((w for w in receiver.winfo_children() if isinstance(w, LocalModDialog)
+                           and w.choose_dependency == support_mode), None)
+            controls = (dialog, dialog.selector) if dialog is not None else ()
+            if controls and support_mode:
+                controls += (dialog.import_support_button,)
+            mapped = controls and all(w.winfo_viewable() and w.winfo_width() > 1 for w in controls)
+            if not mapped and attempt < 30:
+                root.after(50, lambda: inspect(support_mode, attempt + 1))
+                return
+            if dialog is None:
+                errors.append(AssertionError("receiver chooser did not appear"))
+                root.destroy()
+                return
+            try:
+                self.assertTrue(mapped, "recipient controls did not map")
+                if support_mode:
+                    self.assertEqual(dialog.choices, [])
+                    with patch("composer_ui.filedialog.askopenfilename", return_value=str(support)):
+                        dialog.import_support_button.invoke()
+                    self.assertEqual(dialog.selector.current(), -1)
+                    self.assertEqual([choice.sha256 for choice in dialog.choices], [support_sha])
+                    dialog.selector.current(0)
+                    dialog.selector.event_generate("<<ComboboxSelected>>")
+                    self.assertIn("迷雾 基础→关闭", dialog.effect.get())
+                    self.assertEqual(receiver._draft_selection(), initial)
+                else:
+                    self.assertIn("studio.core 版本 2", dialog.effect.get())
+                    root.after(60, lambda: inspect(True))
+                dialog.ok()
+            except Exception as exc:
+                errors.append(exc)
+                dialog.cancel()
+
+        with patch("composer_ui.subprocess.Popen") as launch:
+            root.after(60, lambda: inspect(False))
+            receiver.apply_mod_button.invoke()
+            if errors:
+                raise errors[0]
+            self.assertEqual(receiver._draft_selection(), {**initial, "fog": None})
+            self.assertEqual(support.read_bytes(), original)
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            self.assertFalse(self.child.exists())
+            launch.assert_not_called()
+
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog, terrain = inspect(self.parent)
         self.assertEqual(value, json.loads(self.original))

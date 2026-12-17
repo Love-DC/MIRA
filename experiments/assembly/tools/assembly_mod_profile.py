@@ -9,7 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from mods import profile
-from mods.import_package import import_package
+from mods.import_package import import_package, verify_package
 from mods.library_profiles import plan_library, private_library
 from tools.mod_creator import archive, validate
 if __package__:
@@ -112,7 +112,8 @@ def _selection_values(manifest: dict) -> dict:
     return values
 
 
-def export_assembly_mod(destination: Path, mod_id: str, version: int, selection: dict) -> dict:
+def export_assembly_mod(destination: Path, mod_id: str, version: int, selection: dict, *,
+                        support_zip: Path | None = None, expected_support: ImportedChoice | None = None) -> dict:
     """Package only the explicitly selected, bundled Assembly switches."""
     destination = Path(destination)
     if destination.suffix.lower() != ".zip" or destination.name.lower().endswith(".mira-assembly.zip"):
@@ -121,8 +122,15 @@ def export_assembly_mod(destination: Path, mod_id: str, version: int, selection:
     catalog = compose_demo.DEMO / "components.json"
     compose_demo._check(catalog.parent, compose_demo._providers(catalog),
                         {**compose_demo.new_selection(), **choices})
+    profile.need(expected_support is None or support_zip is not None, "没有选择支持 ZIP")
+    requires = {}
+    if support_zip is not None:
+        support = verify_support_zip(support_zip)
+        profile.need(expected_support is None or support == expected_support,
+                     "所选支持 ZIP 在预览后已变化，请重新选择")
+        requires[support.mod_id] = support.version
     manifest = {"schema": 1, "id": mod_id, "version": version, "provider": "content",
-                "default_enabled": False, "requires": {}, "assembly_selection": choices}
+                "default_enabled": False, "requires": requires, "assembly_selection": choices}
     with TemporaryDirectory(prefix="mira-mod-export-") as scratch:
         source = Path(scratch) / "mod.json"
         source.write_text(json.dumps(manifest), encoding="utf-8")
@@ -166,6 +174,17 @@ _SUPPORT_ZIP_FIELDS = {"schema", "id", "version", "provider", "default_enabled",
                        "requires", "work_time_factor"}
 
 
+def _require_simple_support(data):
+    profile.need(_is_support(data) and set(data) <= _SUPPORT_ZIP_FIELDS,
+                 "依赖 ZIP 仅接受简单 data 清单，不支持嵌套依赖、组装选项、植物或配方")
+
+
+def verify_support_zip(package: Path) -> ImportedChoice:
+    """Identify an explicit leaf support ZIP without touching any library."""
+    record = verify_package(_local_mod_zip(package), require_content=_require_simple_support)
+    return ImportedChoice(record["id"], record["version"], record["sha256"])
+
+
 def import_support_zip(package: Path, library: Path, main: ImportedChoice) -> ImportedChoice:
     """Import only a verified main MOD's single, leaf, data-only dependency."""
     package = _local_mod_zip(package)
@@ -178,8 +197,7 @@ def import_support_zip(package: Path, library: Path, main: ImportedChoice) -> Im
         profile.need(_required_support(library, main) == needed, "主 MOD 的依赖已变化")
         profile.need((data["id"], data["version"]) == needed,
                      f"依赖 ZIP 必须为 {needed[0]} 版本 {needed[1]}")
-        profile.need(_is_support(data) and set(data) <= _SUPPORT_ZIP_FIELDS,
-                     "依赖 ZIP 仅接受简单 data 清单，不支持嵌套依赖、组装选项、植物或配方")
+        _require_simple_support(data)
 
     record = import_package(package, library, require_content=require_support)
     return ImportedChoice(record["id"], record["version"], record["sha256"])
