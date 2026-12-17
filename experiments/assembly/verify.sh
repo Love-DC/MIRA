@@ -10,7 +10,6 @@ export XDG_DATA_HOME="$profile" MIRA_ASSEMBLY_EVIDENCE_DIR="$evidence"
 printf 'Evidence: %s\n' "$evidence"
 for stage in play restart; do
   args=("--mira-smoke-$stage")
-  if [[ "$stage" == restart && "${MIRA_ASSEMBLY_DEFAULT_ONLY:-0}" != 1 ]]; then args+=(--alternate); fi
   timeout 55 "$godot_bin" --path "$PWD" --rendering-method gl_compatibility --audio-driver Dummy \
     --resolution 960x660 --script res://verify.gd -- "${args[@]}" 2>&1 | tee "$evidence/$stage.log"
 done
