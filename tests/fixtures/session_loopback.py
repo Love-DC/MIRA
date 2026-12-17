@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import re
+from secrets import compare_digest
 import socket
 from socketserver import StreamRequestHandler, ThreadingTCPServer
 from threading import Condition
@@ -31,9 +32,10 @@ def send_message(writer, message):
 class BoardServer(ThreadingTCPServer):
     daemon_threads = True
 
-    def __init__(self, identity, mark):
+    def __init__(self, identity, mark, result_file=None):
         self.identity = identity
         self.mark = mark
+        self.result_file = result_file
         self.board = {}
         self.changed = Condition()
         super().__init__((LOOPBACK, 0), BoardHandler)
@@ -51,6 +53,15 @@ class BoardHandler(StreamRequestHandler):
             if hello.get("profile") != server.identity["profile"]:
                 send_message(self.wfile, {"error": "profile_mismatch"})
                 return
+            expected_invite = server.identity.get("invite")
+            provided_invite = hello.get("invite")
+            if expected_invite is not None and (
+                not isinstance(provided_invite, str)
+                or not provided_invite.isascii()
+                or not compare_digest(provided_invite, expected_invite)
+            ):
+                send_message(self.wfile, {"error": "invite_required"})
+                return
             send_message(self.wfile, {"joined": True})
             move = read_message(self.rfile).get("place")
             if not isinstance(move, str) or move not in CELLS:
@@ -58,7 +69,11 @@ class BoardHandler(StreamRequestHandler):
             with server.changed:
                 if move in server.board:
                     raise ValueError("cell already occupied")
-                server.board[move] = server.mark
+                updated = server.board | {move: server.mark}
+                if set(updated) == CELLS and server.result_file is not None:
+                    with server.result_file.open("x", encoding="ascii") as result_file:
+                        result_file.write(json.dumps({"board": updated}, sort_keys=True) + "\n")
+                server.board = updated
                 server.changed.notify_all()
                 ready = server.changed.wait_for(
                     lambda: set(server.board) == CELLS, timeout=TIMEOUT
@@ -110,12 +125,14 @@ def main():
     modes = parser.add_subparsers(dest="mode", required=True)
     host = modes.add_parser("host")
     host.add_argument("--ready", required=True, type=Path)
+    host.add_argument("--result-file", type=Path, help="write this completed board to a fresh test result file")
     client = modes.add_parser("join")
     client.add_argument("--port", required=True, type=int)
     client.add_argument("--place", required=True, choices=sorted(CELLS))
     for mode in (host, client):
         mode.add_argument("--build", required=True)
         mode.add_argument("--profile", type=Path, required=True)
+        mode.add_argument("--invite-file", type=Path, help="local file containing a disposable 32-hex token")
     args = parser.parse_args()
     if not re.fullmatch("[a-zA-Z0-9._-]{1,64}", args.build):
         parser.error("expected a build identifier")
@@ -124,9 +141,18 @@ def main():
     except (OSError, ValueError) as exc:
         parser.error(f"invalid local profile: {exc}")
     identity = {"build": args.build, "profile": digest}
+    if args.invite_file is not None:
+        try:
+            with args.invite_file.open("rb") as invite_file:
+                token = invite_file.read(34)
+            if not re.fullmatch(b"[a-f0-9]{32}\n?", token):
+                raise ValueError("expected a 32-hex invitation")
+        except (OSError, ValueError) as exc:
+            parser.error(f"invalid local invitation: {exc}")
+        identity["invite"] = token.rstrip(b"\n").decode("ascii")
     if args.mode == "join":
         return join(args.port, identity, args.place)
-    with BoardServer(identity, mark) as server:
+    with BoardServer(identity, mark, args.result_file) as server:
         # The caller owns a disposable directory; publish the bound port only
         # after listening. Atomic rename keeps a polling client from reading it halfway.
         pending = args.ready.with_suffix(".pending")
