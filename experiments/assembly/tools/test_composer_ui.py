@@ -148,6 +148,62 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(process.call_args.args[0],
                              [str(player), "--", "--composition", str(self.child)])
 
+    def test_open_existing_plays_original_without_rewriting_then_edits_require_save(self):
+        bundle, player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        original = {**json.loads(self.original), "routes": "external", "fog": None}
+        self.child.write_text(json.dumps(original), encoding="utf-8")
+        before = self.child.read_bytes()
+        fork = self.child.with_name("new fork.json")
+        self.assertIn("默认模板", ui.parent_label.get())
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        with patch("composer_ui.subprocess.Popen") as process:
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(self.child)):
+                ui.open_button.invoke()
+            process.assert_not_called()
+            self.assertIn("已有组合", ui.parent_label.get())
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            ui.play_button.invoke()
+            self.assertEqual(process.call_args.args[0],
+                             [str(player), "--", "--composition", str(self.child)])
+            self.assertEqual(before, self.child.read_bytes())
+            process.return_value.poll.return_value = 0
+            ui.fog.set("simple_fog")
+            ui.fog.event_generate("<<ComboboxSelected>>")
+            root.update()
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+            self.assertIn("改动未保存", ui.status.get())
+            ui.play_button.invoke()
+            process.assert_called_once()
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(fork)):
+                ui.save_button.invoke()
+            ui.play_button.invoke()
+            self.assertEqual(process.call_count, 2)
+            self.assertEqual(process.call_args.args[0][-1], str(fork))
+            self.assertEqual(json.loads(fork.read_bytes()), {**original, "fog": "simple_fog"})
+            self.assertEqual(before, self.child.read_bytes())
+
+    def test_failed_reopen_or_externally_changed_original_does_not_start(self):
+        bundle, _ = self.make_paired_player()
+        _, ui = self.make_window(paired_root=bundle)
+        self.child.write_bytes(self.original)
+        with patch("composer_ui.subprocess.Popen") as process:
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(self.child)):
+                ui.open_button.invoke()
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            self.child.write_text(json.dumps({**json.loads(self.original), "fog": None}),
+                                  encoding="utf-8")
+            ui.play_button.invoke()
+            process.assert_not_called()
+            self.assertIn("组合有变化", ui.status.get())
+            with patch("tkinter.filedialog.askopenfilename",
+                       return_value=str(self.child.with_name("missing.json"))):
+                ui.open_button.invoke()
+            self.assertIn("未打开组合", ui.status.get())
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+            ui.play_button.invoke()
+            process.assert_not_called()
+
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)
         self.assertTrue(ui.play_button.instate(["disabled"]))

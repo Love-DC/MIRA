@@ -4,7 +4,10 @@ This is a portable authoring tool for the shipped Assembly Field catalogue, not
 an installer or a new MIRA Launcher. The recipient does not need Python.
 Unpack the whole `MIRA-Composer` directory and open `MIRA-Composer.exe`. Use
 **另存为新组合…** to save JSON outside the package, then click **试玩已保存组合**
-to open the same-build bundled player. Saving itself never starts a game.
+to open the same-build bundled player. You can also use **打开已有组合…**, select
+an existing JSON and play it without making a copy. Changes to a loaded
+combination must be saved as a new file before play. Opening or saving never
+starts a game and does not rewrite the original.
 The Windows package requires neither a Godot editor install nor terminal commands.
 It will not search for or execute another game binary.
 

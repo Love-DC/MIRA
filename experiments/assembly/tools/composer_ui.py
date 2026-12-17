@@ -88,11 +88,14 @@ class Composer(ttk.Frame):
         self.preview = tk.StringVar()
         self.status = tk.StringVar()
 
-        ttk.Label(self, text="创建一个新的组合", font="TkHeadingFont").grid(
+        ttk.Label(self, text="打开或创建组合", font="TkHeadingFont").grid(
             row=0, columnspan=2, sticky="w")
-        ttk.Label(self, text="只改变寻路和迷雾，其他组件继承父组合。").grid(
+        instructions = ("可以直接试玩已保存的组合；改动请另存，不会覆盖原件。"
+                        if self.preview_configured else "可以打开已有组合；改动请另存，不会覆盖原件。")
+        ttk.Label(self, text=instructions).grid(
             row=1, columnspan=2, sticky="w", pady=(4, 12))
-        ttk.Button(self, text="选择父组合…", command=self._open).grid(row=2, sticky="w")
+        self.open_button = ttk.Button(self, text="打开已有组合…", command=self._open)
+        self.open_button.grid(row=2, sticky="w")
         ttk.Label(self, textvariable=self.parent_label, wraplength=430).grid(
             row=2, column=1, sticky="w", padx=(10, 0))
 
@@ -128,19 +131,21 @@ class Composer(ttk.Frame):
         self._load(parent)
 
     def _open(self):
-        path = filedialog.askopenfilename(parent=self, title="选择父组合",
+        path = filedialog.askopenfilename(parent=self, title="打开已保存的组合",
                                           filetypes=[("组合 JSON", "*.json")])
         if path:
-            self._load(Path(path))
+            self._load(Path(path).absolute(), opened=True)
 
-    def _load(self, path):
+    def _load(self, path, *, opened=False):
+        if opened:
+            self._clear_play_selection()
         try:
             value, routes, fog = inspect(path)
         except (OSError, ValueError) as exc:
-            self.status.set(f"未加载父组合：{exc}")
+            self.status.set(f"未打开组合：{exc}")
             return
         self.parent_path, self.parent_value = path, value
-        self.parent_label.set(path.name)
+        self.parent_label.set(f"{'已有组合' if opened else '默认模板'} · {path.name}")
         self.routes.configure(values=routes)
         self.fog.configure(values=fog)
         self.routes.set(value["routes"])
@@ -148,10 +153,22 @@ class Composer(ttk.Frame):
         self._preview()
         self.status.set("")
         self.save_button.state(["!disabled"])
+        if opened:
+            if self.preview_configured:
+                self.saved_preview = (path, value)
+                self.play_button.state(["!disabled"])
+                self.status.set("已打开原件，可以直接试玩，或修改后另存。")
+            else:
+                self.status.set("已打开原件。改动后请另存，原件不会修改。")
 
-    def _preview(self, _event=None):
+    def _clear_play_selection(self):
         self.saved_preview = None
         self.play_button.state(["disabled"])
+
+    def _preview(self, _event=None):
+        self._clear_play_selection()
+        if _event is not None:
+            self.status.set("改动未保存。另存为新组合，原件不会修改。")
         value = self.parent_value
         if value is not None:
             self.preview.set(
