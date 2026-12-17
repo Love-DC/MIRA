@@ -49,5 +49,6 @@ class FixtureInstallUi(unittest.TestCase):
             frame.after.call_args.args[1]()
             store.uninstall.assert_called_once_with()
             self.assertEqual(ask.call_count, 2)
+            self.assertEqual(ask.call_args.kwargs["default"], "no")
             self.assertIn("当前：未安装；可回退：无", status.set.call_args.args[0])
             self.assertIn("保留测试存档", status.set.call_args.args[0])

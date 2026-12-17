@@ -76,7 +76,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
         if action == "uninstall" and not messagebox.askyesno(
             "卸载测试应用",
             "移除已安装的 Platform Check 版本？此操作会保留测试存档，不影响 MIRA 或其他游戏。",
-            parent=frame,
+            default=messagebox.NO, parent=frame,
         ):
             return
         busy = True
