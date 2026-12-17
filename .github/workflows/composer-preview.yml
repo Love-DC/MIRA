@@ -5,6 +5,7 @@ on:
     paths:
       - 'experiments/assembly/**'
       - '.github/workflows/composer-preview.yml'
+      - '!experiments/assembly/tools/adapter_candidate/README.md'
   push:
     branches: [main]
     paths:

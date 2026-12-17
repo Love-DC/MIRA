@@ -2,6 +2,9 @@ name: MIRA preview builds (not published)
 on:
   workflow_dispatch:
   pull_request:
+    paths-ignore:
+      - 'docs/assembly-external-author-fixture.md'
+      - 'experiments/assembly/tools/adapter_candidate/README.md'
   push:
     branches: [main]
 permissions:
