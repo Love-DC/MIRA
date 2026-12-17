@@ -14,14 +14,9 @@ from tools.mod_creator import canonical, validate
 MAX_ZIP = 2 * profile.MAX + 4096
 
 
-def import_package(package: Path, library: Path, *, require_content=None):
-    """Return the verified descriptor. Optional game validation runs before publication."""
-    package, library = Path(package), Path(library)
+def _verified_archive(package: Path, temp: Path, require_content):
+    """Validate one untrusted archive into a caller-owned scratch directory."""
     profile.need(stat.S_ISREG(package.lstat().st_mode), "需要普通 ZIP 文件")
-    profile.need(stat.S_ISDIR(library.lstat().st_mode), "本地库必须是真实目录")
-    if os.name == "posix":
-        attrs = library.stat()
-        profile.need(attrs.st_uid == os.geteuid() and not attrs.st_mode & 0o077, "本地库必须私有")
     with package.open("rb") as stream:
         data = stream.read(MAX_ZIP + 1)
     profile.need(len(data) <= MAX_ZIP, "MOD 包过大")
@@ -34,34 +29,51 @@ def import_package(package: Path, library: Path, *, require_content=None):
                          and stat.S_IFMT(m.external_attr >> 16) == stat.S_IFREG,
                          "只接受普通、未压缩、未加密的小型清单")
         profile.need("catalog.json" in archive.namelist(), "缺少目录清单")
-        with TemporaryDirectory(prefix=".mod-import-", dir=library) as folder:
-            temp = Path(folder)
-            cat = temp / "catalog.json"
-            cat.write_bytes(archive.read("catalog.json"))
-            catalog, _ = profile.read(cat)
-            profile.fields(catalog, "schema modules", "catalog")
-            modules = catalog["modules"]
-            profile.need(isinstance(modules, list) and len(modules) == 1, "需要单个 MOD")
-            spec = modules[0]
-            profile.fields(spec, "id version sha256 requires conflicts", "module")
-            name = spec["id"]
-            profile.need(profile.identity(name) and set(archive.namelist()) == {"catalog.json", name + ".json"},
-                         "MOD 包文件名与目录不匹配")
-            manifest = temp / "manifest.json"
-            original = archive.read(name + ".json")
-            manifest.write_bytes(original)
-            payload, verified = validate(manifest)
-            profile.need(original == payload and cat.read_bytes() == canonical({"schema": 1, "modules": [verified]}),
-                         "清单内容与规范化目录或摘要不一致")
-            if require_content is not None:
-                require_content(json.loads(payload))
-            destination = library / (verified["sha256"] + ".json")
-            try:
-                os.link(manifest, destination)
-            except FileExistsError:
-                existing, digest = profile.read(destination)
-                profile.need(digest == verified["sha256"] and canonical(existing) == payload, "本地库摘要不匹配")
-            return verified
+        cat = temp / "catalog.json"
+        cat.write_bytes(archive.read("catalog.json"))
+        catalog, _ = profile.read(cat)
+        profile.fields(catalog, "schema modules", "catalog")
+        modules = catalog["modules"]
+        profile.need(isinstance(modules, list) and len(modules) == 1, "需要单个 MOD")
+        spec = modules[0]
+        profile.fields(spec, "id version sha256 requires conflicts", "module")
+        name = spec["id"]
+        profile.need(profile.identity(name) and set(archive.namelist()) == {"catalog.json", name + ".json"},
+                     "MOD 包文件名与目录不匹配")
+        manifest = temp / "manifest.json"
+        original = archive.read(name + ".json")
+        manifest.write_bytes(original)
+        payload, verified = validate(manifest)
+        profile.need(original == payload and cat.read_bytes() == canonical({"schema": 1, "modules": [verified]}),
+                     "清单内容与规范化目录或摘要不一致")
+        if require_content is not None:
+            require_content(json.loads(payload))
+        return manifest, payload, verified
+
+
+def verify_package(package: Path, *, require_content=None):
+    """Return a validated descriptor without importing, enabling or moving the ZIP."""
+    with TemporaryDirectory(prefix="mira-mod-inspect-") as folder:
+        _, _, verified = _verified_archive(Path(package), Path(folder), require_content)
+        return verified
+
+
+def import_package(package: Path, library: Path, *, require_content=None):
+    """Return the verified descriptor. Optional game validation runs before publication."""
+    package, library = Path(package), Path(library)
+    profile.need(stat.S_ISDIR(library.lstat().st_mode), "本地库必须是真实目录")
+    if os.name == "posix":
+        attrs = library.stat()
+        profile.need(attrs.st_uid == os.geteuid() and not attrs.st_mode & 0o077, "本地库必须私有")
+    with TemporaryDirectory(prefix=".mod-import-", dir=library) as folder:
+        manifest, payload, verified = _verified_archive(package, Path(folder), require_content)
+        destination = library / (verified["sha256"] + ".json")
+        try:
+            os.link(manifest, destination)
+        except FileExistsError:
+            existing, digest = profile.read(destination)
+            profile.need(digest == verified["sha256"] and canonical(existing) == payload, "本地库摘要不匹配")
+    return verified
 
 
 def main():

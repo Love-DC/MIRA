@@ -435,6 +435,10 @@ class Composer(ttk.Frame):
             self.export_mod_button = ttk.Button(export_actions, text="导出数据 MOD ZIP…", name="export_data_mod",
                                                 command=self._export_mod)
             self.export_mod_button.pack(side="left")
+            self.export_support_mod_button = ttk.Button(
+                export_actions, text="导出含依赖的 MOD…", command=lambda: self._export_mod(choose_support=True),
+            )
+            self.export_support_mod_button.pack(side="left", padx=(8, 0))
             self.copy_mod_path_button = ttk.Button(
                 export_actions, text="复制 MOD ZIP 路径", command=self._copy_mod_export_path,
             )
@@ -943,7 +947,7 @@ class Composer(ttk.Frame):
         else:
             self.status.set(f"作品包已另存：{destination.name}。请重新打开它。")
 
-    def _export_mod(self):
+    def _export_mod(self, *, choose_support=False):
         self._forget_mod_export()
         if self.parent_value is None:
             return
@@ -966,10 +970,31 @@ class Composer(ttk.Frame):
             for key, value in delta.items()
         )
         title = "导出数据 MOD ZIP"
+        support_path = support = None
+        extra = ""
+        if choose_support:
+            selected = filedialog.askopenfilename(
+                parent=self, title="选择已有的简单数据支持 ZIP",
+                filetypes=[("MOD ZIP", "*.zip")],
+            )
+            if not selected:
+                self.status.set("已取消导出，未写入 ZIP。")
+                return
+            support_path = Path(selected).absolute()
+            try:
+                support = self._mod_adapter().verify_support_zip(support_path)
+            except BadZipFile:
+                self.status.set("未导出：支持文件不是可读取的 ZIP，或已损坏。")
+                return
+            except (OSError, ValueError, RuntimeError, KeyError) as error:
+                self.status.set(f"未导出：{error}")
+                return
+            extra = (f"需要 {support.mod_id} 版本 {support.version}（不锁指纹，不代表签名）。\n"
+                     "请一起发送这份原支持 ZIP；不会导入或启用它。\n")
         mod_id = simpledialog.askstring(
             title, f"相对打开或新建的组合，只导出：{summary}。\n"
                    "无需先保存；地图、任务和姓名请用作品包分享。\n"
-                   "请输入 MOD ID（如 studio.my_rules）：",
+                   + extra + "请输入 MOD ID（如 studio.my_rules）：",
             parent=self,
         )
         if mod_id is None:
@@ -989,13 +1014,17 @@ class Composer(ttk.Frame):
             return
         destination = Path(path).absolute()
         try:
-            self._mod_adapter().export_assembly_mod(destination, mod_id.strip(), version, delta)
+            arguments = {"support_zip": support_path, "expected_support": support} if support is not None else {}
+            self._mod_adapter().export_assembly_mod(destination, mod_id.strip(), version, delta, **arguments)
         except FileExistsError:
             self.status.set("文件已存在，未覆盖。请换一个文件名。")
-        except (OSError, ValueError) as exc:
+        except (BadZipFile, OSError, ValueError, RuntimeError) as exc:
             self.status.set(f"未导出：{exc}")
         else:
-            self.status.set(f"已导出数据 MOD：{destination.name}。未保存组合、未启用或发布。")
+            message = f"已导出数据 MOD：{destination.name}。未保存组合、未启用或发布。"
+            if support is not None:
+                message += f" 请一并发送原支持 ZIP：{support_path.name}。"
+            self.status.set(message)
             try:
                 self.last_mod_export = (destination, self._mod_export_stamp(destination))
             except OSError:
