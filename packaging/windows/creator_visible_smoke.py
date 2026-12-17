@@ -64,9 +64,13 @@ def process_path(handle):
 
 
 def button_offset(root, widget):
-    root.update_idletasks()
-    if widget.winfo_width() <= 1:
-        raise RuntimeError("Button is not mapped in source layout")
+    def mapped():
+        # Geometry changes are delivered by the Windows message queue, not
+        # necessarily through Tk's idle-only geometry pass.
+        root.update()
+        return widget.winfo_ismapped() and widget.winfo_width() > 1
+
+    wait_for(mapped, "source layout button " + widget.winfo_name(), timeout=4)
     return (widget.winfo_rootx() - root.winfo_rootx() + widget.winfo_width() // 2,
             widget.winfo_rooty() - root.winfo_rooty() + widget.winfo_height() // 2)
 
