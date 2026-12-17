@@ -28,6 +28,28 @@ def run(argv):
         print("Bundled Platform Check A/B pins verified")
         return
     options = {}
+    if frozen_root is not None:
+        from desktop.bundled_creator import _verified as verified_creator, creator_action
+        try:
+            from mira_companion_pin import FILES
+        except ModuleNotFoundError:
+            FILES = {}
+        if argv == ["--check-bundled-creator"]:
+            if not FILES:
+                if (root / "creator").exists():
+                    raise SystemExit("Unpaired files present in standard launcher")
+                print("creator=absent")
+                return
+            try:
+                verified_creator(root, FILES)
+            except (OSError, ValueError):
+                raise SystemExit("Installed bundled creator is missing or changed")
+            print("creator=verified")
+            return
+        if FILES:
+            action = creator_action(root, FILES)
+            if action is not None:
+                options["open_creator"] = action
     if frozen_root is not None and fixture is None:
         options["default_fixture_unavailable"] = True
     main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture, **options)

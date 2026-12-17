@@ -1,8 +1,15 @@
+#ifdef MiraWithCreator
+  #define MiraPreviewName "MIRA Preview with Creator"
+#else
+  #define MiraPreviewName "MIRA Preview"
+#endif
+
 [Setup]
-AppName=MIRA Preview
+AppId={#MiraPreviewName}
+AppName={#MiraPreviewName}
 AppVersion=0.1.0
-DefaultDirName={localappdata}\Programs\MIRA Preview
-DefaultGroupName=MIRA Preview
+DefaultDirName={localappdata}\Programs\{#MiraPreviewName}
+DefaultGroupName={#MiraPreviewName}
 OutputDir=output
 OutputBaseFilename=FrontierHub-Preview-Windows-x64
 PrivilegesRequired=lowest
@@ -17,4 +24,4 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "..\..\dist\FrontierHub\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\MIRA Preview"; Filename: "{app}\FrontierHub.exe"
+Name: "{group}\{#MiraPreviewName}"; Filename: "{app}\FrontierHub.exe"

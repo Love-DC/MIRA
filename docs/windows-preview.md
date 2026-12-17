@@ -47,3 +47,14 @@ Python、Go、Godot 或游戏。
 **诊断**：从开始菜单打开「MIRA Preview」或双击 `FrontierHub.exe` 进入界面。
 需查看 JSON 安装状态时，在终端中运行同一安装目录下的 `FrontierHub-CLI.exe --fixture-status`；
 诊断程序保留终端输出，不是日常入口。
+
+
+## 可选创作预览
+
+常规安装器不包含创作器。选择 Actions 的 `with_creator` 构建选项才会打出
+`mira-windows-with-creator-test-only`。安装向导显示 **MIRA Preview with Creator**，默认安装路径与常规预览分开。此预览把同一提交中的创作器和
+Assembly Field 播放器放入同一安装器，不额外下载游戏、不会让任何游戏条目可安装，
+也不接入 UF。安装后，在应用库点击「创作并试玩」；创作器内另存一份本地组合，
+再单独点击「试玩已保存组合」。关闭试玩窗口不会退出 MIRA。
+缺少随安装器提供的创作器时，没有该入口。文件改动后，入口拒绝启动并提示重装，
+不能通过指定另一个 EXE 绕过。该安装器仍是未签名预览；不要绕过 Windows 提示。

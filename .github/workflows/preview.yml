@@ -1,7 +1,13 @@
 name: MIRA preview builds (not published)
 on:
   workflow_dispatch:
+    inputs:
+      with_creator:
+        description: 'Build the optional preview including Assembly Creator'
+        type: boolean
+        default: false
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'docs/assembly-external-author-fixture.md'
       - 'experiments/assembly/tools/adapter_candidate/README.md'
@@ -48,6 +54,8 @@ jobs:
           if-no-files-found: error
   windows-preview:
     needs: checks
+    env:
+      MIRA_PACK_CREATOR: ${{ (inputs.with_creator || contains(github.event.pull_request.labels.*.name, 'windows-with-creator')) && '1' || '0' }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -102,6 +110,13 @@ jobs:
         env:
           MIRA_TEST_TK: '1'
         run: python -m unittest discover -s tests -p test_preview_detail_tk.py -k missing_bundle -v
+      - name: Build optional same-checkout Assembly Creator and player
+        if: env.MIRA_PACK_CREATOR == '1'
+        shell: pwsh
+        run: |
+          ./experiments/assembly/tools/export-paired-player.ps1
+          python -m PyInstaller --noconfirm --clean experiments/assembly/tools/composer.spec
+          if ($LASTEXITCODE -ne 0) { throw 'Optional Assembly Creator failed to build' }
       - name: Create offline launcher distribution
         shell: pwsh
         run: |
@@ -124,7 +139,9 @@ jobs:
           if ($iscc) { $exe = $iscc.Source }
           else { $exe = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
           if (-not (Test-Path $exe)) { throw 'Inno Setup 6 is missing from this runner' }
-          & $exe packaging/windows/FrontierHub.iss
+          $installerFlags = @()
+          if ($env:MIRA_PACK_CREATOR -eq '1') { $installerFlags += '/DMiraWithCreator=1' }
+          & $exe @installerFlags packaging/windows/FrontierHub.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
       - name: Reject actual unsigned preview in the native Authenticode guard
         shell: pwsh
@@ -156,7 +173,8 @@ jobs:
           $setup = (Resolve-Path packaging/windows/output/FrontierHub-Preview-Windows-x64.exe).Path
           $group = "MIRA Preview Smoke " + [guid]::NewGuid().ToString('N')
           $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
-          $shortcut = Join-Path (Join-Path $programs $group) 'MIRA Preview.lnk'
+          $shortcutName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview with Creator.lnk' } else { 'MIRA Preview.lnk' }
+          $shortcut = Join-Path (Join-Path $programs $group) $shortcutName
           function Install-Preview([string]$log) {
             $start = Start-Process -FilePath $setup -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL',
@@ -171,18 +189,38 @@ jobs:
             'Start menu shortcut points to the GUI executable without arguments' |
               Tee-Object -FilePath (Join-Path $work 'shortcut.log') -Append
           }
+          $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          $appName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview with Creator' } else { 'MIRA Preview' }
+          $otherName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview' } else { 'MIRA Preview with Creator' }
+          $appKey = Join-Path $uninstallRoot ($appName + '_is1')
+          $otherKey = Join-Path $uninstallRoot ($otherName + '_is1')
+          $otherBefore = Get-ItemProperty -LiteralPath $otherKey -Name DisplayName, UninstallString -ErrorAction SilentlyContinue | ConvertTo-Json -Compress
           Install-Preview 'setup.log'
+          $entry = Get-ItemProperty -LiteralPath $appKey
+          $otherAfter = Get-ItemProperty -LiteralPath $otherKey -Name DisplayName, UninstallString -ErrorAction SilentlyContinue | ConvertTo-Json -Compress
+          if ($entry.DisplayName -notlike ($appName + ' *') -or $entry.InstallLocation.TrimEnd('\') -ine $installed -or $otherBefore -cne $otherAfter) {
+            throw 'Unexpected preview install identity or modification of other preview'
+          }
+          'MIRA_GUI installer_identity=distinct' | Tee-Object -FilePath (Join-Path $work 'creator-identity.log')
           $launcher = Join-Path $installed "FrontierHub.exe"
           $cli = Join-Path $installed "FrontierHub-CLI.exe"
           python packaging/windows/verify_preview_subsystems.py $installed | Tee-Object -FilePath (Join-Path $work 'subsystems.log')
           if ($LASTEXITCODE -ne 0) { throw 'Invalid installed Windows entry point subsystems' }
           & $cli --check-bundled-fixtures | Tee-Object -FilePath (Join-Path $work 'bundle.log')
           if ($LASTEXITCODE -ne 0) { throw 'Installed preview fixtures failed verification' }
+          $paired = & $cli --check-bundled-creator
+          $expectedPair = if ($env:MIRA_PACK_CREATOR -eq '1') { 'creator=verified' } else { 'creator=absent' }
+          if ($LASTEXITCODE -ne 0 -or $paired -cne $expectedPair) { throw 'Installed creator boundary check failed' }
           $output = & $cli --headless
           if ($LASTEXITCODE -ne 0) { throw "Installed preview did not start" }
           $apps = $output | ConvertFrom-Json
           if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw "Unexpected installed preview state" }
           $output | Set-Content (Join-Path $work 'launch.json') -Encoding UTF8
+          if ($env:MIRA_PACK_CREATOR -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
+            $env:PYTHONPATH = $PWD.Path
+            python packaging/windows/creator_visible_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-visible.log')
+            if ($LASTEXITCODE -ne 0) { throw 'Installed visible creator/player proof failed' }
+          }
           $profile = Join-Path $work 'isolated-appdata'
           $userData = $env:LOCALAPPDATA
           $fixture = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
@@ -248,7 +286,7 @@ jobs:
             ${{ runner.temp }}/frontier-win-fixture-*/fixture-store.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
-        with: {name: frontier-hub-windows-preview-test-only, path: packaging/windows/output/*.exe, if-no-files-found: error}
+        with: {name: "${{ env.MIRA_PACK_CREATOR == '1' && 'mira-windows-with-creator-test-only' || 'frontier-hub-windows-preview-test-only' }}", path: packaging/windows/output/*.exe, if-no-files-found: error}
   android-preview:
     runs-on: ubuntu-latest
     steps:
