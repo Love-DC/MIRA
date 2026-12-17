@@ -72,8 +72,7 @@ def save_new_selection(destination, value, catalog=CATALOG, *, names=()):
     return None
 
 
-def preview_args(engine, selection, expected, *, paired_root=None):
-    """Only the explicitly configured engine, bundled project and saved JSON."""
+def _preview_engine(engine, paired_root):
     if paired_root is not None:
         engine = paired_root / "assembly-player" / "MIRA-Assembly.exe"
         if engine.resolve() != engine:
@@ -83,11 +82,17 @@ def preview_args(engine, selection, expected, *, paired_root=None):
     if engine is None:
         raise ValueError("未配置可信的本地 Godot。")
     engine = Path(engine)
-    selection = Path(selection)
     if (not engine.is_absolute() or engine.as_posix().startswith("//") or not engine.is_file()
             or (os.name == "nt" and engine.suffix.lower() != ".exe")
             or (os.name != "nt" and not os.access(engine, os.X_OK))):
         raise ValueError("Godot 必须是可信的本地可执行文件，且使用绝对路径。")
+    return engine
+
+
+def preview_args(engine, selection, expected, *, paired_root=None):
+    """Only the explicitly configured engine, bundled project and saved JSON."""
+    engine = _preview_engine(engine, paired_root)
+    selection = Path(selection)
     if (not selection.is_absolute() or selection.as_posix().startswith("//")
             or selection.suffix.lower() != ".json" or selection.is_symlink() or not selection.is_file()):
         raise ValueError("请选择已保存的本地组合 JSON。")
@@ -212,6 +217,9 @@ class Composer(ttk.Frame):
         self.play_button.state(["disabled"])
         if preview_available:
             self.play_button.pack(side="right")
+        self.sample_button = ttk.Button(actions, text="先试玩示例", command=self._play_sample)
+        if self.paired_root is not None:
+            self.sample_button.pack(side="right", padx=(0, 8))
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
         elif self.paired_root is not None:
@@ -244,8 +252,11 @@ class Composer(ttk.Frame):
             self.status.set(f"无法新建组合：{exc}")
             return
         self._show_selection(selection, None, "新组合 · 无父文件")
-        self.status.set("选好组件后保存，再点击试玩。"
-                        if self.preview_configured else "选好组件后保存为新文件。")
+        if self.paired_root is not None:
+            self.status.set("可先试玩双闸水道示例，不需要保存。要试玩自己的组合，请先保存。")
+        else:
+            self.status.set("选好组件后保存，再点击试玩。"
+                            if self.preview_configured else "选好组件后保存为新文件。")
 
     def _open(self):
         path = filedialog.askopenfilename(
@@ -477,22 +488,39 @@ class Composer(ttk.Frame):
         else:
             self.status.set(f"已生成作品包：{package.name}。只需分享这一个文件。")
 
-    def _play(self):
-        if not self.preview_configured or self.saved_preview is None:
-            return
+    def _preview_running(self):
         if self.preview_process is not None and self.preview_process.poll() is None:
-            self.status.set("试玩已在运行。关闭该窗口后再启动另一个组合。")
+            self.status.set("试玩已在运行。关闭该窗口后再开始另一次试玩。")
+            return True
+        return False
+
+    def _start_preview(self, args, selection=None):
+        self.preview_process = subprocess.Popen(
+            args, cwd=Path(args[0]).parent if self.paired_root else compose.DEMO, shell=False,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self._preview_import_path = selection
+
+    def _play_sample(self):
+        if self.paired_root is None or self._preview_running():
+            return
+        try:
+            engine = _preview_engine(None, self.paired_root)
+            self._start_preview([str(engine), "--", "--sample"])
+        except (OSError, ValueError) as exc:
+            self.status.set(f"未启动示例：{exc}")
+        else:
+            self.status.set("已请求试玩双闸水道示例。示例不保存进度，也不改变当前组合。")
+
+    def _play(self):
+        if not self.preview_configured or self.saved_preview is None or self._preview_running():
             return
         try:
             current_names, _invalid = load_display_names(self.saved_preview[0])
             if current_names != self.saved_names:
                 raise ValueError("姓名附件已变化，请重新打开或另存后再试玩。")
             args = preview_args(self.godot, *self.saved_preview, paired_root=self.paired_root)
-            self.preview_process = subprocess.Popen(
-                args, cwd=Path(args[0]).parent if self.paired_root else compose.DEMO, shell=False,
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            self._preview_import_path = self.saved_preview[0]
+            self._start_preview(args, self.saved_preview[0])
         except (OSError, ValueError) as exc:
             self.status.set(f"未启动试玩：{exc}")
         else:

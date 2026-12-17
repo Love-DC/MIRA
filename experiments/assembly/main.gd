@@ -14,6 +14,7 @@ const SELECTION_CAPABILITIES := {
 }
 
 var _snapshot_path := ""
+var _sample := false
 var _custom_selection := false
 var _selection_path := ""
 var _scout_names: Array[String] = []
@@ -62,6 +63,14 @@ func _load_provider(id: String, capability: String) -> RefCounted:
 func _choose_manifest(arguments: PackedStringArray) -> bool:
 	var index := arguments.find("--composition")
 	var alternate := "--alternate" in arguments
+	if "--sample" in arguments:
+		if index != -1 or alternate or arguments.count("--sample") != 1:
+			_failure = "Use --sample once, without --composition or --alternate."
+			return false
+		_manifest = _read_object("res://composition.json")
+		_manifest["terrain"] = "canal_crossings"
+		_sample = true
+		return true
 	if index == -1:
 		_manifest = _read_object("res://composition-alt.json" if alternate else "res://composition.json")
 		return true
@@ -157,7 +166,8 @@ func _ready() -> void:
 		else:
 			_relay_zones[0] = CANAL_RELAY.SITES[site]
 	# The snapshot provider limits stems to 48 characters. Schema-1 inputs are unchanged.
-	_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
+	if not _sample:
+		_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
 	_relay_active = _manifest["terrain"] == "canal_crossings"
 	if _relay_active:
@@ -216,6 +226,16 @@ func _export_smoke() -> void:
 				str(relay_center()), str(_relay_zones[1].get_center())])
 		else:
 			print("MIRA_ASSEMBLY_RELAY_SITE id=%s center=%s" % [_manifest["relay_site"], str(relay_center())])
+	if _sample:
+		_save()
+		var save_blocked := _status == "This sample does not save checkpoints."
+		_load()
+		if not save_blocked or _status != "This sample does not load checkpoints." or not _snapshot_path.is_empty() \
+				or _manifest.get("terrain") != "canal_crossings" or relay_feedback() != "At relay: 0/2":
+			printerr("MIRA_ASSEMBLY_SAMPLE did not open the fixed, non-saving relay")
+			get_tree().quit(1)
+			return
+		print("MIRA_ASSEMBLY_SAMPLE terrain=canal_crossings save=disabled")
 	if not _scout_names.is_empty():
 		print("MIRA_ASSEMBLY_SCOUT_NAMES count=%d visible=%s" % [_scout_names.size(), str(_scout_font != null)])
 	get_tree().quit(0)
@@ -341,6 +361,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		queue_redraw()
 
 func _save() -> void:
+	if _sample:
+		_status = "This sample does not save checkpoints."
+		return
 	var cells := unit_cells()
 	if cells.size() != 2 or cells[0] == cells[1]:
 		_status = "Wait for the scouts to clear the same tile, then save."
@@ -349,6 +372,9 @@ func _save() -> void:
 	_status = "Checkpoint saved in the demo profile." if code == OK else "Checkpoint could not be saved."
 
 func _load() -> void:
+	if _sample:
+		_status = "This sample does not load checkpoints."
+		return
 	var packet: Dictionary = _snapshot.call("read_snapshot", _snapshot_path)
 	if not packet.get("ok", false):
 		_status = "No valid checkpoint. Existing world left unchanged."
@@ -445,7 +471,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
 	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
 		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "",
-		"CONTROLS", "Drag: select", "Right click: move", "F: toggle fog", "P: swap routes", "F5: save / F9: load", "",
+		"CONTROLS", "Drag: select", "Right click: move", "F: toggle fog", "P: swap routes", ("Sample: no saves" if _sample else "F5: save / F9: load"), "",
 		"Selected: %d" % selected_count()]
 	for i in range(rows.size()):
 		draw_string(font, Vector2(x, 125 + 24 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))
