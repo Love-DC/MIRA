@@ -94,14 +94,16 @@ jobs:
       - name: Create offline launcher distribution
         shell: pwsh
         run: |
-          $fixture = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
-          python -m PyInstaller --noconfirm --onedir --collect-submodules securesystemslib --name FrontierHub --paths . --add-data "fixtures/preview:fixtures/preview" --add-data ("${fixture}:fixtures/platform-check-preview") packaging/windows/entrypoint.py
+          $env:MIRA_PINNED_FIXTURES = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
+          python -m PyInstaller --noconfirm packaging/windows/preview.spec
           if ($LASTEXITCODE -ne 0) { throw 'Preview packaging failed' }
       - name: Smoke boot the packaged CLI
         run: |
-          & dist/FrontierHub/FrontierHub.exe --check-bundled-fixtures
+          python packaging/windows/verify_preview_subsystems.py dist/FrontierHub
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid packaged Windows entry point subsystems' }
+          & dist/FrontierHub/FrontierHub-CLI.exe --check-bundled-fixtures
           if ($LASTEXITCODE -ne 0) { throw 'Packaged preview fixtures failed verification' }
-          $output = & dist/FrontierHub/FrontierHub.exe --headless
+          $output = & dist/FrontierHub/FrontierHub-CLI.exe --headless
           if ($LASTEXITCODE -ne 0) { throw 'Packaged binary failed' }
           $apps = $output | ConvertFrom-Json
           if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw 'Unexpected preview state' }
@@ -135,18 +137,31 @@ jobs:
           $installed = Join-Path $work "install"
           New-Item -Path $work -ItemType Directory | Out-Null
           $setup = (Resolve-Path packaging/windows/output/FrontierHub-Preview-Windows-x64.exe).Path
+          $group = "MIRA Preview Smoke " + [guid]::NewGuid().ToString('N')
+          $programs = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)
+          $shortcut = Join-Path (Join-Path $programs $group) 'MIRA Preview.lnk'
           function Install-Preview([string]$log) {
             $start = Start-Process -FilePath $setup -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL',
-              '/NOICONS', '/SP-', ('/DIR="' + $installed + '"'), ('/LOG="' + (Join-Path $work $log) + '"')
+              '/SP-', ('/GROUP="' + $group + '"'), ('/DIR="' + $installed + '"'), ('/LOG="' + (Join-Path $work $log) + '"')
             ) -Wait -PassThru
             if ($start.ExitCode -ne 0) { throw "Install failed: $($start.ExitCode)" }
+            if (-not (Test-Path -LiteralPath $shortcut)) { throw 'Expected Start menu shortcut not created' }
+            $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+            if ($link.TargetPath -ine (Join-Path $installed 'FrontierHub.exe') -or $link.Arguments) {
+              throw 'Start menu shortcut must point directly to the GUI executable'
+            }
+            'Start menu shortcut points to the GUI executable without arguments' |
+              Tee-Object -FilePath (Join-Path $work 'shortcut.log') -Append
           }
           Install-Preview 'setup.log'
           $launcher = Join-Path $installed "FrontierHub.exe"
-          & $launcher --check-bundled-fixtures | Tee-Object -FilePath (Join-Path $work 'bundle.log')
+          $cli = Join-Path $installed "FrontierHub-CLI.exe"
+          python packaging/windows/verify_preview_subsystems.py $installed | Tee-Object -FilePath (Join-Path $work 'subsystems.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Invalid installed Windows entry point subsystems' }
+          & $cli --check-bundled-fixtures | Tee-Object -FilePath (Join-Path $work 'bundle.log')
           if ($LASTEXITCODE -ne 0) { throw 'Installed preview fixtures failed verification' }
-          $output = & $launcher --headless
+          $output = & $cli --headless
           if ($LASTEXITCODE -ne 0) { throw "Installed preview did not start" }
           $apps = $output | ConvertFrom-Json
           if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw "Unexpected installed preview state" }
@@ -157,7 +172,7 @@ jobs:
           $save = Join-Path $work 'isolated-save'
           New-Item -Path $profile,$save -ItemType Directory | Out-Null
           $env:LOCALAPPDATA = $profile
-          $empty = & $launcher --fixture-status
+          $empty = & $cli --fixture-status
           if ($LASTEXITCODE -ne 0) { throw 'Installed fixture status command failed' }
           $emptyState = $empty | ConvertFrom-Json
           if ($emptyState.app_id -ne 'platform-check' -or $null -ne $emptyState.current -or $null -ne $emptyState.previous -or (Test-Path (Join-Path $profile 'MIRA'))) {
@@ -179,7 +194,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not prepare pinned fixture state' }
           $marker = Join-Path $save 'platform-check-fixture-v1.marker'
           $markerHash = (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash
-          $before = & $launcher --fixture-status
+          $before = & $cli --fixture-status
           if ($LASTEXITCODE -ne 0) { throw 'Fixture status failed before reinstall' }
           $state = $before | ConvertFrom-Json
           if ($state.app_id -ne 'platform-check' -or $state.current.slot -ne 'B' -or $state.previous.slot -ne 'A' -or -not $state.current.verified -or -not $state.previous.verified) {
@@ -191,12 +206,12 @@ jobs:
             $remove = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + (Join-Path $work $log) + '"')
             ) -Wait -PassThru
-            if ($remove.ExitCode -ne 0 -or (Test-Path $launcher)) { throw "Uninstall failed: $($remove.ExitCode)" }
+            if ($remove.ExitCode -ne 0 -or (Test-Path $launcher) -or (Test-Path $cli) -or (Test-Path -LiteralPath $shortcut)) { throw "Uninstall failed: $($remove.ExitCode)" }
           }
           Remove-Preview 'remove.log'
           Install-Preview 'setup-reinstall.log'
           $env:LOCALAPPDATA = $profile
-          $after = & $launcher --fixture-status
+          $after = & $cli --fixture-status
           if ($LASTEXITCODE -ne 0 -or $after -cne $before -or (Get-FileHash -LiteralPath $marker -Algorithm SHA256).Hash -ne $markerHash) {
             throw 'Reinstall changed fixture status or isolated save bytes'
           }

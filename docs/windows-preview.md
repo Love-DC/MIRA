@@ -42,3 +42,8 @@ Python、Go、Godot 或游戏。
 它也确认未签名预览会被平台的签名校验门禁拒绝。**这些不能代替普通 Windows 桌面的
 手动验收。** 若失败，反馈构建号、Windows 版本、显示缩放、停在哪一步，以及界面
 原文或截图；不需要附真实游戏存档。
+
+
+**诊断**：从开始菜单打开「MIRA Preview」或双击 `FrontierHub.exe` 进入界面。
+需查看 JSON 安装状态时，在终端中运行同一安装目录下的 `FrontierHub-CLI.exe --fixture-status`；
+诊断程序保留终端输出，不是日常入口。
