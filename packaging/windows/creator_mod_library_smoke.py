@@ -49,11 +49,11 @@ def main():
 
     fixture = work / "creator-mod-library"
     fixture.mkdir()
-    (library := fixture / "library").mkdir()
+    (library := fixture / "library").mkdir(mode=0o700)
     (profile := fixture / "profile").mkdir()
     manifest = fixture / "mod.json"
     manifest.write_text(json.dumps({
-        "schema": 1, "id": "studio.try-fog", "version": 1, "provider": "content",
+        "schema": 1, "id": "studio.fog", "version": 1, "provider": "content",
         "default_enabled": False, "requires": {}, "assembly_selection": {"fog": None},
     }), encoding="utf-8")
     payload, descriptor = mod_creator.validate(manifest)
