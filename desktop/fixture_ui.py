@@ -5,12 +5,15 @@ import platform
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from platform_core.fixture_install import FixtureStore, read_fixture_state
-from platform_core.fixture_status import fixture_version
+from platform_core.fixture_install import FixtureStore
+from platform_core.fixture_status import fixture_status
 
 
 def _slot_label(slot, empty):
-    return f"{slot}（{fixture_version(slot)}）" if slot is not None else empty
+    if slot is None:
+        return empty
+    status = "" if slot["verified"] else "（缺失或校验失败）"
+    return f"{slot['slot']}（{slot['version']}）{status}"
 
 
 def default_store() -> Path:
@@ -39,16 +42,27 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
 
     def refresh(message=""):
         try:
-            active, previous = read_fixture_state(root)
-            info = f"当前：{_slot_label(active, '未安装')}；可回退：{_slot_label(previous, '无')}"
+            view = fixture_status(root)
+            active, previous = view["current"], view["previous"]
+            previous_label = _slot_label(previous, "无")
+            if previous is not None and not previous["verified"]:
+                previous_label = f"无；上个版本 {previous_label}"
+            info = f"当前：{_slot_label(active, '未安装')}；可回退：{previous_label}"
         except (OSError, ValueError) as error:
             active = previous = None
             info = f"无法读取安装状态：{error}"
         status.set(f"{message}\n{info}" if message else info)
         for action, button in controls.items():
-            enabled = action.removeprefix("download-") != active and (action != "launch" or active is not None)
-            enabled = enabled and (action != "rollback" or previous is not None)
-            enabled = enabled and (action != "uninstall" or active is not None or retry_uninstall)
+            active_ok = active is not None and active["verified"]
+            previous_ok = previous is not None and previous["verified"]
+            if action == "launch":
+                enabled = active_ok
+            elif action == "rollback":
+                enabled = previous_ok
+            elif action == "uninstall":
+                enabled = active is not None or retry_uninstall
+            else:
+                enabled = not active_ok or action.removeprefix("download-") != active["slot"]
             button.state(["!disabled" if enabled else "disabled"])
 
     def poll():
