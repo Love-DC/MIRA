@@ -25,18 +25,72 @@ def send_to(handle, vk):
     press(vk)
 
 
-def choose_current_folder(handle):
-    # Tk uses the native folder picker. Activate its actual OK button; the
-    # initial directory was set from the isolated process's working directory.
+def enter_exact_folder(handle, path):
+    user.SetForegroundWindow(handle)
+    wait_for(lambda: user.GetForegroundWindow() == handle, "native folder picker foreground", timeout=4)
+    # Explorer's address control takes a literal path, rather than treating the
+    # initial directory as a selection. It is ASCII on the disposable runner.
+    key(0x12)
+    press(0x44)  # Alt+D
+    key(0x12, True)
+    key(0x11)
+    press(0x41)  # Ctrl+A
+    key(0x11, True)
+    for character in str(path):
+        user.VkKeyScanW.argtypes = (W.WCHAR,)
+        user.VkKeyScanW.restype = ctypes.c_short
+        code = user.VkKeyScanW(character)
+        if code < 0:
+            raise RuntimeError("Fixture folder path is not typeable")
+        modifiers = [vk for i, vk in enumerate((0x10, 0x11, 0x12)) if (code >> 8) & (1 << i)]
+        for vk in modifiers:
+            key(vk)
+        press(code & 255)
+        for vk in reversed(modifiers):
+            key(vk, True)
+    press(0x0D)
+    time.sleep(0.35)  # Give the native Explorer view time to navigate.
+    if not user.IsWindowVisible(handle):
+        return
     user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
     user.GetDlgItem.restype = W.HWND
     user.SendMessageW.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
     user.SendMessageW.restype = W.LPARAM
     ok = user.GetDlgItem(handle, 1)
     if ok:
-        user.SendMessageW(ok, 0x00F5, 0, 0)  # BM_CLICK
+        user.SendMessageW(ok, 0x00F5, 0, 0)  # BM_CLICK on Select Folder.
     else:
         send_to(handle, 0x0D)
+
+
+def capture_failure(handle, fixture):
+    """Capture only the disposable fixture's Creator window, not the desktop."""
+    try:
+        user.GetWindowRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+        rect = W.RECT()
+        if not user.GetWindowRect(handle, ctypes.byref(rect)):
+            return
+        width, height = rect.right - rect.left, rect.bottom - rect.top
+        print(f"MIRA_GUI local_library_diagnostic creator={width}x{height} "
+              f"foreground={'creator' if user.GetForegroundWindow() == handle else 'other'} "
+              f"picker={bool(window('选择本地 MOD 库'))} mod_dialog={bool(window('从本地 MOD 应用到草稿'))}", flush=True)
+        shell = """Add-Type -AssemblyName System.Drawing
+$width = [int]$env:MIRA_DIAG_W
+$height = [int]$env:MIRA_DIAG_H
+$image = New-Object Drawing.Bitmap $width, $height
+$graphics = [Drawing.Graphics]::FromImage($image)
+try {
+    $graphics.CopyFromScreen([int]$env:MIRA_DIAG_X, [int]$env:MIRA_DIAG_Y, 0, 0, $image.Size)
+    $image.Save($env:MIRA_DIAG_FILE, [Drawing.Imaging.ImageFormat]::Png)
+} finally { $graphics.Dispose(); $image.Dispose() }
+"""
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command", shell], check=False, timeout=10, env={
+            **os.environ, "MIRA_DIAG_X": str(rect.left), "MIRA_DIAG_Y": str(rect.top),
+            "MIRA_DIAG_W": str(width), "MIRA_DIAG_H": str(height),
+            "MIRA_DIAG_FILE": str(fixture / "creator-mod-library-failure.png"),
+        })
+    except (OSError, ValueError, subprocess.SubprocessError) as failure:
+        print(f"Creator diagnostic screenshot unavailable: {failure}", flush=True)
 
 
 def main():
@@ -71,13 +125,30 @@ def main():
     root = tk.Tk()
     layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
     choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
-    apply_offset = button_offset(root, layout.apply_mod_button)
-    save_offset = button_offset(root, layout.save_button)
+    canceled_apply_offset = button_offset(root, layout.apply_mod_button)
+    layout.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
+    root.update()
+    chosen_apply_offset = button_offset(root, layout.apply_mod_button)
+    layout.status.set("未应用本地 MOD：library pin SHA or identity mismatch")
+    root.update()
+    rejected_save_offset = button_offset(root, layout.save_button)
+    layout.status.set("新组合已保存：unchanged.json。可试玩；要分享请点「分享作品…」。")
+    root.update()
+    saved_apply_offset = button_offset(root, layout.apply_mod_button)
+    layout.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
+    root.update()
+    applied_save_offset = button_offset(root, layout.save_button)
+    layout.status.set("新组合已保存：my-edit.json。可试玩；要分享请点「分享作品…」。")
+    root.update()
     play_offset = button_offset(root, layout.play_button)
+    print(f"MIRA_GUI source_mod_layout choice={choose_offset} initial={canceled_apply_offset} "
+          f"selected={chosen_apply_offset} rejected={rejected_save_offset} saved={saved_apply_offset} "
+          f"applied={applied_save_offset} play={play_offset}", flush=True)
     root.destroy()
-    process = subprocess.Popen([str(creator)], cwd=library, env={
+    process = subprocess.Popen([str(creator)], cwd=fixture, env={
         **os.environ, "APPDATA": str(profile), "LOCALAPPDATA": str(profile),
     })
+    app = None
     try:
         app = wait_for(lambda: window(creator_title), "installed Creator with private fixture")
         if process_path(app) != creator or window(mod_title) or window(game_title):
@@ -89,24 +160,24 @@ def main():
 
         send_to(open_library(), 0x1B)
         wait_for(lambda: not window(choose_title), "cancel native library picker")
-        click(app, apply_offset, "apply after cancel")
+        click(app, canceled_apply_offset, "apply after cancel")
         time.sleep(0.4)
         if window(mod_title):
             raise RuntimeError("Cancel unexpectedly selected a library")
         print("MIRA_GUI installed_mod_library=cancel_kept_unbound", flush=True)
 
-        choose_current_folder(open_library())
+        enter_exact_folder(open_library(), library)
         wait_for(lambda: not window(choose_title), "choose the fixture directory")
 
-        def pick_mod():
-            click(app, apply_offset, "select imported MOD")
+        def pick_mod(offset):
+            click(app, offset, "select imported MOD")
             return wait_for(lambda: window(mod_title), "imported MOD selection")
 
-        def expect_saved(name, expected):
+        def expect_saved(name, expected, offset):
             path = fixture / name
             if path.exists() or window(game_title):
                 raise RuntimeError("Unexpected automatic save or play")
-            click(app, save_offset, "manual Save As")
+            click(app, offset, "manual Save As")
             dialog = wait_for(lambda: window("另存新组合"), "native composition Save As")
             fill_path = getattr(input_proof, "fill_path_dialog", None) or input_proof.fill_save_dialog
             fill_path(dialog, path)
@@ -115,18 +186,18 @@ def main():
                 raise RuntimeError("Incorrect draft output or unexpected game launch")
             return path
 
-        choice = pick_mod()
+        choice = pick_mod(chosen_apply_offset)
         pinned.write_bytes(original + b" ")  # Change only our disposable record after listing.
         send_to(choice, 0x0D)
         wait_for(lambda: not window(mod_title), "rejected bad pin dialog closed")
         default = compose.new_selection()
-        expect_saved("unchanged.json", default)
+        expect_saved("unchanged.json", default, rejected_save_offset)
         print("MIRA_GUI installed_mod_library=bad_pin_unchanged", flush=True)
 
         pinned.write_bytes(original)
-        send_to(pick_mod(), 0x0D)
+        send_to(pick_mod(saved_apply_offset), 0x0D)
         wait_for(lambda: not window(mod_title), "apply the verified local data MOD")
-        expect_saved("my-edit.json", {**default, "fog": None})
+        expect_saved("my-edit.json", {**default, "fog": None}, applied_save_offset)
         if pinned.read_bytes() != original or sorted(p.name for p in library.iterdir()) != [pinned.name]:
             raise RuntimeError("Composer modified or activated the private library")
         click(app, play_offset, "explicitly play saved local edit")
@@ -134,6 +205,10 @@ def main():
         if process_path(game) != player:
             raise RuntimeError("Wrong game opened")
         print("MIRA_GUI installed_mod_library=verified_draft_manual_save_and_play", flush=True)
+    except Exception:
+        if app:
+            capture_failure(app, fixture)
+        raise
     finally:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)

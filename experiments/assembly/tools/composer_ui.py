@@ -534,7 +534,7 @@ class Composer(ttk.Frame):
             return
         self.mod_library = library
         self.apply_mod_button.state(["!disabled"])
-        self.status.set("已选本地 MOD 库，仅在本次会话使用。没有启用或保存任何 MOD。")
+        self.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
 
     def _apply_local_mod(self):
         if self.mod_library is None or self.parent_value is None:
