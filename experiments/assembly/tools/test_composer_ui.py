@@ -239,6 +239,91 @@ class ComposerTest(unittest.TestCase):
             process.assert_not_called()
         self.assertFalse(self.child.exists())
 
+    def test_declared_dependency_is_not_chosen_from_any_number_of_local_zip_candidates(self):
+        from assembly_mod_profile import apply, import_assembly_mod
+        from composer_ui import LocalModDialog
+        from mods.import_package import import_package
+        from tools import mod_creator
+
+        def package(stem, name, version, fields):
+            data = {**fields, "schema": 1, "id": name, "version": version,
+                    "provider": "content", "default_enabled": False}
+            manifest = self.child.parent / (stem + ".json")
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            payload, entry = mod_creator.validate(manifest)
+            path = manifest.with_suffix(".zip")
+            path.write_bytes(mod_creator.archive(payload, entry))
+            return path
+
+        library = self.child.parent / "private"
+        library.mkdir(mode=0o700)
+        selected = package("main", "friends.fog", 1, {
+            "requires": {"friends.core": 2}, "assembly_selection": {"fog": None},
+        })
+        main_pin = import_assembly_mod(selected, library)
+        root, ui = self.make_window(godot=self.engine, mod_library=library)
+        earlier = ui._draft_selection()
+        errors = []
+        compatible = None
+
+        def check_dialog(apply_choice, attempt=0):
+            dialog = next((item for item in ui.winfo_children() if isinstance(item, LocalModDialog)), None)
+            if (dialog is None or not dialog.winfo_viewable()) and attempt < 30:
+                root.after(50, lambda: check_dialog(apply_choice, attempt + 1))
+                return
+            if dialog is None:
+                errors.append(AssertionError("the dependency dialog did not appear"))
+                root.destroy()
+                return
+            try:
+                self.assertTrue(dialog.winfo_viewable())
+                self.assertIn("需要 friends.core 版本 2", dialog.effect.get())
+                self.assertIn("目前只试单个 MOD", dialog.effect.get())
+                self.assertNotIn("未安装", dialog.effect.get())
+                self.assertEqual(dialog.choices, [main_pin])
+            except Exception as exc:
+                errors.append(exc)
+                dialog.cancel()
+                return
+            if apply_choice:
+                dialog.ok()
+            else:
+                dialog.cancel()
+
+        with patch("composer_ui.subprocess.Popen") as launch:
+            for version, factor in ((None, None), (1, 0.5), (2, 0.5), (2, 0.75)):
+                if version is not None:
+                    added = package(f"dependency-{version}-{factor}", "friends.core", version,
+                                    {"work_time_factor": factor})
+                    core = import_package(added, library)
+                    if version == 2 and compatible is None:
+                        compatible = core
+                snapshot = {path: path.read_bytes() for path in library.iterdir()}
+                for confirm in ((False, True) if version is None else (True,)):
+                    with self.subTest(version=version, factor=factor, confirm=confirm):
+                        root.after(60, lambda confirm=confirm: check_dialog(confirm))
+                        ui.apply_mod_button.invoke()
+                        if errors:
+                            raise errors[0]
+                        if confirm:
+                            self.assertIn("未应用：此 MOD 需要 friends.core 版本 2", ui.status.get())
+                            self.assertNotIn("未安装", ui.status.get())
+                        self.assertEqual(earlier, ui._draft_selection())
+                        self.assertEqual({path: path.read_bytes() for path in library.iterdir()}, snapshot)
+                        self.assertEqual(self.parent.read_bytes(), self.original)
+                        self.assertFalse(self.child.exists())
+                        launch.assert_not_called()
+
+        # The existing general profile path can still validate explicitly chosen dependency bytes.
+        pins = {
+            main_pin.mod_id: {"version": main_pin.version, "sha256": main_pin.sha256, "enabled": True},
+            compatible["id"]: {"version": compatible["version"], "sha256": compatible["sha256"], "enabled": True},
+        }
+        profile = self.child.parent / "selected-pins.json"
+        profile.write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+        self.assertEqual(apply(library, profile, self.parent, self.child), main_pin.mod_id)
+        self.assertEqual(json.loads(self.child.read_bytes()), {**earlier, "fog": None})
+
     def test_local_mod_dialog_previews_exact_effect_and_rechecks_on_apply(self):
         from assembly_mod_profile import export_assembly_mod, import_assembly_mod
         from composer_ui import LocalModDialog
