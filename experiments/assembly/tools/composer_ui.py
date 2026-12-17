@@ -15,6 +15,10 @@ import scout_names
 
 NO_FOG = "关闭迷雾"
 TERRAIN_TITLES = {"chunk_map": "默认山脊", "canal_crossings": "双闸水道"}
+TERRAIN_PLAY_HINTS = {
+    "chunk_map": "一道山脊有两个缺口；可自由练习移动，没有任务目标。",
+    "canal_crossings": "两道水道各有一个闸口；把两名侦察员送到金色中继区的不同格。",
+}
 SITE_TITLES = ("东侧中继站", "下游中继站")
 CATALOG = compose.DEMO / "components.json"
 DEFAULT_PARENT = compose.DEMO / "composition.json"
@@ -188,7 +192,7 @@ class Composer(ttk.Frame):
         self.relay_site.grid(row=7, column=1, sticky="ew", padx=(10, 0))
         for control in (self.terrain, self.routes, self.fog, self.relay_site):
             control.bind("<<ComboboxSelected>>", self._preview)
-        ttk.Label(self, textvariable=self.preview, justify="left").grid(
+        ttk.Label(self, textvariable=self.preview, wraplength=552, justify="left").grid(
             row=8, columnspan=2, sticky="w", pady=12)
         self.save_button = ttk.Button(self, text="另存为新组合…", command=self._save)
         self.save_button.grid(row=9, column=0, sticky="w")
@@ -306,9 +310,11 @@ class Composer(ttk.Frame):
         value = self.parent_value
         if value is not None:
             role = "继承" if self.parent_path is not None else "固定组件"
+            map_hint = TERRAIN_PLAY_HINTS.get(self._terrain_id())
             self.preview.set(
                 f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
                 f"新组合：地图 {self.terrain.get()}、寻路 {self.routes.get()}、迷雾 {self.fog.get()}"
+                + (f"\n{map_hint}" if map_hint else "")
                 + (f"\n中继站：{self.relay_site.get()}" if has_relay else "")
                 + (f"\n姓名：{' / '.join(self.scout_names)}" if self.scout_names else "")
             )
