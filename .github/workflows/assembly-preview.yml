@@ -6,6 +6,10 @@ on:
     paths:
       - 'experiments/assembly/**'
       - '.github/workflows/assembly-preview.yml'
+  pull_request:
+    paths:
+      - 'experiments/assembly/**'
+      - '.github/workflows/assembly-preview.yml'
   workflow_dispatch:
 
 permissions:
@@ -54,6 +58,14 @@ jobs:
           $godot = Join-Path $editor "Godot_v${tag}_win64_console.exe"
           if (-not (Test-Path $godot)) { throw "Console editor not found" }
           "godot=$godot" >> $env:GITHUB_OUTPUT
+      - name: Verify interchangeable adapter behavior
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://adapter_acceptance_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Adapter acceptance failed.' }
       - name: Export an unsigned portable Windows sample
         shell: pwsh
         env:
