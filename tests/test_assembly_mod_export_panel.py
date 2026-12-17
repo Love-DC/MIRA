@@ -1,6 +1,8 @@
 import json
+import os
 from pathlib import Path
 import runpy
+import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -77,3 +79,45 @@ class AssemblyModExportPanelTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 export_mod(package, "studio.test", 1, "../path_external.gd", None)
             self.assertFalse(package.exists())
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("MIRA_TEST_ASSEMBLY_MOD_TK") == "1",
+                         "requires native Windows Tk opt-in")
+    def test_native_tk_opens_visible_panel_and_exports(self):
+        import tkinter as tk
+        from tkinter import filedialog, ttk
+
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            output = work / "native-picked.zip"
+            library = work / "library"
+            library.mkdir()
+            root = tk.Tk()
+            self.addCleanup(root.destroy)
+            failures = []
+
+            def press_visible_button():
+                try:
+                    root.update_idletasks()
+                    self.assertTrue(root.winfo_viewable(),
+                                    "the real Windows Tk panel did not become visible")
+                    self.assertEqual(root.title(), "Assembly · 导出数据 MOD")
+                    buttons = [item for frame in root.winfo_children() for item in frame.winfo_children()
+                               if isinstance(item, ttk.Button)]
+                    self.assertEqual([item.cget("text") for item in buttons], ["导出 MOD ZIP…"])
+                    self.assertTrue(buttons[0].winfo_viewable())
+                    buttons[0].invoke()
+                except Exception as error:
+                    failures.append(error)
+                finally:
+                    root.quit()
+
+            # Use a real Tk window and widgets; replace only the modal OS file picker.
+            with patch.object(tk, "Tk", return_value=root), \
+                    patch.object(filedialog, "asksaveasfilename", return_value=str(output)) as picker:
+                root.after(150, press_visible_button)
+                exports["main"]()
+                picker.assert_called_once()
+            if failures:
+                raise failures[0]
+            self.assertEqual(import_package(output, library)["id"], "studio.clear_route")
+            print("MIRA_NATIVE_ASSEMBLY_MOD_TK visible=true export=true picker=simulated")
