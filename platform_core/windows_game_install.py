@@ -5,10 +5,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import file_digest
 from pathlib import Path
+import os
 import re
 import shutil
 import stat
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from .desktop_bundle import _MAX_FILES, _parts, _plan, prepare_desktop_candidate
 from .https_transport import _private_directory
@@ -33,13 +34,15 @@ def _real_private_directory(directory: Path):
         raise ValueError("private installation directory cannot be a reparse point")
 
 
-def _approved_policy(platform, arch, approved_sequence, approved_sha256, publisher_sha256,
-                     entrypoint, sidecars):
+def _approved_windows_target(platform, arch, approved_sequence, approved_sha256):
     if (platform, arch) != ("windows", "x86_64"):
         raise ValueError("an explicit Windows x64 installation target is required")
     if (type(approved_sequence) is not int or not 1 <= approved_sequence < 2**53
-            or not _sha256(approved_sha256) or not _sha256(publisher_sha256)):
-        raise ValueError("an explicit Windows sequence, package SHA-256 and publisher pin are required")
+            or not _sha256(approved_sha256)):
+        raise ValueError("an explicit Windows sequence and package SHA-256 are required")
+
+
+def _approved_members(entrypoint, sidecars):
     if type(entrypoint) is not str or not entrypoint.lower().endswith(".exe"):
         raise ValueError("a fixed Windows executable entrypoint is required")
     _parts(entrypoint)
@@ -57,9 +60,23 @@ def _approved_policy(platform, arch, approved_sequence, approved_sha256, publish
     return files
 
 
-def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str]) -> str:
+def _approved_policy(platform, arch, approved_sequence, approved_sha256, publisher_sha256,
+                     entrypoint, sidecars):
+    _approved_windows_target(platform, arch, approved_sequence, approved_sha256)
+    if not _sha256(publisher_sha256):
+        raise ValueError("an independently approved Windows publisher pin is required")
+    return _approved_members(entrypoint, sidecars)
+
+
+def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str], *,
+                  permit_only_member_parents: bool = False) -> str:
     _real_private_directory(directory)
     expected = {entrypoint, *files}
+    permitted_directories = set()
+    if permit_only_member_parents:
+        for name in expected:
+            parts = name.split("/")
+            permitted_directories.update("/".join(parts[:i]) for i in range(1, len(parts)))
     found = set()
     waiting = [directory]
     entries = 0
@@ -75,6 +92,8 @@ def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str]) -> st
                     or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 raise ValueError("installed tree contains a link or reparse point")
             if stat.S_ISDIR(attrs.st_mode):
+                if permit_only_member_parents and relative not in permitted_directories:
+                    raise ValueError("Windows uninstall tree contains an unapproved directory")
                 waiting.append(path)
             elif stat.S_ISREG(attrs.st_mode) and relative in expected:
                 found.add(relative)
@@ -240,3 +259,89 @@ def verify_approved_windows_launch(store: VersionStore, *, platform: str, arch: 
         raise ValueError("active installed Windows version changed during verification")
     return dict(app_id=store.app_id, channel=store.channel, version=record.version,
                 sequence=record.sequence, sha256=record.sha256, launch="not-performed")
+
+
+@dataclass(frozen=True)
+class WindowsUninstallApproval:
+    sequence: int
+    sha256: str
+    entrypoint: str
+    sidecars: dict[str, str]
+
+
+@dataclass(frozen=True)
+class WindowsUninstallResult:
+    highest: int
+    removed: tuple[str, ...]
+    remaining: tuple[str, ...]
+
+
+def uninstall_approved_windows_app(store: VersionStore, *, platform: str, arch: str,
+                                    approvals: tuple[WindowsUninstallApproval, ...]) -> WindowsUninstallResult:
+    """Opt-in deactivation and narrow cleanup of the approved current/previous trees.
+
+    The ledger remains at its previous highest sequence. Cache, orphan trees,
+    platform, other apps and save locations are never cleanup inputs. Uninstall
+    does not use publisher trust to grant execution or open a network source.
+    """
+    if os.name != "nt":
+        raise OSError("Windows uninstall requires Windows")
+    if type(approvals) is not tuple or not 1 <= len(approvals) <= 2:
+        raise ValueError("explicit Windows uninstall approvals are required")
+    approved = {}
+    for item in approvals:
+        if type(item) is not WindowsUninstallApproval:
+            raise ValueError("invalid Windows uninstall approval")
+        _approved_windows_target(platform, arch, item.sequence, item.sha256)
+        if item.sha256 in approved:
+            raise ValueError("duplicate Windows uninstall approval")
+        approved[item.sha256] = (item.sequence, item.entrypoint,
+                                 _approved_members(item.entrypoint, item.sidecars))
+
+    root = store.home / "installed"
+
+    def private_layout():
+        for directory in (store.home, store.blobs, root):
+            _real_private_directory(directory)
+            if directory.resolve(strict=True) != directory:
+                raise ValueError("Windows uninstall parent directory is not canonical")
+
+    def checked_tree(record):
+        private_layout()
+        _, entrypoint, files = approved[record.sha256]
+        archive = store.blobs / record.sha256
+        if _digest(archive) != record.sha256 or archive.stat().st_size != record.size:
+            raise ValueError("Windows uninstall cache bytes differ from the approved ZIP")
+        installed = root / record.sha256
+        if installed.resolve(strict=True) != installed:
+            raise ValueError("Windows uninstall tree is not in its approved directory")
+        actual = _entry_digest(installed, entrypoint, files, permit_only_member_parents=True)
+        if actual != _cached_entry_digest(archive, entrypoint, files):
+            raise ValueError("Windows uninstall tree differs from the approved ZIP")
+        return installed
+
+    def targets(state):
+        return tuple(record for record in (state["current"], state["previous"]) if record is not None)
+
+    def verify(state):
+        records = targets(state)
+        if {record.sha256: record.sequence for record in records} != {
+                sha: policy[0] for sha, policy in approved.items()} or len(records) != len(approved):
+            raise ValueError("Windows uninstall approvals do not match the installed version records")
+        for record in records:
+            checked_tree(record)
+
+    def cleanup(state):
+        removed, remaining = [], []
+        for record in targets(state):
+            try:
+                # Recheck at the destructive boundary. Only this exact tree,
+                # not its parent or any extra user files, can be removed.
+                shutil.rmtree(checked_tree(record))
+            except (OSError, ValueError, BadZipFile):
+                remaining.append(record.sha256)
+            else:
+                removed.append(record.sha256)
+        return WindowsUninstallResult(state["highest"], tuple(removed), tuple(remaining))
+
+    return store.deactivate(verify=verify, cleanup=cleanup)

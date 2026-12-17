@@ -100,8 +100,10 @@ class VersionStore:
         require((data["app_id"], data["channel"]) == (self.app_id, self.channel), "版本仓身份不匹配")
         current, previous = CachedRelease.parse(data["current"]), CachedRelease.parse(data["previous"])
         highest = data["highest"]
-        require(type(highest) is int and 1 <= highest <= MAX_SEQUENCE and current is not None
-                and current.sequence <= highest and (previous is None or previous.sequence <= highest), "活动版本指针无效")
+        require(type(highest) is int and 1 <= highest <= MAX_SEQUENCE
+                and (current is not None or previous is None)
+                and (current is None or current.sequence <= highest)
+                and (previous is None or previous.sequence <= highest), "活动版本指针无效")
         return {"current": current, "previous": previous, "highest": highest}
 
     def verified_state(self):
@@ -113,7 +115,7 @@ class VersionStore:
         return state
 
     def _commit(self, current, previous, highest, scratch):
-        state = {"app_id": self.app_id, "channel": self.channel, "current": asdict(current),
+        state = {"app_id": self.app_id, "channel": self.channel, "current": None if current is None else asdict(current),
                  "previous": None if previous is None else asdict(previous), "highest": highest}
         temp = scratch / "active.json"
         with temp.open("xb") as stream:
@@ -166,6 +168,21 @@ class VersionStore:
                             destination.unlink()
                         raise
                 return record
+
+    def deactivate(self, *, verify, cleanup):
+        """Under the normal writer lock, commit an inactive ledger before cleanup.
+
+        The caller must verify its explicit ownership and approved trees in
+        verify(). Cleanup must never remove another app's data. A cleanup error
+        cannot undo deactivation or erase the highest observed sequence.
+        """
+        with self._writer():
+            old = self.state()
+            require(old["current"] is not None, "没有可卸载的活动版本")
+            verify(old)
+            with TemporaryDirectory(dir=self.home, prefix=".deactivate-", ignore_cleanup_errors=True) as temp:
+                self._commit(None, None, old["highest"], Path(temp))
+            return cleanup(old)
 
     async def rollback(self, *, validate, health):
         with self._writer():

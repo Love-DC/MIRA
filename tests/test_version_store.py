@@ -82,6 +82,41 @@ class StoreTests(unittest.IsolatedAsyncioTestCase):
             await self.activate(3, b"C")
         self.assertEqual(self.store.pointer.read_bytes(), before)
 
+    async def test_uninstalled_ledger_preserves_highest_and_cached_release(self):
+        old = await self.activate(1, b"A")
+        cached = self.store.blobs / old.sha256
+        events = []
+
+        def verify(state):
+            self.assertEqual(state["current"], old)
+            self.assertEqual(self.store.state(), state)
+            events.append("verified")
+
+        def cleanup(state):
+            self.assertEqual(state["highest"], 1)
+            self.assertEqual(self.store.state(), {"current": None, "previous": None, "highest": 1})
+            self.assertEqual(cached.read_bytes(), b"A")
+            events.append("cleaned")
+
+        self.store.deactivate(verify=verify, cleanup=cleanup)
+        self.assertEqual(events, ["verified", "cleaned"])
+        reopened = VersionStore(self.store.home, self.store.app_id, self.store.channel, create=False)
+        self.assertEqual(reopened.verified_state(), {"current": None, "previous": None, "highest": 1})
+        with self.assertRaises(ValueError):
+            await reopened.rollback(validate=okay, health=okay)
+        with self.assertRaises(ValueError):
+            await self.activate(1, b"A")
+        self.assertEqual(cached.read_bytes(), b"A")
+        new = await self.activate(2, b"B")
+        self.assertEqual(reopened.verified_state(), {"current": new, "previous": None, "highest": 2})
+
+    async def test_deactivation_commit_failure_does_not_call_cleanup(self):
+        old = await self.activate(1, b"A")
+        with patch.object(self.store, "_commit", side_effect=OSError("commit failed")):
+            with self.assertRaisesRegex(OSError, "commit failed"):
+                self.store.deactivate(verify=lambda _: None, cleanup=lambda _: self.fail("deleted too early"))
+        self.assertEqual(self.store.verified_state(), {"current": old, "previous": None, "highest": 1})
+
     async def test_competing_writer_does_not_take_another_lock(self):
         await self.activate(1, b"A")
         ready = asyncio.Event()
