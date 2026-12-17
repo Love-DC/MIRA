@@ -13,7 +13,7 @@ from mods import profile
 # This preview recognizes the same content sections as the documented examples.
 # Section contents remain game-owned; this is not a runtime validator.
 _FIELDS = {"schema", "id", "version", "default_enabled", "provider", "requires",
-           "plants", "recipes", "work_time_factor"}
+           "plants", "recipes", "work_time_factor", "assembly_selection"}
 
 
 def canonical(data):
@@ -38,6 +38,10 @@ def validate(path: Path):
         if key in manifest:
             profile.need(isinstance(manifest[key], list) and all(isinstance(row, dict) for row in manifest[key]),
                          f"{key} 必须是对象列表")
+    # The Assembly experiment owns this declaration's interpretation. Packaging
+    # only checks that it is a data object, not that a game will accept it.
+    if "assembly_selection" in manifest:
+        profile.need(isinstance(manifest["assembly_selection"], dict), "assembly_selection 必须是数据对象")
     if "work_time_factor" in manifest:
         value = manifest["work_time_factor"]
         profile.need(type(value) in (int, float) and 0 < value < float("inf"),

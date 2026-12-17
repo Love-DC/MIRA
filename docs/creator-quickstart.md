@@ -14,7 +14,7 @@ python -m tools.mod_creator pack flax.json studio.flax.zip
 
 ID 使用非保留的 `author.name`；发布新版本时递增整数 `version`。依赖可写为 `"requires":{"garden.flax":1}`，含义是需要这个 MOD 的版本 1；打包不会下载、安装或解析外部依赖。可参考 [植物示例](../fixtures/mods/garden.flax.json) 和 [配方示例](../fixtures/mods/garden.mill.json)。预览识别 `plants`、`recipes` 和 `work_time_factor` 字段，只做平台级外壳校验，具体内容由目标游戏的 SDK 和运行时验证。
 
-ZIP 只包含规范化 MOD JSON 和带 SHA-256 的单项 `catalog.json`，没有脚本、资产、存档、配置档或发布签名。相同 JSON 数据的键顺序或缩进不同仍生成同一预览包；不会覆盖已有 ZIP。输出摘要用于识别内容，不代表可发布或可信任。单项目录可交给平台现有的本地 profile 工具进一步检查；此包尚不能从启动器导入，未验证任何游戏加载，不要把预览包发布为可玩的 MOD。
+ZIP 只包含规范化 MOD JSON 和带 SHA-256 的单项 `catalog.json`，没有脚本、资产、存档、配置档或发布签名。相同 JSON 数据的键顺序或缩进不同仍生成同一预览包；不会覆盖已有 ZIP。输出摘要用于识别内容，不代表可发布或可信任。单项目录可交给平台现有的本地 profile 工具进一步检查；可通过启动器的本地预览导入或下方 CLI 进入私有库，导入不等于启用或正式发布。未接入目标游戏的预览包不应宣称可玩。
 
 
 ## 复用一组本地预览配置
@@ -28,3 +28,32 @@ ZIP 只包含规范化 MOD JSON 和带 SHA-256 的单项 `catalog.json`，没有
 运行 `python -m mods.library_profiles 私有库目录 预览配置.json`，可得到依赖优先的有序列表。
 不同配置可以对同一 MOD 使用不同版本和摘要。缺依赖、旧摘要或清单不匹配会明确报错。
 这只生成预览计划，不启用内容，不读取或改写任何游戏或存档。
+
+## Assembly 实验：把有明确用途的 MOD 启停带进游戏
+
+这是公开 Assembly Field 的本地数据适配，不是 UF MOD、通用玩法接口或线上发布。
+在普通模板的 JSON 对象中添加以下字段，再用上面的 `pack` 命令打包：
+
+```json
+"assembly_selection": {"routes":"external","fog":null}
+```
+
+ZIP 仍只有两份 JSON。用 `python -m mods.import_package 包.zip 私有库目录` 导入，
+在上一节的 pin 写入导入回执给出的 ID、版本和摘要。为同一 pin 准备启用和禁用
+两份配置，分别将 `enabled` 写成 `true` 和 `false`。游戏适配器只读取经平台
+校验的启用计划，用这些已随游戏提供的选项生成两个新的 Assembly 配置：
+
+```sh
+python -m experiments.assembly.tools.assembly_mod_profile /path/to/private-library /path/to/enabled.json /tmp/with-mod.json
+python -m experiments.assembly.tools.assembly_mod_profile /path/to/private-library /path/to/disabled.json /tmp/without-mod.json
+godot --headless --path experiments/assembly -- --composition /tmp/with-mod.json --smoke
+godot --headless --path experiments/assembly -- --composition /tmp/without-mod.json --smoke
+```
+
+默认父配置使用 A* 和普通迷雾。上述启用样例应输出
+`provider=external fog=false`，禁用应输出 `provider=grid_astar fog=true`。
+命令不改父配置，不覆盖文件，不安装、执行或加载 MOD 脚本；去掉
+`--headless` 与 `--smoke` 可进入正常试玩。Linux 例子中的输出路径需尚不存在。
+`assembly_selection` 只支持 `routes` 与 `fog`，最多启用一个此类 MOD；
+提供者由 Assembly 的已有目录校验，`fog:null` 表示关闭，文件路径或命令不是提供者。
+这不是在已经运行的游戏里热切换；生成新配置后由玩家重新启动。
