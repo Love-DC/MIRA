@@ -9,6 +9,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from mods import profile
+from mods.import_package import import_package
 from mods.library_profiles import plan_library, private_library
 from tools.mod_creator import validate
 if __package__:
@@ -53,6 +54,42 @@ def imported_choices(library: Path) -> list[ImportedChoice]:
     return sorted(choices, key=lambda item: (item.mod_id, item.version, item.sha256))
 
 
+def _selection_values(manifest: dict) -> dict:
+    values = manifest.get("assembly_selection")
+    profile.need(isinstance(values, dict) and values and set(values) <= {"routes", "fog"},
+                 "Assembly selection must contain routes and/or fog only")
+    if "routes" in values:
+        profile.need(isinstance(values["routes"], str), "Assembly routes must be a bundled ID")
+    if "fog" in values:
+        profile.need(values["fog"] is None or isinstance(values["fog"], str),
+                     "Assembly fog must be a bundled ID or null")
+    return values
+
+
+def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:
+    """Validate one explicitly selected data archive before adding it to the chosen library."""
+    package = Path(package)
+    path = str(package).replace("\\", "/")
+    profile.need(package.is_absolute() and not path.startswith("//")
+                 and package.suffix.lower() == ".zip"
+                 and not package.name.lower().endswith(".mira-assembly.zip"),
+                 "choose a local Assembly MOD ZIP, not a Composer work bundle")
+    info = package.lstat()
+    profile.need(stat.S_ISREG(info.st_mode)
+                 and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                 "MOD ZIP must be a regular non-link file")
+    library = private_library(library)
+    catalog = compose_demo.DEMO / "components.json"
+    providers = compose_demo._providers(catalog)
+
+    def require_assembly_content(manifest):
+        fields = _selection_values(manifest)
+        compose_demo._check(catalog.parent, providers, {**compose_demo.new_selection(), **fields})
+
+    descriptor = import_package(package, library, require_content=require_assembly_content)
+    return ImportedChoice(descriptor["id"], descriptor["version"], descriptor["sha256"])
+
+
 def _prepare(library: Path, pins: Path, base: dict) -> tuple[dict, str | None]:
     catalog = compose_demo.DEMO / "components.json"
     providers = compose_demo._providers(catalog)
@@ -67,14 +104,7 @@ def _prepare(library: Path, pins: Path, base: dict) -> tuple[dict, str | None]:
         if "assembly_selection" not in manifest:
             continue
         profile.need(selected is None, "enable at most one Assembly selection MOD")
-        values = manifest["assembly_selection"]
-        profile.need(values and set(values) <= {"routes", "fog"},
-                     "Assembly selection must contain routes and/or fog only")
-        if "routes" in values:
-            profile.need(isinstance(values["routes"], str), "Assembly routes must be a bundled ID")
-        if "fog" in values:
-            profile.need(values["fog"] is None or isinstance(values["fog"], str),
-                         "Assembly fog must be a bundled ID or null")
+        values = _selection_values(manifest)
         selected = item["id"]
 
     # Use the same bundled provider checks as the unmodified composition CLI.
