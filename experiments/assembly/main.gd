@@ -18,6 +18,7 @@ var _terrain: RefCounted
 var _orders: RefCounted
 var _routes: RefCounted
 var _fog: RefCounted
+var _fog_resume_id := "simple_fog"
 var _snapshot: RefCounted
 var _route_id := ""
 var _draw_terrain: Dictionary = {}
@@ -121,7 +122,8 @@ func _ready() -> void:
 	_snapshot = _load_provider(str(_manifest.get("snapshot")), "snapshot.unit_tiles")
 	var fog_id: Variant = _manifest.get("fog")
 	if fog_id != null:
-		_fog = _load_provider(str(fog_id), "vision.tiles")
+		_fog_resume_id = str(fog_id)
+		_fog = _load_provider(_fog_resume_id, "vision.tiles")
 	if _terrain == null or _orders == null or _routes == null or _snapshot == null or (fog_id != null and _fog == null):
 		_failure = "A selected component is missing or incompatible. Check composition.json."
 		return
@@ -201,7 +203,10 @@ func _update_vision() -> void:
 	if _fog == null:
 		_visible.clear()
 		return
-	_visible = _fog.call("visible_tiles", unit_cells(), _terrain.get("bounds"))
+	var terrain_blocked: Dictionary = _terrain.get("blocked")
+	var blocked := terrain_blocked.duplicate()
+	blocked.make_read_only()
+	_visible = _fog.call("visible_tiles", unit_cells(), _terrain.get("bounds"), blocked)
 	_explored.merge(_visible)
 
 func _process(delta: float) -> void:
@@ -250,7 +255,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_fog = null
 					_status = "Fog removed. Terrain, route and save providers stay active."
 				else:
-					_fog = _load_provider("simple_fog", "vision.tiles")
+					_fog = _load_provider(_fog_resume_id, "vision.tiles")
 					_status = "Fog provider attached." if _fog != null else "Fog provider not available."
 				_update_vision()
 			KEY_P:

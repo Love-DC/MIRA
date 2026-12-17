@@ -4,7 +4,7 @@ extends RefCounted
 ## this module returns only the union of currently visible cells.
 const VIEW_RADIUS: int = 3
 
-func visible_tiles(units: Array[Vector2i], bounds: Vector2i) -> Dictionary:
+func visible_tiles(units: Array[Vector2i], bounds: Vector2i, _blocked: Dictionary = {}) -> Dictionary:
 	var visible := {}
 	for unit in units:
 		if not _inside(unit, bounds):
