@@ -1,0 +1,79 @@
+import json
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+from experiments.assembly.tools.assembly_mod_profile import apply
+from experiments.assembly.tools.compose_demo import DEMO
+from mods.import_package import import_package
+
+PANEL = Path(__file__).resolve().parents[1] / "tools" / "export_assembly_mod.pyw"
+exports = runpy.run_path(str(PANEL))
+export_mod = exports["export_mod"]
+
+
+class AssemblyModExportPanelTests(unittest.TestCase):
+    def test_panel_export_is_a_real_importable_and_applicable_mod(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "test-mod.zip"
+            library = root / "library"
+            library.mkdir(mode=0o700)
+            descriptor = export_mod(package, "studio.clear_route", 1, "external", None)
+            with ZipFile(package) as zip_file:
+                self.assertCountEqual(zip_file.namelist(), ["catalog.json", "studio.clear_route.json"])
+                self.assertEqual(json.loads(zip_file.read("studio.clear_route.json"))["assembly_selection"],
+                                 {"routes": "external", "fog": None})
+            self.assertEqual(import_package(package, library), descriptor)
+            profile = root / "picked.json"
+            pins = {"studio.clear_route": {"version": 1, "sha256": descriptor["sha256"], "enabled": True}}
+            profile.write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+            choice = root / "choice.json"
+            parent = DEMO / "composition.json"
+            before = parent.read_bytes()
+            apply(library, profile, parent, choice)
+            self.assertEqual(json.loads(choice.read_bytes()), {**json.loads(before), "routes": "external", "fog": None})
+            self.assertEqual(parent.read_bytes(), before)
+            before_zip = package.read_bytes()
+            with self.assertRaises(FileExistsError):
+                export_mod(package, "studio.clear_route", 2, "grid_astar", "shadow_fog")
+            self.assertEqual(package.read_bytes(), before_zip)
+
+    def test_panel_button_callback_writes_after_file_choice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "chosen.zip"
+            root = Mock()
+            status = []
+            def variables(value):
+                return SimpleNamespace(get=lambda: value, set=status.append)
+            button = Mock()
+            controls = SimpleNamespace(Frame=Mock(), Entry=Mock(), Combobox=Mock(), Label=Mock(), Button=button)
+            ask = Mock(side_effect=["", str(target)])
+            tk = SimpleNamespace(Tk=lambda: root, StringVar=variables,
+                                 filedialog=SimpleNamespace(asksaveasfilename=ask), ttk=controls)
+            def two_clicks():
+                export = button.call_args.kwargs["command"]
+                export()
+                self.assertFalse(target.exists())
+                export()
+            root.mainloop.side_effect = two_clicks
+            with patch.dict("sys.modules", tkinter=tk):
+                exports["main"]()
+            self.assertTrue(target.is_file())
+            self.assertIn("已导出 MOD", status[-1])
+
+    def test_work_bundle_name_and_unbundled_provider_are_not_exported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "lookalike.mira-assembly.zip"
+            with self.assertRaises(ValueError):
+                export_mod(package, "studio.test", 1, "external", None)
+            self.assertFalse(package.exists())
+            package = root / "bad.zip"
+            with self.assertRaises(ValueError):
+                export_mod(package, "studio.test", 1, "../path_external.gd", None)
+            self.assertFalse(package.exists())
