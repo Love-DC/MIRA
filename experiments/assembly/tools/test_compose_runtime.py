@@ -57,6 +57,62 @@ class CompositionRuntimeTest(unittest.TestCase):
         self.check_plays(self.smoke("--composition", hybrid), "external", "true")
         self.assertEqual((DEMO / "composition.json").read_bytes(), before)
 
+    def test_recipient_plays_and_derives_using_only_received_json(self):
+        # Both workspaces are children of this test's disposable temp directory.
+        author = self.scratch / "A author workspace"
+        recipient = self.scratch / "B recipient & workspace"
+        author.mkdir()
+        recipient.mkdir()
+        author_parent = author / "private parent.json"
+        author_parent.write_text(json.dumps(self.base), encoding="utf-8")
+
+        def run(command, workspace, profile):
+            env = {**os.environ, "APPDATA": str(profile), "XDG_DATA_HOME": str(profile),
+                   "PYTHONUTF8": "1"}
+            return subprocess.run(
+                command, cwd=workspace, env=env, capture_output=True, text=True,
+                encoding="utf-8", timeout=30,
+            )
+
+        def derive(workspace, profile, parent, output, *choices):
+            return run(
+                [sys.executable, str(TOOL), "derive", "--parent", str(parent), "--output",
+                 str(output), *choices], workspace, profile,
+            )
+
+        author_profile = author / "profile"
+        recipient_profile = recipient / "profile"
+        shared = author / "first draft.json"
+        sent = author_parent.read_bytes()
+        create = derive(author, author_profile, author_parent, shared,
+                        "--routes", "external", "--fog", "none")
+        self.assertEqual(create.returncode, 0, create.stdout + create.stderr)
+        self.assertEqual(author_parent.read_bytes(), sent)
+        payload = shared.read_bytes()
+        self.assertEqual(json.loads(payload), {**self.base, "routes": "external", "fog": None})
+        inbox = recipient / "来自 A & 组合.json"
+        shutil.copyfile(shared, inbox)
+        self.assertEqual(list(recipient.iterdir()), [inbox])
+        # This is not a user's checkout or save directory.
+        shutil.rmtree(author)
+        self.assertFalse(author.exists())
+
+        def play(path, *, fog):
+            result = run(
+                [GODOT, "--headless", "--path", str(DEMO), "--", "--smoke",
+                 "--composition", str(path)], recipient, recipient_profile,
+            )
+            self.check_plays(result, "external", fog)
+
+        play(inbox, fog="false")
+        fork = recipient / "B fork of received composition.json"
+        result = derive(recipient, recipient_profile, inbox, fork, "--fog", "simple_fog")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(json.loads(fork.read_bytes()), {**json.loads(payload), "fog": "simple_fog"})
+        play(fork, fog="true")
+        self.assertEqual(inbox.read_bytes(), payload)
+        play(inbox, fog="false")
+
     def test_invalid_manifest_never_boots_default_composition(self):
         trials = (
             ("{", "not a valid JSON object"),
