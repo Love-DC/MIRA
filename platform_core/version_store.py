@@ -6,7 +6,7 @@ Use a different private store per app, channel, platform and architecture.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from inspect import isawaitable
@@ -128,7 +128,12 @@ class VersionStore:
             require((await result if isawaitable(result) else result) is True, "候选版本未通过校验或健康检查")
             _verify(path, record)
 
-    async def activate(self, release: StagedRelease, *, validate, health):
+    async def activate(self, release: StagedRelease, *, validate, health, publication=None):
+        """Publish an optional verified install tree under the same writer lock.
+
+        The caller's context manager must remove its published tree if pointer
+        publication fails. It must not execute the candidate or change trust.
+        """
         require(type(release) is StagedRelease and (release.app_id, release.channel) ==
                 (self.app_id, self.channel), "不是此版本仓的发行制品")
         require(type(release.sequence) is int and 1 <= release.sequence <= MAX_SEQUENCE, "无效的发行序号")
@@ -146,12 +151,20 @@ class VersionStore:
                 record = CachedRelease(release.version, release.sequence, release.kind, digest, size).check()
                 await self._check_candidate(path, record, validate, health)
                 destination = self.blobs / record.sha256
-                if destination.exists() or destination.is_symlink():
-                    _verify(destination, record)
-                else:
-                    os.replace(path, destination)
-                    _verify(destination, record)
-                self._commit(record, old["current"], record.sequence, scratch)
+                created = False
+                with (publication(path, record) if publication else nullcontext()):
+                    try:
+                        if destination.exists() or destination.is_symlink():
+                            _verify(destination, record)
+                        else:
+                            os.replace(path, destination)
+                            created = True
+                            _verify(destination, record)
+                        self._commit(record, old["current"], record.sequence, scratch)
+                    except BaseException:
+                        if created:
+                            destination.unlink()
+                        raise
                 return record
 
     async def rollback(self, *, validate, health):

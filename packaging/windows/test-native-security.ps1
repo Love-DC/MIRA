@@ -82,6 +82,8 @@ try {
     $env:MIRA_NATIVE_STAGE_FIXTURES = $fixtureRootPath
     python -m unittest discover -s tests -p test_native_stage_switch.py -v
     if ($LASTEXITCODE -ne 0) { throw 'Virtual app eligibility and health transaction failed' }
+    python -m unittest discover -s tests -p test_windows_game_install.py -v
+    if ($LASTEXITCODE -ne 0) { throw 'Independent Windows installation transaction failed' }
   } finally {
     $sha.Dispose()
   }
