@@ -23,7 +23,8 @@ class CreatorModPinCopyTests(unittest.TestCase):
 
     def test_copy_distinguishes_two_pins_at_the_same_version_without_applying(self):
         dialog = self.make_dialog(1)
-        LocalModDialog.copy_version_reference(dialog)
+        # A focused button's Return must not bubble to the dialog's Apply.
+        self.assertEqual(LocalModDialog.copy_version_reference(dialog, object()), "break")
         dialog.clipboard_clear.assert_called_once_with()
         dialog.clipboard_append.assert_called_once_with(
             "id=studio.fog\nversion=1\nsha256=" + "b" * 64)

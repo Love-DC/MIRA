@@ -182,11 +182,11 @@ class LocalModDialog(simpledialog.Dialog):
         ttk.Label(master, textvariable=self.copy_status).pack(anchor="w", padx=8)
         return self.selector
 
-    def copy_version_reference(self):
+    def copy_version_reference(self, _event=None):
         index = self.selector.current()
         if not 0 <= index < len(self.choices):
             self.copy_status.set("请先选择一个版本。")
-            return
+            return "break"
         choice = self.choices[index]
         reference = f"id={choice.mod_id}\nversion={choice.version}\nsha256={choice.sha256}"
         try:
@@ -194,13 +194,16 @@ class LocalModDialog(simpledialog.Dialog):
             self.clipboard_append(reference)
         except tk.TclError:
             self.copy_status.set("找不到可用的剪贴板。")
-            return
+            return "break"
         self.copy_status.set("已复制选中条目的版本和完整 SHA-256。")
+        return "break"
 
     def buttonbox(self):
         buttons = ttk.Frame(self)
         ttk.Button(buttons, text="应用到草稿", command=self.ok).pack(side="left", padx=5, pady=5)
-        ttk.Button(buttons, text="复制版本标识", command=self.copy_version_reference).pack(side="left", padx=5, pady=5)
+        copy = ttk.Button(buttons, text="复制版本标识", command=self.copy_version_reference)
+        copy.pack(side="left", padx=5, pady=5)
+        copy.bind("<Return>", self.copy_version_reference)
         ttk.Button(buttons, text="取消", command=self.cancel).pack(side="left", padx=5, pady=5)
         self.bind("<Return>", self.ok)
         self.bind("<Escape>", self.cancel)
