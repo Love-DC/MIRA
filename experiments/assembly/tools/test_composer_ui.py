@@ -239,6 +239,92 @@ class ComposerTest(unittest.TestCase):
             process.assert_not_called()
         self.assertFalse(self.child.exists())
 
+    def test_copy_needed_dependency_without_importing_enabling_or_applying(self):
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+        from composer_ui import LocalModDialog
+        from tools import mod_creator
+
+        folder = self.child.parent
+        library = folder / "private"
+        library.mkdir(mode=0o700)
+        ordinary = folder / "plain.zip"
+        export_assembly_mod(ordinary, "friends.clear", 1, {"fog": None})
+        import_assembly_mod(ordinary, library)
+        manifest = folder / "source.json"
+        manifest.write_text(json.dumps({
+            "schema": 1, "id": "friends.fog", "version": 1, "provider": "content",
+            "default_enabled": False, "requires": {"friends.core": 2},
+            "assembly_selection": {"fog": None},
+        }), encoding="utf-8")
+        payload, descriptor = mod_creator.validate(manifest)
+        archive = folder / "requires.zip"
+        archive.write_bytes(mod_creator.archive(payload, descriptor))
+        main = import_assembly_mod(archive, library)
+        record = library / (main.sha256 + ".json")
+        snapshot = {path.name: path.read_bytes() for path in library.iterdir()}
+        root, ui = self.make_window(godot=self.engine, mod_library=library)
+        root.geometry("481x439")
+        initial = ui._draft_selection()
+        errors = []
+
+        def exercise(phase="select", attempt=0):
+            dialog = next((w for w in ui.winfo_children() if isinstance(w, LocalModDialog)), None)
+            button = getattr(dialog, "copy_dependency_button", None)
+            ready = (dialog is not None and button is not None and dialog.winfo_viewable()
+                     and dialog.selector.winfo_viewable()
+                     and (phase != "copy" or (button.winfo_viewable() and button.winfo_width() > 1)))
+            if not ready and attempt < 30:
+                root.after(50, lambda: exercise(phase, attempt + 1))
+                return
+            if dialog is None:
+                errors.append(AssertionError("local MOD chooser did not appear"))
+                root.destroy()
+                return
+            try:
+                self.assertTrue(ready, "main or clipboard button did not map")
+                if phase == "select":
+                    self.assertEqual(button.winfo_manager(), "")
+                    self.assertEqual(dialog.choices[dialog.selector.current()].mod_id, "friends.clear")
+                    root.clipboard_clear()
+                    root.clipboard_append("untouched until explicit action")
+                    dialog.selector.current(next(i for i, pin in enumerate(dialog.choices) if pin == main))
+                    dialog.selector.event_generate("<<ComboboxSelected>>")
+                    root.after(50, lambda: exercise("copy"))
+                    return
+
+                self.assertEqual(root.clipboard_get(), "untouched until explicit action")
+                self.assertTrue(button.bind("<Return>"))
+                button.invoke()
+                self.assertEqual(root.clipboard_get(), "id=friends.core\nversion=2")
+                self.assertIn("未指定文件指纹", dialog.copy_status.get())
+                # A once-valid selected main MOD must not keep authorizing copies.
+                root.clipboard_clear()
+                root.clipboard_append("do not replace")
+                record.write_bytes(snapshot[record.name] + b" ")
+                try:
+                    button.invoke()
+                    self.assertEqual(root.clipboard_get(), "do not replace")
+                    self.assertIn("未复制", dialog.copy_status.get())
+                finally:
+                    record.write_bytes(snapshot[record.name])
+                dialog.selector.current(0)
+                dialog.selector.event_generate("<<ComboboxSelected>>")
+                self.assertEqual(button.winfo_manager(), "")
+            except Exception as exc:
+                errors.append(exc)
+            dialog.cancel()
+
+        with patch("composer_ui.subprocess.Popen") as process:
+            root.after(60, exercise)
+            ui.apply_mod_button.invoke()
+            if errors:
+                raise errors[0]
+            self.assertEqual(ui._draft_selection(), initial)
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            self.assertFalse(self.child.exists())
+            self.assertEqual({path.name: path.read_bytes() for path in library.iterdir()}, snapshot)
+            process.assert_not_called()
+
     def test_single_dependency_requires_a_manually_chosen_exact_support_pin(self):
         from assembly_mod_profile import ImportedChoice, apply, apply_imported_choice, import_assembly_mod
         from composer_ui import LocalModDialog
