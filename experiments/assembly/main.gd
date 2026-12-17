@@ -5,6 +5,13 @@ const ORIGIN := Vector2(24, 64)
 const CELL := 24
 const SAVE_PATH := "user://mira-assembly/demo.json"
 
+const MAX_SELECTION_BYTES := 16 * 1024
+const SELECTION_CAPABILITIES := {
+	"terrain": "terrain.cells", "orders": "units.orders", "routes": "routes.cardinal",
+	"fog": "vision.tiles", "snapshot": "snapshot.unit_tiles",
+}
+
+var _custom_selection := false
 var _manifest: Dictionary
 var _catalog: Dictionary
 var _terrain: RefCounted
@@ -42,16 +49,70 @@ func _load_provider(id: String, capability: String) -> RefCounted:
 	var resource := ResourceLoader.load("res://" + file) as Script
 	return resource.new() as RefCounted if resource != null and resource.can_instantiate() else null
 
+func _choose_manifest(arguments: PackedStringArray) -> bool:
+	var index := arguments.find("--composition")
+	var alternate := "--alternate" in arguments
+	if index == -1:
+		_manifest = _read_object("res://composition-alt.json" if alternate else "res://composition.json")
+		return true
+	if alternate or arguments.count("--composition") != 1 or index + 1 >= arguments.size():
+		_failure = "Use --composition once with one JSON file; do not combine it with --alternate."
+		return false
+	var path := arguments[index + 1].replace("\\", "/")
+	if not path.is_absolute_path() or path.begins_with("//") or "://" in path or path.get_extension().to_lower() != "json":
+		_failure = "Composition must be an absolute local .json file path."
+		return false
+	var parent := DirAccess.open(path.get_base_dir())
+	if parent == null or parent.is_link(path.get_file()) or not FileAccess.file_exists(path):
+		_failure = "Composition file not found or not a regular local JSON file."
+		return false
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() > MAX_SELECTION_BYTES:
+		_failure = "Cannot read composition, or its JSON exceeds 16 KiB."
+		return false
+	var decoded := JSON.new()
+	if decoded.parse(file.get_buffer(mini(file.get_length(), MAX_SELECTION_BYTES + 1)).get_string_from_utf8()) != OK or not decoded.data is Dictionary:
+		_failure = "Composition is not a valid JSON object."
+		return false
+	_manifest = decoded.data
+	_custom_selection = true
+	return true
+
+
+func _check_custom_selection() -> bool:
+	for key in _manifest:
+		if key != "schema" and not SELECTION_CAPABILITIES.has(key):
+			_failure = "Composition contains an unknown field."
+			return false
+	for slot in SELECTION_CAPABILITIES:
+		if not _manifest.has(slot):
+			_failure = "Composition is missing the '%s' selection." % slot
+			return false
+		var id: Variant = _manifest[slot]
+		if id == null and slot == "fog":
+			continue
+		if not id is String or not _catalog.has(id):
+			_failure = "Composition '%s' must select a shipped provider ID." % slot
+			return false
+		var entry: Dictionary = _catalog[id]
+		if entry.get("capability") != SELECTION_CAPABILITIES[slot] or entry.get("contract") != 1:
+			_failure = "Composition '%s' selects an incompatible provider." % slot
+			return false
+	return true
+
+
 func _ready() -> void:
 	var arguments := OS.get_cmdline_user_args()
 	if "--smoke" in arguments:
 		call_deferred("_export_smoke")
-	var alternate := "--alternate" in arguments
-	_manifest = _read_object("res://composition-alt.json" if alternate else "res://composition.json")
+	if not _choose_manifest(arguments):
+		return
 	var catalog := _read_object("res://components.json")
 	_catalog = catalog.get("providers", {})
 	if _manifest.get("schema") != 1 or catalog.get("schema") != 1:
 		_failure = "A schema-1 composition and provider catalogue are required."
+		return
+	if _custom_selection and not _check_custom_selection():
 		return
 	_terrain = _load_provider(str(_manifest.get("terrain")), "terrain.cells")
 	_orders = _load_provider(str(_manifest.get("orders")), "units.orders")
@@ -78,7 +139,11 @@ func _ready() -> void:
 func _export_smoke() -> void:
 	var alternate := "--alternate" in OS.get_cmdline_user_args()
 	var expected := "external" if alternate else "grid_astar"
-	if not _failure.is_empty() or _route_id != expected or fog_enabled() == alternate or unit_cells().size() != 2:
+	var expect_fog := not alternate
+	if _custom_selection and _failure.is_empty():
+		expected = str(_manifest["routes"])
+		expect_fog = _manifest["fog"] != null
+	if not _failure.is_empty() or _route_id != expected or fog_enabled() != expect_fog or unit_cells().size() != 2:
 		printerr("MIRA_ASSEMBLY_SMOKE scene/provider setup failed: ", _failure)
 		get_tree().quit(1)
 		return
