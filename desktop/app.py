@@ -197,6 +197,10 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
+    from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
+    if is_windows():
+        add_steam_shortcuts_button(shell, root).grid(row=5, column=0, sticky="w", pady=(6, 0))
+
     def poll_test_operation():
         nonlocal pending_operation, operation_notice, local_windows_test_launch
         try:
