@@ -1,0 +1,93 @@
+name: External Windows signed fixture version probe (one time)
+on:
+  push:
+    branches: [ci/windows-external-signed-probe-once]
+    paths: ['.github/workflows/windows-external-signed-probe-once.yml']
+permissions:
+  contents: read
+jobs:
+  signed-version-probe:
+    if: github.repository == 'Love-DC/MIRA' && github.ref == 'refs/heads/ci/windows-external-signed-probe-once'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify exact official Win64 bytes and run only the local version probe
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('mira-version-probe-' + [guid]::NewGuid().ToString('N'))
+          New-Item -Type Directory -Path $root | Out-Null
+          try {
+            $zip = Join-Path $root 'OpenSSH-Win64.zip'
+            $url = 'https://github.com/PowerShell/Win32-OpenSSH/releases/download/10.4.0.0p1-Preview/OpenSSH-Win64.zip'
+            $download = Join-Path $env:SystemRoot 'System32\curl.exe'
+            & $download --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 50 --max-filesize 10485760 --output $zip $url
+            if ($LASTEXITCODE -ne 0) { throw 'Official fixture download failed' }
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne 'b67ff8becd203502190ec42ac7787c24c2cd3325ed7700485fe7a1c83d2a7957') {
+              throw 'Official fixture release digest does not match'
+            }
+            @'
+          from hashlib import sha256
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          from zipfile import ZipFile
+
+          from platform_core.windows_publisher import verify_installer
+
+          scratch = Path(sys.argv[1]).resolve(strict=True)
+          archive = scratch / "OpenSSH-Win64.zip"
+          cwd, home = scratch / "app", scratch / "isolated-user"
+          cwd.mkdir()
+          home.mkdir()
+          executable_hash = "ee115a1b833261034dcb2e5b862e6571f6dcedc084c555ea0df45ae7fd42c5e0"
+          dll_hash = "b4cbfd202d52ec0f094bfa328414c74b05b51234df95d2eb42e5fdb47160c9b5"
+          publisher_pin = "d33927e4dda9b91def9f8ed282549a49217ed8cacf54577a690963cbc5eff3ed"
+
+          # Ignore services, scripts, hosts and keys in the official ZIP.
+          with ZipFile(archive) as package:
+              for name, expected in (("ssh.exe", executable_hash), ("libcrypto.dll", dll_hash)):
+                  member = "OpenSSH-Win64/" + name
+                  matches = [item for item in package.infolist() if item.filename == member]
+                  if len(matches) != 1 or not 0 < matches[0].file_size <= 10 * 1024**2:
+                      raise SystemExit("Official fixture member missing or ambiguous")
+                  data = package.read(matches[0])
+                  if sha256(data).hexdigest() != expected:
+                      raise SystemExit("Official fixture member digest does not match")
+                  with (cwd / name).open("xb") as output:
+                      output.write(data)
+
+          executable = cwd / "ssh.exe"
+          # This fingerprint was recorded as a fixture pin independently of
+          # the run; it is not a production publisher or certificate root.
+          verify_installer(executable, expected_sha256=executable_hash, publisher_sha256=publisher_pin)
+          print("MIRA_SIGNED_FIXTURE version_only_prerequisite=passed", flush=True)
+
+          # This one opt-in CI entry point permits exactly this version command.
+          # No inherited secrets, SSH configuration, agents, arguments or host.
+          system = Path(os.environ["SystemRoot"])
+          clean_env = dict(SystemRoot=str(system), WINDIR=str(system), PATH=str(system / "System32"),
+                           TEMP=str(home), TMP=str(home), HOME=str(home), USERPROFILE=str(home),
+                           APPDATA=str(home), LOCALAPPDATA=str(home),
+                           HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):])
+          result = subprocess.run([str(executable), "-V"], cwd=cwd, env=clean_env,
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=12, check=False)
+          banner = re.search(rb"(?m)^OpenSSH_for_Windows_10\.4(?:p1)?(?=[,\s])",
+                             result.stdout + b"\n" + result.stderr)
+          if result.returncode != 0 or banner is None:
+              raise SystemExit("Pinned version-only process did not return its expected identity")
+          print("MIRA_SIGNED_FIXTURE version=" + banner.group().decode("ascii") + " exit=0")
+          '@ | python - $root
+            if ($LASTEXITCODE -ne 0) { throw 'Publisher or version-only probe failed' }
+          } finally {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
