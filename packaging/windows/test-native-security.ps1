@@ -41,10 +41,11 @@ try {
     throw 'Test fixture certificate did not sign its single executable'
   }
   if ((Get-AuthenticodeSignature -LiteralPath $binary).Status.ToString() -eq 'Valid') {
-    throw 'Fixture unexpectedly trusted before temporary runner root setup'
+    throw 'Untrusted fixture must not be accepted'
   }
   Write-Output 'MIRA_NATIVE_AUTHENTICODE fixture=signed_untrusted'
   # Use an installed Microsoft tool only as a read-only data fixture.
+  # This probe never trusts the self-signed certificate or makes it a release option.
   # The leaf pin comes from that independently selected installed file,
   # not from the temporary TUF feed or the signed candidate ZIP.
   $paths = @(
@@ -85,11 +86,14 @@ try {
     $sha.Dispose()
   }
 } finally {
-  Remove-Item Env:\MIRA_NATIVE_PUBLISHER_SHA256,Env:\MIRA_NATIVE_SIGNED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_SHA256,Env:\MIRA_NATIVE_STAGE_FIXTURES -ErrorAction SilentlyContinue
-  if ($null -ne $cert) {
-    $runnerKey = 'Cert:\CurrentUser\My\' + $cert.Thumbprint
-    if (Test-Path -LiteralPath $runnerKey) { Remove-Item -LiteralPath $runnerKey -DeleteKey -Force }
+  try {
+    Remove-Item Env:\MIRA_NATIVE_PUBLISHER_SHA256,Env:\MIRA_NATIVE_SIGNED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_SHA256,Env:\MIRA_NATIVE_STAGE_FIXTURES -ErrorAction SilentlyContinue
+    if ($null -ne $cert) {
+      $runnerKey = 'Cert:\CurrentUser\My\' + $cert.Thumbprint
+      if (Test-Path -LiteralPath $runnerKey) { Remove-Item -LiteralPath $runnerKey -DeleteKey -Force }
+    }
+  } finally {
+    if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
   }
-  if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 }
 Write-Output 'MIRA_NATIVE_AUTHENTICODE_TUF result=passed'
