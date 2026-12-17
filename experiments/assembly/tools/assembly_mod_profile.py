@@ -88,6 +88,11 @@ def _required_support(library, main):
     return next(iter(declared.items()))
 
 
+def dependency_request(library: Path, main: ImportedChoice) -> tuple[str, int]:
+    """Read only the verified main pin's one declared direct dependency."""
+    return _required_support(private_library(library), main)
+
+
 def _is_support(data):
     return "assembly_selection" not in data and not data.get("requires", {})
 
