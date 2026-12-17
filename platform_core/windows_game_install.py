@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from hashlib import file_digest
 from pathlib import Path
 import re
 import shutil
 import stat
+from zipfile import ZipFile
 
-from .desktop_bundle import _parts, prepare_desktop_candidate
+from .desktop_bundle import _MAX_FILES, _parts, _plan, prepare_desktop_candidate
 from .https_transport import _private_directory
 from .signed_release import stage_signed_release
 from .version_store import CachedRelease, VersionStore
@@ -31,18 +33,8 @@ def _real_private_directory(directory: Path):
         raise ValueError("private installation directory cannot be a reparse point")
 
 
-async def install_approved_windows_app(updater, store: VersionStore, *,
-                                       platform: str, arch: str, approved_sequence: int, approved_sha256: str,
-                                       publisher_sha256: str, entrypoint: str,
-                                       sidecars: dict[str, str]) -> InstalledWindowsApp:
-    """Install, but do not launch, one independently approved Windows ZIP.
-
-    This is an opt-in API with no desktop route or default app strategy.
-    The caller supplies a TUF updater with independent trust/transport/cache
-    and an OS-private app/channel/platform store. The entrypoint and all
-    permitted sidecars and pins come from independent approval, never from a
-    release manifest. Previously installed trees are not overwritten.
-    """
+def _approved_policy(platform, arch, approved_sequence, approved_sha256, publisher_sha256,
+                     entrypoint, sidecars):
     if (platform, arch) != ("windows", "x86_64"):
         raise ValueError("an explicit Windows x64 installation target is required")
     if (type(approved_sequence) is not int or not 1 <= approved_sequence < 2**53
@@ -62,7 +54,69 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
         if path.casefold() in paths:
             raise ValueError("duplicate approved Windows install member")
         paths.add(path.casefold())
+    return files
 
+
+def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str]) -> str:
+    _real_private_directory(directory)
+    expected = {entrypoint, *files}
+    found = set()
+    waiting = [directory]
+    entries = 0
+    while waiting:
+        for path in waiting.pop().iterdir():
+            entries += 1
+            if entries > _MAX_FILES * 12:
+                raise ValueError("installed tree is larger than the supported Windows layout")
+            relative = path.relative_to(directory).as_posix()
+            _parts(relative)
+            attrs = path.lstat()
+            if (stat.S_ISLNK(attrs.st_mode)
+                    or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise ValueError("installed tree contains a link or reparse point")
+            if stat.S_ISDIR(attrs.st_mode):
+                waiting.append(path)
+            elif stat.S_ISREG(attrs.st_mode) and relative in expected:
+                found.add(relative)
+            else:
+                raise ValueError("installed files differ from the explicit app policy")
+    if found != expected:
+        raise ValueError("installed files differ from the explicit app policy")
+    for name, pin in files.items():
+        if _digest(directory / name) != pin:
+            raise ValueError("an approved Windows sidecar does not match")
+    return _digest(directory / entrypoint)
+
+
+def _cached_entry_digest(archive: Path, entrypoint: str, files: dict[str, str]) -> str:
+    """Hash approved contents from the verified cache without extracting it."""
+    with ZipFile(archive) as bundle:
+        members = {"/".join(parts): item for item, parts, directory
+                   in _plan(bundle, _parts(entrypoint)) if not directory}
+        if set(members) != {entrypoint, *files}:
+            raise ValueError("cached files differ from the explicit app policy")
+        for name, pin in files.items():
+            with bundle.open(members[name]) as stream:
+                if file_digest(stream, "sha256").hexdigest() != pin:
+                    raise ValueError("cached Windows sidecar differs from the approved hash")
+        with bundle.open(members[entrypoint]) as stream:
+            return file_digest(stream, "sha256").hexdigest()
+
+
+async def install_approved_windows_app(updater, store: VersionStore, *,
+                                       platform: str, arch: str, approved_sequence: int, approved_sha256: str,
+                                       publisher_sha256: str, entrypoint: str,
+                                       sidecars: dict[str, str]) -> InstalledWindowsApp:
+    """Install, but do not launch, one independently approved Windows ZIP.
+
+    This is an opt-in API with no desktop route or default app strategy.
+    The caller supplies a TUF updater with independent trust/transport/cache
+    and an OS-private app/channel/platform store. The entrypoint and all
+    permitted sidecars and pins come from independent approval, never from a
+    release manifest. Previously installed trees are not overwritten.
+    """
+    files = _approved_policy(platform, arch, approved_sequence, approved_sha256,
+                             publisher_sha256, entrypoint, sidecars)
     _real_private_directory(store.home)
     _real_private_directory(store.blobs)
     current = store.verified_state()
@@ -87,14 +141,8 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
         try:
             with prepare_desktop_candidate(archive, record, scratch=store.home,
                                            entrypoint=entrypoint) as candidate:
-                actual = {path.relative_to(candidate.directory).as_posix()
-                          for path in candidate.directory.rglob("*") if path.is_file()}
-                if actual != {entrypoint, *files}:
-                    raise ValueError("installed files differ from the explicit app policy")
-                for name, pin in files.items():
-                    if _digest(candidate.directory / name) != pin:
-                        raise ValueError("an approved Windows sidecar does not match")
-                verify_installer(candidate.executable, expected_sha256=_digest(candidate.executable),
+                executable_sha = _entry_digest(candidate.directory, entrypoint, files)
+                verify_installer(candidate.executable, expected_sha256=executable_sha,
                                  publisher_sha256=publisher_sha256)
                 # The pointer is not committed until this same-volume rename succeeds.
                 candidate.directory.rename(destination)
@@ -118,3 +166,43 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
         record = await store.activate(release, validate=lambda *_: True, health=lambda *_: True,
                                       publication=publish)
     return InstalledWindowsApp(record, destination)
+
+
+async def rollback_approved_windows_app(store: VersionStore, *, platform: str, arch: str,
+                                        approved_sequence: int, approved_sha256: str,
+                                        publisher_sha256: str, entrypoint: str,
+                                        sidecars: dict[str, str]) -> InstalledWindowsApp:
+    """Select the approved previous installed tree without reinstalling or launching.
+
+    Reuse the existing per-app VersionStore transaction. The verified cached
+    ZIP supplies the expected executable bytes, and the independent policy
+    supplies the publisher and sidecar pins. Missing or changed files do not
+    trigger automatic repair or a pointer change.
+    """
+    files = _approved_policy(platform, arch, approved_sequence, approved_sha256,
+                             publisher_sha256, entrypoint, sidecars)
+    _real_private_directory(store.home)
+    _real_private_directory(store.blobs)
+    install_root = store.home / "installed"
+    _real_private_directory(install_root)
+
+    def validate(archive, record):
+        if (record.sequence, record.sha256) != (approved_sequence, approved_sha256):
+            raise ValueError("previous installed Windows version changed since approval")
+        previous = install_root / record.sha256
+        if not previous.is_dir():
+            raise ValueError("previous installed Windows tree is missing")
+        installed_entry = _entry_digest(previous, entrypoint, files)
+        expected_entry = _cached_entry_digest(archive, entrypoint, files)
+        if installed_entry != expected_entry:
+            raise ValueError("previous installed executable differs from the approved ZIP")
+        verify_installer(previous / entrypoint, expected_sha256=expected_entry,
+                         publisher_sha256=publisher_sha256)
+        # Native validation can take time. Check the locally installed files
+        # again before letting the existing pointer transaction proceed.
+        if _entry_digest(previous, entrypoint, files) != expected_entry:
+            raise ValueError("previous installed executable changed during verification")
+        return True
+
+    record = await store.rollback(validate=validate, health=lambda *_: True)
+    return InstalledWindowsApp(record, install_root / record.sha256)

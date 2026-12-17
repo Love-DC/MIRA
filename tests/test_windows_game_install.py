@@ -15,7 +15,7 @@ if signed.CryptoSigner is not None:
     from tuf.ngclient import Updater
 
     from platform_core.version_store import VersionStore
-    from platform_core.windows_game_install import install_approved_windows_app
+    from platform_core.windows_game_install import install_approved_windows_app, rollback_approved_windows_app
     from tools.build_preview_feed import build_preview_series
 
 
@@ -54,7 +54,7 @@ def make_source(directory, sequence, tool, sidecar):
                      and os.environ.get("MIRA_NATIVE_SIGNED_FIXTURE"),
                      "requires the isolated native Windows fixture job")
 class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
-    async def test_publish_complete_tree_only_after_independent_checks(self):
+    async def test_install_and_rollback_only_complete_approved_trees(self):
         runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
         tool = Path(os.environ["MIRA_NATIVE_SIGNED_FIXTURE"]).resolve(strict=True)
         self.assertTrue(tool.is_relative_to(runner))
@@ -153,7 +153,70 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((first.directory / SIDECAR).read_bytes(), one)
                 self.assertEqual(install.verified_state(),
                                  {"current": replacement.record, "previous": first.record, "highest": 2})
-            self.assertEqual(inspector_calls, ["verified"] * 4)
+
+                latest_pointer = install.pointer.read_bytes()
+
+                async def undo(*, accepted_sha=digests[0], accepted_pin=pin):
+                    return await rollback_approved_windows_app(
+                        install, platform="windows", arch="x86_64",
+                        approved_sequence=1, approved_sha256=accepted_sha, publisher_sha256=accepted_pin,
+                        entrypoint=ENTRY, sidecars={SIDECAR: digest(one)})
+
+                def assert_current_version_unchanged():
+                    self.assertEqual(install.pointer.read_bytes(), latest_pointer)
+                    self.assertEqual(install.verified_state()["current"], replacement.record)
+                    self.assertEqual(install.verified_state()["highest"], 2)
+                    self.assertEqual((replacement.directory / SIDECAR).read_bytes(), two)
+                    self.assertEqual(unrelated.read_bytes(), b"must remain untouched")
+
+                with self.assertRaisesRegex(ValueError, "changed since approval"):
+                    await undo(accepted_sha=digests[1])
+                assert_current_version_unchanged()
+
+                quarantined = first.directory.with_name("test-hidden-old-tree")
+                first.directory.rename(quarantined)
+                try:
+                    with self.assertRaisesRegex(ValueError, "previous installed Windows tree is missing"):
+                        await undo()
+                    self.assertFalse(first.directory.exists())
+                    assert_current_version_unchanged()
+                finally:
+                    quarantined.rename(first.directory)
+
+                old_sidecar = first.directory / SIDECAR
+                old_sidecar.write_bytes(b"first fixture tampered")
+                with self.assertRaisesRegex(ValueError, "sidecar does not match"):
+                    await undo()
+                self.assertEqual(old_sidecar.read_bytes(), b"first fixture tampered")
+                assert_current_version_unchanged()
+                old_sidecar.write_bytes(one)
+
+                unexpected = first.directory / "unapproved.dll"
+                unexpected.write_bytes(b"unapproved fixture data")
+                with self.assertRaisesRegex(ValueError, "files differ from the explicit app policy"):
+                    await undo()
+                self.assertTrue(unexpected.is_file())
+                assert_current_version_unchanged()
+                unexpected.unlink()
+
+                old_entry = first.directory / ENTRY
+                old_entry.write_bytes(b"not the cached executable")
+                with self.assertRaisesRegex(ValueError, "executable differs"):
+                    await undo()
+                self.assertEqual(old_entry.read_bytes(), b"not the cached executable")
+                assert_current_version_unchanged()
+                old_entry.write_bytes(tool_bytes)
+
+                with self.assertRaisesRegex(ValueError, "independently pinned publisher"):
+                    await undo(accepted_pin=wrong_pin)
+                assert_current_version_unchanged()
+                restored = await undo()
+                self.assertEqual(restored, first)
+                self.assertEqual(install.verified_state(),
+                                 {"current": first.record, "previous": replacement.record, "highest": 2})
+                self.assertEqual((first.directory / SIDECAR).read_bytes(), one)
+                self.assertEqual((replacement.directory / SIDECAR).read_bytes(), two)
+            self.assertEqual(inspector_calls, ["verified"] * 6)
             self.assertIsNone(second.verified_state()["current"])
             self.assertFalse((second.home / "installed").exists())
             self.assertEqual(unrelated.read_bytes(), b"must remain untouched")
