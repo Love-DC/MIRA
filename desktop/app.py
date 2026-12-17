@@ -76,7 +76,8 @@ def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
 
 
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
-                fixture_download=None, bundled_unavailable=False, open_creator=None):
+                fixture_download=None, bundled_unavailable=False, open_creator=None,
+                local_windows_test_launch=None):
     import tkinter as tk
     from tkinter import ttk
 
@@ -180,11 +181,27 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
+    def launch_selected_test():
+        picked = listing.curselection()
+        if local_windows_test_launch is None or not picked:
+            return
+        try:
+            local_windows_test_launch.start(rows[picked[0]])
+        except (OSError, RuntimeError, ValueError):
+            from tkinter import messagebox
+            messagebox.showerror("无法启动测试版",
+                                 "当前安装版本未获批准、正在变更或未通过校验。未启动。", parent=root)
+            refresh()
+
     def refresh(_=None):
         nonlocal help_open
         help_open = False
         help_button.configure(text="预览说明")
         picked = listing.curselection()
+        if local_windows_test_launch is not None:
+            enabled = bool(picked) and local_windows_test_launch.available(rows[picked[0]])
+            actions[1].configure(text="启动已批准测试版" if enabled else "启动",
+                                 command=launch_selected_test, state="normal" if enabled else "disabled")
         if picked:
             row = rows[picked[0]]
             if fixture_panel is not None and has_fixture_entry:
@@ -196,6 +213,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             title.set(name)
             channel = "测试渠道" if row["channel"] == "preview" else "稳定渠道"
             hint = installation_hint(row, test_panel=test_panel, bundled_unavailable=bundled_unavailable)
+            if local_windows_test_launch is not None and enabled:
+                hint = "当前安装版本已配置为本地启动测试。点击时会重新校验；不会自动启动。"
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
         else:
             title.set("空应用库")
@@ -217,7 +236,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
 
 def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_fixture_unavailable=False,
-         open_creator=None):
+         open_creator=None, local_windows_test_launch=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--catalog", type=Path, help="读取本地离线预览目录")
@@ -280,7 +299,7 @@ def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_f
             fixture_dir = default_fixture_dir
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
                                platform_check_dir=fixture_dir, fixture_download=fixture_download,
-                               open_creator=open_creator,
+                               open_creator=open_creator, local_windows_test_launch=local_windows_test_launch,
                                bundled_unavailable=(default_fixture_unavailable and fixture_dir is None
                                                     and not trusted and args.catalog is None))
         root.mainloop()

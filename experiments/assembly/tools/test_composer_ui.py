@@ -430,7 +430,12 @@ class ComposerTest(unittest.TestCase):
         def in_popup(step, support, attempt=0):
             dialog = next((w for w in ui.winfo_children() if isinstance(w, LocalModDialog)
                            and w.choose_dependency == support), None)
-            if (dialog is None or not dialog.winfo_viewable()) and attempt < 30:
+            controls = (dialog, dialog.selector) if dialog is not None else ()
+            if support and dialog is not None:
+                controls += (dialog.import_support_button,)
+            mapped = controls and all(w.winfo_viewable() and w.winfo_width() > 1 for w in controls)
+            if not mapped and attempt < 30:
+                # A native Toplevel can become visible before Windows maps its ttk children.
                 root.after(50, lambda: in_popup(step, support, attempt + 1))
                 return
             if dialog is None:
@@ -438,7 +443,8 @@ class ComposerTest(unittest.TestCase):
                 root.destroy()
                 return
             try:
-                self.assertTrue(dialog.winfo_viewable())
+                self.assertTrue(mapped, "native recipient picker controls were not mapped: "
+                                + str([(str(w), w.winfo_viewable(), w.winfo_width()) for w in controls]))
                 step(dialog)
             except Exception as exc:
                 errors.append(exc)
