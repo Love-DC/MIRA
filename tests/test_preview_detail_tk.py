@@ -79,6 +79,9 @@ class PreviewDetailTkTests(unittest.TestCase):
                 self.assertGreater(description.yview()[0], 0.0)
                 description.event_generate("<Tab>")
                 root.update()
+                self.assertIs(root.focus_get(), shell.nametowidget("preview_help"))
+                root.focus_get().event_generate("<Tab>")
+                root.update()
                 panel = shell.grid_slaves(row=4, column=0)[0]
                 self.assertIs(root.focus_get(), panel.nametowidget("install_a"))
                 download = panel.nametowidget("download_b")
@@ -93,6 +96,35 @@ class PreviewDetailTkTests(unittest.TestCase):
                 self.assertTrue(all(button.instate(["disabled"]) for button in actions))
             finally:
                 root.destroy()
+
+    def test_missing_bundle_and_empty_library_offer_keyboard_help(self):
+        root, listing, _, actions = make_window([])
+        self.addCleanup(root.destroy)
+        root.geometry("545x400")
+        root.update()
+        root.focus_force()
+        listing.focus_set()
+        root.update()
+        shell = listing.master
+        detail = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+        help_button = shell.nametowidget("preview_help")
+        self.assertIn("开始菜单打开「MIRA Preview」", detail.get("1.0", "end"))
+        self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+        self.assertTrue(help_button.winfo_ismapped())
+        listing.event_generate("<Tab>")
+        root.update()
+        self.assertIs(root.focus_get(), detail)
+        detail.event_generate("<Tab>")
+        root.update()
+        self.assertIs(root.focus_get(), help_button)
+        help_button.invoke()
+        root.update()
+        self.assertIs(root.focus_get(), detail)
+        self.assertIn("Platform Check", detail.get("1.0", "end"))
+        self.assertIn("Alt+F4", detail.get("1.0", "end"))
+        self.assertEqual(help_button.cget("text"), "返回")
+        help_button.invoke()
+        self.assertIn("未加载应用目录", detail.get("1.0", "end"))
 
     def test_missing_bundle_keeps_installed_versions_manageable(self):
         from hashlib import sha256

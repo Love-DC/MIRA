@@ -119,7 +119,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     body.bind("<Tab>", move_detail_focus)
     body.bind("<Shift-Tab>", lambda event: move_detail_focus(event, backward=True))
-    show_detail("平台可以独立打开。加载游戏目录后，这里将显示游戏详情。")
+    empty_detail = "未加载应用目录。Windows 用户可从开始菜单打开「MIRA Preview」，查看随预览版提供的应用目录。"
+    show_detail(empty_detail)
     buttons = ttk.Frame(shell)
     buttons.grid(row=2, column=1, sticky="w")
     actions = [ttk.Button(buttons, text=t, state="disabled", name=n)
@@ -129,6 +130,28 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if mod_import_root is not None:
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
+    help_open = False
+
+    def toggle_preview_help():
+        nonlocal help_open
+        if help_open:
+            refresh()
+            return
+        help_open = True
+        help_button.configure(text="返回")
+        title.set("预览说明")
+        show_detail(
+            "不安装任何游戏也可以使用 MIRA。\n\n"
+            "Unbroken Frontier 目前只展示信息，不能通过 MIRA 安装。\n"
+            "要体验安装和切换版本，请在应用库选择「Platform Check」，"
+            "并使用该条目下方的测试面板（如有）。\n\n"
+            "如果应用库为空，Windows 用户可从开始菜单打开「MIRA Preview」，"
+            "查看预览版自带的应用目录。可用 Alt+F4 关闭窗口。"
+        )
+        body.focus_set()
+
+    help_button = ttk.Button(shell, text="预览说明", command=toggle_preview_help, name="preview_help")
+    help_button.grid(row=2, column=0, sticky="w")
     ttk.Label(shell, text=("签名目录已验证 · 仅测试面板允许安装已知制品" if trusted else
                            "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
 
@@ -142,6 +165,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
     def refresh(_=None):
+        nonlocal help_open
+        help_open = False
+        help_button.configure(text="预览说明")
         picked = listing.curselection()
         if picked:
             row = rows[picked[0]]
@@ -155,6 +181,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             channel = "测试渠道" if row["channel"] == "preview" else "稳定渠道"
             hint = installation_hint(row, test_panel=test_panel, bundled_unavailable=bundled_unavailable)
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
+        else:
+            title.set("空应用库")
+            show_detail(empty_detail)
 
     # Measure the requested controls and five detail lines with the current
     # Tk font scaling before selecting any title from an external catalog.
