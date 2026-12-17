@@ -1,0 +1,6 @@
+{
+  "id": "example_vision",
+  "capability": "vision.tiles",
+  "contract": 1,
+  "script": "adapter.gd"
+}
