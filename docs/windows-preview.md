@@ -1,0 +1,44 @@
+# MIRA Windows 预览：安装、试玩与反馈
+
+这是 **Windows x64 启动器预览**，不是正式签名发行。它能离线安装和管理自带的
+Platform Check A/B 测试应用；**不能安装 Unbroken Frontier**。不用另装
+Python、Go、Godot 或游戏。
+
+## 下载一份预览包
+
+- [Windows 安装包 ZIP](https://github.com/Love-DC/MIRA/actions/runs/49959915403/artifacts/17073262216)。
+  如 GitHub 要求登录，登录后从该链接下载，或到[同一构建页面](https://github.com/Love-DC/MIRA/actions/runs/49959915403)
+  的 Artifacts 选择 `frontier-hub-windows-preview-test-only`。不需要另外下载测试应用 ZIP。
+- 这是提交 [`a8c08bb0`](https://github.com/Love-DC/MIRA/commit/a8c08bb0b0590c6fc2e0c42bc30bf85b82242c42)
+  的固定产物，GitHub 标记到期时间为 2027-03-17 02:30 UTC。过期时去
+  [Windows 预览构建页](https://github.com/Love-DC/MIRA/actions/workflows/preview.yml) 选最近一次
+  **main 成功构建**中的同名产物；不要从镜像下载未知文件。
+- 如果要核对这一个 ZIP，右键所在文件夹选择「在终端中打开」，执行
+  `Get-FileHash -Algorithm SHA256 -LiteralPath '你下载的 ZIP 文件名.zip'`。
+  此批 ZIP 预期 SHA-256 是
+  `b7ade7cdb3b25e563f838df56fedf86805aaa7f577f510d47a06e4751e168266`。
+  这不是解压后 EXE 的摘要，也不能替代 Windows 的安全判断。
+
+## 手动走一遍（约 5 分钟）
+
+1. 解压 ZIP，打开 `FrontierHub-Preview-Windows-x64.exe`。安装向导和开始菜单显示
+   **MIRA Preview**，EXE 沿用旧文件名。按默认路径安装即可；不要指向现有游戏目录。
+   如果 Windows 或组织策略拦截这个未签名预览，请停止并记录原文，不要关闭防护或绕过限制。
+2. 从开始菜单打开 **MIRA Preview**，选 **Platform Check（仅测试）**。在下方点
+   「安装 / 切换 A」，看到「当前：A」后再点「启动已安装版本」。应弹出
+   `Platform Check 0.1.0`，关掉弹窗回 MIRA。
+3. 点「安装 / 切换 B」，再启动，确认弹窗是 `Platform Check 0.2.0`。
+   点「回退上个版本」，确认当前回到 A；重开 MIRA 后仍应显示 A。
+4. 点「卸载测试应用」并确认。当前应显示「未安装」，启动和回退变灰；MIRA 与其他
+   游戏不受影响。若希望卸载 MIRA 本身，请在 Windows 设置的「已安装的应用」中
+   找 **MIRA Preview**，不要手动删除存档目录。
+5. 可选：窗口缩小后用 Tab 从应用列表进入详情，Page Down 翻页，再按 Tab 到测试按钮。
+   如果看不到面板，选中 Platform Check 并读详情里的制品校验提示；保留这条提示再反馈。
+
+## 哪些已验证
+
+[原生 Windows runner](https://github.com/Love-DC/MIRA/actions/runs/49959915403/job/153992613061)
+实际安装、启动和重装 MIRA，验过内置 A/B，并核对重装前后测试标记的 SHA-256 不变。
+它也确认未签名预览会被平台的签名校验门禁拒绝。**这些不能代替普通 Windows 桌面的
+手动验收。** 若失败，反馈构建号、Windows 版本、显示缩放、停在哪一步，以及界面
+原文或截图；不需要附真实游戏存档。

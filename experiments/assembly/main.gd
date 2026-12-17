@@ -1,0 +1,269 @@
+extends Node2D
+## Composition root: catalog selects providers; this scene handles input and drawing.
+
+const ORIGIN := Vector2(24, 64)
+const CELL := 24
+const SAVE_PATH := "user://mira-assembly/demo.json"
+
+var _manifest: Dictionary
+var _catalog: Dictionary
+var _terrain: RefCounted
+var _orders: RefCounted
+var _routes: RefCounted
+var _fog: RefCounted
+var _snapshot: RefCounted
+var _route_id := ""
+var _draw_terrain: Dictionary = {}
+var _explored: Dictionary = {}
+var _visible: Dictionary = {}
+var _dragging := false
+var _drag_start := Vector2.ZERO
+var _drag_end := Vector2.ZERO
+var _elapsed := 0.0
+var _status := "Drag a box around both scouts, then right-click an open tile."
+var _failure := ""
+var _target := Vector2i(-1, -1)
+
+func _read_object(path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {}
+	var parsed: Variant = JSON.parse_string(file.get_as_text())
+	return parsed if parsed is Dictionary else {}
+
+func _load_provider(id: String, capability: String) -> RefCounted:
+	var entry: Dictionary = _catalog.get(id, {})
+	if entry.get("capability") != capability or entry.get("contract") != 1:
+		return null
+	# Only locally shipped, catalogued scripts; never evaluate a downloaded manifest.
+	var file: String = entry.get("script", "")
+	if file.is_empty() or file.get_file() != file or not file.ends_with(".gd"):
+		return null
+	var resource := ResourceLoader.load("res://" + file) as Script
+	return resource.new() as RefCounted if resource != null and resource.can_instantiate() else null
+
+func _ready() -> void:
+	var arguments := OS.get_cmdline_user_args()
+	if "--smoke" in arguments:
+		call_deferred("_export_smoke")
+	var alternate := "--alternate" in arguments
+	_manifest = _read_object("res://composition-alt.json" if alternate else "res://composition.json")
+	var catalog := _read_object("res://components.json")
+	_catalog = catalog.get("providers", {})
+	if _manifest.get("schema") != 1 or catalog.get("schema") != 1:
+		_failure = "A schema-1 composition and provider catalogue are required."
+		return
+	_terrain = _load_provider(str(_manifest.get("terrain")), "terrain.cells")
+	_orders = _load_provider(str(_manifest.get("orders")), "units.orders")
+	_route_id = str(_manifest.get("routes"))
+	_routes = _load_provider(_route_id, "routes.cardinal")
+	_snapshot = _load_provider(str(_manifest.get("snapshot")), "snapshot.unit_tiles")
+	var fog_id: Variant = _manifest.get("fog")
+	if fog_id != null:
+		_fog = _load_provider(str(fog_id), "vision.tiles")
+	if _terrain == null or _orders == null or _routes == null or _snapshot == null or (fog_id != null and _fog == null):
+		_failure = "A selected component is missing or incompatible. Check composition.json."
+		return
+	_orders.call("reset", _terrain.get("spawns"))
+	# Assemble terrain from identified chunks; providers own blocked cells.
+	var bounds: Vector2i = _terrain.get("bounds")
+	var last_chunk: Vector2i = _terrain.call("chunk_of", bounds - Vector2i.ONE)
+	for y in range(last_chunk.y + 1):
+		for x in range(last_chunk.x + 1):
+			var chunk: Dictionary = _terrain.call("build_chunk", Vector2i(x, y))
+			_draw_terrain.merge(chunk)
+	_update_vision()
+	queue_redraw()
+
+func _export_smoke() -> void:
+	var alternate := "--alternate" in OS.get_cmdline_user_args()
+	var expected := "external" if alternate else "grid_astar"
+	if not _failure.is_empty() or _route_id != expected or fog_enabled() == alternate or unit_cells().size() != 2:
+		printerr("MIRA_ASSEMBLY_SMOKE scene/provider setup failed: ", _failure)
+		get_tree().quit(1)
+		return
+	var end := Vector2i(22, 11)
+	var route: Array = _route(unit_cells()[0], end)
+	if route.is_empty() or route.back() != end:
+		printerr("MIRA_ASSEMBLY_SMOKE route failed")
+		get_tree().quit(1)
+		return
+	var prior: Vector2i = unit_cells()[0]
+	for cell: Vector2i in route:
+		var gap := (cell - prior).abs()
+		if gap.x + gap.y != 1 or not is_walkable(cell):
+			printerr("MIRA_ASSEMBLY_SMOKE route crosses an invalid cell")
+			get_tree().quit(1)
+			return
+		prior = cell
+	print("MIRA_ASSEMBLY_SMOKE provider=%s fog=%s route=%d" % [_route_id, str(fog_enabled()), route.size()])
+	get_tree().quit(0)
+
+
+func unit_cells() -> Array[Vector2i]:
+	if _orders == null:
+		return []
+	var result: Array[Vector2i] = _orders.get("cells")
+	return result.duplicate()
+
+func selected_count() -> int:
+	var selected: Array = _orders.get("selected") if _orders != null else []
+	return selected.size()
+
+func path_provider() -> String:
+	return _route_id
+
+func fog_enabled() -> bool:
+	return _fog != null
+
+func is_walkable(cell: Vector2i) -> bool:
+	if _terrain == null:
+		return false
+	var region := Rect2i(Vector2i.ZERO, _terrain.get("bounds"))
+	var blocked: Dictionary = _terrain.get("blocked")
+	return region.has_point(cell) and not blocked.has(cell)
+
+func tile_center(cell: Vector2i) -> Vector2:
+	return ORIGIN + (Vector2(cell) + Vector2(0.5, 0.5)) * CELL
+
+func _cell(pixel: Vector2) -> Vector2i:
+	return Vector2i(((pixel - ORIGIN) / CELL).floor())
+
+func _route(from: Vector2i, to: Vector2i) -> Array:
+	return _routes.call("find_route", from, to, _terrain.get("bounds"), _terrain.get("blocked"))
+
+func _update_vision() -> void:
+	if _fog == null:
+		_visible.clear()
+		return
+	_visible = _fog.call("visible_tiles", unit_cells(), _terrain.get("bounds"))
+	_explored.merge(_visible)
+
+func _process(delta: float) -> void:
+	if _orders == null or not _failure.is_empty():
+		return
+	_elapsed += delta
+	if _elapsed >= 0.095:
+		_elapsed = 0.0
+		if _orders.call("step"):
+			_update_vision()
+			queue_redraw()
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _failure.is_empty() or _orders == null:
+		return
+	if event is InputEventMouseMotion and _dragging:
+		_drag_end = event.position
+		queue_redraw()
+	elif event is InputEventMouseButton:
+		var pos: Vector2 = event.position
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_drag_start = pos
+				_drag_end = pos
+				_dragging = true
+			elif _dragging:
+				_dragging = false
+				_drag_end = pos
+				_orders.call("select_pixels", Rect2(_drag_start, _drag_end - _drag_start).abs(), _cell(pos), Callable(self, "tile_center"))
+			queue_redraw()
+		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
+			var goal := _cell(pos)
+			if not is_walkable(goal):
+				_status = "That tile is blocked or outside the map."
+			elif selected_count() == 0:
+				_status = "Select a scout or drag around the squad first."
+			else:
+				var routed: int = _orders.call("order", goal, Callable(self, "_route"), Callable(self, "is_walkable"))
+				_target = goal
+				_status = "%d scout(s) sent to %s" % [routed, str(goal)] if routed else "No route to the destination."
+			queue_redraw()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_F:
+				if _fog != null:
+					_fog = null
+					_status = "Fog removed. Terrain, route and save providers stay active."
+				else:
+					_fog = _load_provider("simple_fog", "vision.tiles")
+					_status = "Fog provider attached." if _fog != null else "Fog provider not available."
+				_update_vision()
+			KEY_P:
+				var next := "external" if _route_id != "external" else "grid_astar"
+				var provider := _load_provider(next, "routes.cardinal")
+				if provider != null:
+					_routes = provider
+					_route_id = next
+					_status = "Route provider switched for the next order."
+				else:
+					_status = "Alternate provider not available; current provider retained."
+			KEY_F5: _save()
+			KEY_F9: _load()
+		queue_redraw()
+
+func _save() -> void:
+	var cells := unit_cells()
+	if cells.size() != 2 or cells[0] == cells[1]:
+		_status = "Wait for the scouts to clear the same tile, then save."
+		return
+	var code: int = _snapshot.call("write_snapshot", SAVE_PATH, cells)
+	_status = "Checkpoint saved in the demo profile." if code == OK else "Checkpoint could not be saved."
+
+func _load() -> void:
+	var packet: Dictionary = _snapshot.call("read_snapshot", SAVE_PATH)
+	if not packet.get("ok", false):
+		_status = "No valid checkpoint. Existing world left unchanged."
+		return
+	var cells: Array[Vector2i] = packet["positions"]
+	if cells.size() != 2 or cells[0] == cells[1] or not is_walkable(cells[0]) or not is_walkable(cells[1]):
+		_status = "Checkpoint incompatible with this terrain. Existing world retained."
+		return
+	_orders.call("reset", cells)
+	_target = Vector2i(-1, -1)
+	_update_vision()
+	_status = "Checkpoint restored."
+
+func _draw() -> void:
+	var font := ThemeDB.fallback_font
+	draw_string(font, Vector2(24, 33), "MIRA / ASSEMBLY FIELD", HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color("#e8f7fa"))
+	draw_string(font, Vector2(470, 32), "Independent component composition", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#79abb5"))
+	if not _failure.is_empty():
+		draw_string(font, Vector2(24, 96), _failure, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffd194"))
+		return
+	if _terrain == null or _orders == null:
+		return
+	for cell: Vector2i in _draw_terrain:
+		var point := ORIGIN + Vector2(cell) * CELL
+		var tile := Rect2(point, Vector2(CELL - 1, CELL - 1))
+		var wall: bool = _draw_terrain[cell]
+		var tint := Color("#8b6954") if wall else (Color("#3b6464") if ((cell.x + cell.y) % 2) == 0 else Color("#396061"))
+		if _fog != null and not _visible.has(cell):
+			tint = tint.darkened(0.49) if _explored.has(cell) else Color("#18272d")
+		draw_rect(tile, tint)
+		if cell.x % 8 == 0:
+			draw_line(point, point + Vector2(0,CELL), Color("#58767b"), 1.0)
+		if cell.y % 8 == 0:
+			draw_line(point, point + Vector2(CELL,0), Color("#58767b"), 1.0)
+	var cells := unit_cells()
+	var selection: Array = _orders.get("selected")
+	for i in range(cells.size()):
+		var center := tile_center(cells[i])
+		var tint := Color("#ffd38c") if i == 0 else Color("#a5e9f2")
+		draw_circle(center, 8, tint)
+		if selection.has(i):
+			draw_arc(center, 11.0, 0.0, TAU, 24, Color.WHITE, 1.7, true)
+	if is_walkable(_target):
+		draw_arc(tile_center(_target), 8.0, 0.0, TAU, 24, Color("#fff1af"), 1.4, true)
+	if _dragging:
+		var drag := Rect2(_drag_start, _drag_end - _drag_start).abs()
+		draw_rect(drag, Color(0.6, 0.95, 1.0, 0.14))
+		draw_rect(drag, Color("#b1eff4"), false, 1.3)
+	var x := 810.0
+	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
+	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
+		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "",
+		"CONTROLS", "Drag: select", "Right click: move", "F: toggle fog", "P: swap routes", "F5: save / F9: load", "",
+		"Selected: %d" % selected_count()]
+	for i in range(rows.size()):
+		draw_string(font, Vector2(x, 125 + 24 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))
+	draw_string(font, Vector2(24, 650), _status, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#fbd5a0"))
