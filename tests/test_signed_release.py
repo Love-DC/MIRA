@@ -5,6 +5,8 @@ from dataclasses import replace
 import hashlib
 import io
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -158,11 +160,22 @@ class SignedReleaseTests(unittest.TestCase):
             signer.assert_called_once()
             self.assertEqual(signer.call_args.kwargs["publisher_sha256"], pin)
 
-    def test_host_offer_installs_pinned_a_then_b_without_losing_a_on_failed_update(self):
+    def test_host_windows_lifecycle_with_one_approved_store_and_separate_platform(self):
         app = "mira-host-install-demo"
         row = {"app_id": app, "channel": CHANNEL}
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         store = VersionStore(home / "private", app, CHANNEL)
+        user_files = {
+            home / "saves" / "test-world.sav": b"\x00exact-save\xff",
+            home / "mod-library" / "test-mod.zip": b"exact-local-mod",
+        }
+        for path, content in user_files.items():
+            path.parent.mkdir()
+            path.write_bytes(content)
+
+        def check_user_files():
+            self.assertEqual({path: path.read_bytes() for path in user_files}, user_files)
+
         cache = self.enterContext(tempfile.TemporaryDirectory())
         key = CryptoSigner.generate_ed25519()
         clock = datetime.now(timezone.utc).replace(microsecond=0)
@@ -209,6 +222,14 @@ class SignedReleaseTests(unittest.TestCase):
             state_bytes = store.pointer.read_bytes()
             installed = store.home / "installed" / old.sha256
             self.assertTrue(installed.is_dir())
+            check_user_files()
+
+            # The only simulated operations are the native signature boundary
+            # and process creation; nothing launches as part of installation.
+            process.assert_not_called()
+            current.start(row)
+            process.assert_called_once_with([str(installed / "test.exe")], cwd=installed, shell=False)
+            check_user_files()
 
             version = 2
             update = replace(current, install_sequence=2)
@@ -222,6 +243,8 @@ class SignedReleaseTests(unittest.TestCase):
             self.assertTrue(installed.is_dir())
             self.assertFalse((store.home / "installed" / offer_b.sha256).exists())
             self.assertFalse((store.blobs / offer_b.sha256).exists())
+            self.assertEqual(process.call_count, 1)
+            check_user_files()
 
             def unexpected_ledger_change(*_args, **_kwargs):
                 self.assertTrue((store.home / ".writer").is_file())
@@ -236,6 +259,7 @@ class SignedReleaseTests(unittest.TestCase):
             self.assertEqual(store.state()["highest"], 2)
             self.assertFalse((store.home / "installed" / offer_b.sha256).exists())
             self.assertFalse((store.blobs / offer_b.sha256).exists())
+            check_user_files()
 
             # Only the test removes its injected out-of-band mutation.
             store.pointer.write_bytes(state_bytes)
@@ -243,9 +267,45 @@ class SignedReleaseTests(unittest.TestCase):
             updated = asyncio.run(update.install(row, offer_b))
             self.assertTrue(updated.available(row))
             self.assertEqual(store.state()["previous"], old)
-            self.assertEqual(store.state()["current"].sequence, 2)
+            latest = store.state()["current"]
+            self.assertEqual(latest.sequence, 2)
+            other_tree = store.home / "installed" / latest.sha256
             self.assertTrue(installed.is_dir())
-            process.assert_not_called()
+            self.assertEqual(process.call_count, 1)
+            check_user_files()
+
+            updated.start(row)
+            self.assertEqual(process.call_count, 2)
+            process.assert_called_with([str(other_tree / "test.exe")], cwd=other_tree, shell=False)
+            check_user_files()
+
+            shown = updated.rollback_candidate(row)
+            self.assertEqual(shown, (latest, old))
+            reverted = asyncio.run(updated.rollback(row, shown))
+            self.assertEqual(store.state(), {"current": old, "previous": latest, "highest": 2})
+            self.assertTrue(reverted.available(row))
+            self.assertEqual(process.call_count, 2)
+            check_user_files()
+
+            shown = reverted.uninstall_candidate(row)
+            result = reverted.uninstall(row, shown)
+            self.assertEqual(result.removed, (old.sha256, latest.sha256))
+            self.assertEqual(result.remaining, ())
+            self.assertEqual(store.state(), {"current": None, "previous": None, "highest": 2})
+            self.assertFalse(installed.exists())
+            self.assertFalse(other_tree.exists())
+            self.assertTrue(all((store.blobs / record.sha256).is_file() for record in (old, latest)))
+            self.assertEqual(process.call_count, 2)
+            check_user_files()
+
+        # Reopen the platform in a fresh interpreter after the app is gone.
+        # This runs MIRA, not the dummy application or any Windows executable.
+        reopened = subprocess.run([sys.executable, "-m", "desktop.app", "--headless"],
+                                  cwd=Path(__file__).resolve().parents[1], check=True,
+                                  capture_output=True, text=True, timeout=15)
+        self.assertEqual(json.loads(reopened.stdout), [])
+        self.assertIsNone(VersionStore(store.home, app, CHANNEL, create=False).state()["current"])
+        check_user_files()
 
     def test_library_is_verified_without_downloading_manifest_or_artifact(self):
         files, _ = self.fixture()
