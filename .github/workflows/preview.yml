@@ -113,6 +113,20 @@ jobs:
           if (-not (Test-Path $exe)) { throw 'Inno Setup 6 is missing from this runner' }
           & $exe packaging/windows/FrontierHub.iss
           if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+      - name: Reject actual unsigned preview in the native Authenticode guard
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'frontier-win-smoke-publisher'
+          New-Item -Path $work -ItemType Directory | Out-Null
+          $log = Join-Path $work 'publisher-negative.log'
+          $env:MIRA_UNSIGNED_PREVIEW_INSTALLER = (Resolve-Path packaging/windows/output/FrontierHub-Preview-Windows-x64.exe).Path
+          $shell = Join-Path ([System.Environment]::SystemDirectory) 'WindowsPowerShell/v1.0/powershell.exe'
+          $status = & $shell -NoLogo -NoProfile -NonInteractive -Command '(Get-AuthenticodeSignature -LiteralPath $env:MIRA_UNSIGNED_PREVIEW_INSTALLER).Status.ToString()'
+          if ($LASTEXITCODE -ne 0 -or $status -cne 'NotSigned') { throw "Expected an unsigned preview, got $status" }
+          "Windows signature policy: $status" | Tee-Object -FilePath $log
+          python -m unittest discover -s tests -p test_windows_publisher.py -v 2>&1 | Tee-Object -FilePath $log -Append
+          if ($LASTEXITCODE -ne 0) { throw 'Native publisher guard negative check failed' }
       - name: Install, start and uninstall the preview in an isolated runner directory
         shell: pwsh
         run: |
