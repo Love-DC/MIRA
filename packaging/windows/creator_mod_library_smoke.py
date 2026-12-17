@@ -126,7 +126,7 @@ def main():
     layout.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
     root.update()
     chosen_apply_offset = button_offset(root, layout.apply_mod_button)
-    import_offset = button_offset(root, layout.import_mod_button)
+    button_offset(root, layout.import_mod_button)
     layout.status.set(f"已导入 studio.fog · 版本 1 · {descriptor['sha256'][:12]}。未启用，未修改草稿。")
     root.update()
     imported_save_offset = button_offset(root, layout.save_button)
@@ -207,10 +207,25 @@ def main():
                 raise RuntimeError("Incorrect draft output or unexpected game launch")
             return path
 
-        # Choose the archive through the installed Creator's real file dialog.
-        click(app, import_offset, "import local Assembly MOD ZIP")
+        # The folder dialog restores focus to its chooser. Traverse the two
+        # enabled actions, rather than clicking during the focus restoration.
+        user.SetForegroundWindow(app)
+        wait_for(lambda: not window(choose_title) and user.GetForegroundWindow() == app,
+                 "Creator foreground before ZIP keyboard traversal", timeout=5)
+        time.sleep(0.25)
+        for stage in ("apply", "import"):
+            press(0x09)  # Folder chooser -> Apply -> Import.
+            time.sleep(0.15)
+            if user.GetForegroundWindow() != app:
+                raise RuntimeError(f"Creator lost foreground after Tab to {stage}")
+        key(0x20)
+        time.sleep(0.08)
+        key(0x20, True)
         import_title = "导入本地 Assembly MOD ZIP"
-        dialog = wait_for(lambda: window(import_title), "native local MOD archive picker")
+        dialog = wait_for(lambda: window(import_title), "native local MOD archive picker via Tab/Tab/Space")
+        if process_path(dialog) != creator:
+            raise RuntimeError("Wrong process opened the local MOD archive picker")
+        print("MIRA_GUI installed_mod_zip=keyboard_picker_owned_by_creator", flush=True)
         fill_path = getattr(input_proof, "fill_path_dialog", None) or input_proof.fill_save_dialog
         fill_path(dialog, archive)
         wait_for(lambda: not window(import_title) and pinned.is_file(), "installed import publishes the verified pin")
