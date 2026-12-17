@@ -28,3 +28,5 @@ The verifier does not fetch files. A match means only these current local bytes
 match the recorded values and built-in references. The record is not signed
 and does not prove authorship, derivation, license compatibility, or permission
 to distribute the candidate. Creating one is optional.
+
+For a complete example pairing newly written vision with the reviewed route provider in a separate Godot project, see [the independent author fixture](../../../../docs/assembly-external-author-fixture.md).
