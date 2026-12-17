@@ -147,6 +147,12 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if mod_import_root is not None:
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
+    rollback_button = None
+    rollback_shown = None
+    if local_windows_test_launch is not None:
+        rollback_button = ttk.Button(buttons, text="回退已批准版本", state="disabled",
+                                     name="rollback_approved_test")
+        rollback_button.pack(side="left")
     help_open = False
 
     def toggle_preview_help():
@@ -193,8 +199,23 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                                  "当前安装版本未获批准、正在变更或未通过校验。未启动。", parent=root)
             refresh()
 
+    def rollback_selected_test():
+        nonlocal local_windows_test_launch
+        picked = listing.curselection()
+        if local_windows_test_launch is None or rollback_shown is None or not picked:
+            return
+        from asyncio import run
+        try:
+            local_windows_test_launch = run(
+                local_windows_test_launch.rollback(rows[picked[0]], rollback_shown))
+        except (OSError, RuntimeError, ValueError):
+            from tkinter import messagebox
+            messagebox.showerror("无法回退测试版",
+                                 "上个版本已变更、正在使用版本仓或未通过校验。未切换版本。", parent=root)
+        refresh()
+
     def refresh(_=None):
-        nonlocal help_open
+        nonlocal help_open, rollback_shown
         help_open = False
         help_button.configure(text="预览说明")
         picked = listing.curselection()
@@ -202,6 +223,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             enabled = bool(picked) and local_windows_test_launch.available(rows[picked[0]])
             actions[1].configure(text="启动已批准测试版" if enabled else "启动",
                                  command=launch_selected_test, state="normal" if enabled else "disabled")
+            rollback_shown = local_windows_test_launch.rollback_candidate(rows[picked[0]]) if picked else None
+            rollback_button.configure(command=rollback_selected_test,
+                                      state="normal" if rollback_shown is not None else "disabled")
         if picked:
             row = rows[picked[0]]
             if fixture_panel is not None and has_fixture_entry:
@@ -215,6 +239,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             hint = installation_hint(row, test_panel=test_panel, bundled_unavailable=bundled_unavailable)
             if local_windows_test_launch is not None and enabled:
                 hint = "当前安装版本已配置为本地启动测试。点击时会重新校验；不会自动启动。"
+                if rollback_shown is not None:
+                    current, previous = rollback_shown
+                    hint += f"\n当前：{current.version}；上个获批：{previous.version}。回退不会自动启动。"
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
         else:
             title.set("空应用库")
