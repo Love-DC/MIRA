@@ -391,6 +391,8 @@ class Composer(ttk.Frame):
         self.scout_names = ()
         self.preview_process = None
         self._preview_import_path = None
+        self._draft_session = None
+        self._draft_timer = None
         self._imports = {}
         self.last_mod_export = None
         self.mod_trial = None
@@ -441,6 +443,9 @@ class Composer(ttk.Frame):
         self.sample_button = ttk.Button(actions, text="先试玩示例", command=self._play_sample)
         if self.paired_root is not None:
             self.sample_button.pack(side="right", padx=(0, 8))
+        if self.preview_configured:
+            self.draft_play_button = ttk.Button(self, text="试玩草稿（不保存进度）", command=self._play_draft)
+            self.draft_play_button.grid(row=10, columnspan=2, sticky="w", pady=(6, 0))
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
         elif self.paired_root is not None:
@@ -632,6 +637,8 @@ class Composer(ttk.Frame):
 
     def _close_imports(self, event):
         if event.widget is self:
+            if self._draft_session is not None:
+                self._collect_draft_session(*self._draft_session, closing=True)
             active = (self._preview_import_path if self.preview_process is not None
                       and self.preview_process.poll() is None else None)
             for selection in tuple(self._imports):
@@ -1139,6 +1146,68 @@ class Composer(ttk.Frame):
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         self._preview_import_path = selection
+
+    def _on_draft_timer(self, process, selection):
+        self._draft_timer = None
+        self._collect_draft_session(process, selection)
+
+    def _collect_draft_session(self, process, selection, *, closing=False):
+        if self._draft_session != (process, selection):
+            return
+        if self._draft_timer is not None:
+            self.after_cancel(self._draft_timer)
+            self._draft_timer = None
+        if process.poll() is None:
+            if not closing:
+                self._draft_timer = self.after(120, self._on_draft_timer, process, selection)
+                return
+            try:
+                # Only the volatile child we started via the explicit draft action.
+                process.terminate()
+                process.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                return  # Leave its files intact if it is still using them.
+        self._draft_session = None
+        if self.preview_process is process:
+            self._preview_import_path = None
+        self._discard_import(selection)
+
+    def _play_draft(self):
+        if not self.preview_configured or self.parent_value is None or self._preview_running():
+            return
+        if self._draft_session is not None:
+            self._collect_draft_session(*self._draft_session)
+        folder = selection = None
+        try:
+            value = self._draft_selection()
+            folder = Path(tempfile.mkdtemp(prefix="mira-assembly-draft-")).resolve()
+            work = folder / "work"
+            work.mkdir()
+            selection = work / "draft.json"
+            error = save_new_selection(selection, value, names=self.scout_names)
+            if error:
+                raise ValueError(error)
+            owned = {selection: selection.lstat()}
+            names = scout_names.attachment_for(selection)
+            if names.is_file():
+                owned[names] = names.lstat()
+            self._imports[selection] = (folder, owned)
+            args = preview_args(self.godot, selection, value, paired_root=self.paired_root)
+            self._start_preview([*args, "--draft-preview"], selection)
+            self._draft_session = self.preview_process, selection
+            self._draft_timer = self.after(120, self._on_draft_timer, *self._draft_session)
+        except (OSError, ValueError) as error:
+            if selection in self._imports:
+                self._discard_import(selection)
+            elif folder is not None:
+                for directory in (folder / "work", folder):
+                    try:
+                        directory.rmdir()
+                    except OSError:
+                        pass
+            self.status.set(f"未启动草稿试玩：{error}")
+        else:
+            self.status.set("已启动临时试玩。不读写原进度，不会保存或修改草稿。")
 
     def _play_sample(self):
         if self.paired_root is None or self._preview_running():

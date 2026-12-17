@@ -15,6 +15,7 @@ const SELECTION_CAPABILITIES := {
 
 var _snapshot_path := ""
 var _sample := false
+var _draft_preview := false
 var _custom_selection := false
 var _selection_path := ""
 var _scout_names: Array[String] = []
@@ -63,6 +64,10 @@ func _load_provider(id: String, capability: String) -> RefCounted:
 func _choose_manifest(arguments: PackedStringArray) -> bool:
 	var index := arguments.find("--composition")
 	var alternate := "--alternate" in arguments
+	_draft_preview = "--draft-preview" in arguments
+	if _draft_preview and (arguments.count("--draft-preview") != 1 or index == -1 or alternate or "--sample" in arguments):
+		_failure = "Use --draft-preview once with --composition, not --sample or --alternate."
+		return false
 	if "--sample" in arguments:
 		if index != -1 or alternate or arguments.count("--sample") != 1:
 			_failure = "Use --sample once, without --composition or --alternate."
@@ -166,7 +171,7 @@ func _ready() -> void:
 		else:
 			_relay_zones[0] = CANAL_RELAY.SITES[site]
 	# The snapshot provider limits stems to 48 characters. Schema-1 inputs are unchanged.
-	if not _sample:
+	if not _checkpoints_disabled():
 		_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
 	_relay_active = _manifest["terrain"] == "canal_crossings"
@@ -360,9 +365,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F9: _load()
 		queue_redraw()
 
+func _checkpoints_disabled() -> bool:
+	return _sample or _draft_preview
+
+
 func _save() -> void:
-	if _sample:
-		_status = "This sample does not save checkpoints."
+	if _checkpoints_disabled():
+		_status = "Draft preview does not save checkpoints." if _draft_preview else "This sample does not save checkpoints."
 		return
 	var cells := unit_cells()
 	if cells.size() != 2 or cells[0] == cells[1]:
@@ -372,8 +381,8 @@ func _save() -> void:
 	_status = "Checkpoint saved in the demo profile." if code == OK else "Checkpoint could not be saved."
 
 func _load() -> void:
-	if _sample:
-		_status = "This sample does not load checkpoints."
+	if _checkpoints_disabled():
+		_status = "Draft preview does not load checkpoints." if _draft_preview else "This sample does not load checkpoints."
 		return
 	var packet: Dictionary = _snapshot.call("read_snapshot", _snapshot_path)
 	if not packet.get("ok", false):
@@ -471,7 +480,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
 	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
 		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "",
-		"CONTROLS", "Drag: select", "Right click: move", "F: toggle fog", "P: swap routes", ("Sample: no saves" if _sample else "F5: save / F9: load"), "",
+		"CONTROLS", "Drag: select", "Right click: move", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")), "",
 		"Selected: %d" % selected_count()]
 	for i in range(rows.size()):
 		draw_string(font, Vector2(x, 125 + 24 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))

@@ -113,6 +113,35 @@ class CompositionRuntimeTest(unittest.TestCase):
         self.assertEqual(inbox.read_bytes(), payload)
         play(inbox, fog="false")
 
+    @unittest.skipUnless(sys.platform.startswith(("linux", "win")), "Requires an isolated Godot profile")
+    def test_recipient_draft_preview_uses_components_without_touching_same_composition_checkpoint(self):
+        profile = self.scratch / "mira-slots-draft-preview"
+        env = {**os.environ, "XDG_DATA_HOME": str(profile), "APPDATA": str(profile)}
+
+        def slot(phase, *more):
+            result = subprocess.run(
+                [GODOT, "--headless", "--path", str(DEMO), "--script", "res://verify_slots.gd",
+                 "--", phase, "--composition", str(self.selection), *more],
+                cwd=self.scratch, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
+
+        self.check_rejected(self.smoke("--draft-preview"), "Use --draft-preview once")
+        for provider in ("grid_astar", "external"):
+            self.selection.write_text(json.dumps({**self.base, "routes": provider, "fog": None}), encoding="utf-8")
+            self.check_plays(self.smoke("--composition", self.selection, "--draft-preview"), provider, "false")
+            marker = "MIRA_SLOT phase=write path="
+            actual = slot("write").split(marker, 1)[1].splitlines()[0]
+            self.assertTrue(actual.startswith("user://"))
+            before = {file: file.read_bytes() for file in profile.rglob("selection-*.json")}
+            self.assertIn(Path(actual).name, [file.name for file in before])
+            self.assertIn(f"MIRA_DRAFT provider={provider} fog=false checkpoint=none", slot("draft", "--draft-preview"))
+            self.assertEqual({file: file.read_bytes() for file in profile.rglob("selection-*.json")}, before)
+            self.assertIn("MIRA_SLOT phase=read path=" + actual, slot("read"))
+        self.selection.write_text(json.dumps({**self.base, "script": "untrusted.gd"}), encoding="utf-8")
+        self.check_rejected(self.smoke("--composition", self.selection, "--draft-preview"), "unknown field")
+
     def test_invalid_manifest_never_boots_default_composition(self):
         trials = (
             ("{", "not a valid JSON object"),
