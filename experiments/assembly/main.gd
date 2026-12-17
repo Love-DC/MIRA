@@ -38,7 +38,7 @@ var _status := "Drag a box around both scouts, then right-click an open tile."
 var _failure := ""
 var _target := Vector2i(-1, -1)
 var _relay_active := false
-var _relay_zone: Rect2i = CANAL_RELAY.ZONE
+var _relay_zones: Array[Rect2i] = [CANAL_RELAY.ZONE]
 var _relay_chinese_font: Font
 
 func _read_object(path: String) -> Dictionary:
@@ -112,7 +112,8 @@ func _check_custom_selection() -> bool:
 			return false
 	if has_relay_site:
 		var site: Variant = _manifest.get("relay_site")
-		if _manifest["terrain"] != "canal_crossings" or not site is String or not CANAL_RELAY.SITES.has(site):
+		if (_manifest["terrain"] != "canal_crossings" or not site is String
+				or (not CANAL_RELAY.SITES.has(site) and site != CANAL_RELAY.SPLIT_SITE)):
 			_failure = "Schema-2 requires a fixed relay site on Canal Crossings."
 			return false
 	return true
@@ -150,13 +151,17 @@ func _ready() -> void:
 		selections.append(_manifest[slot])
 	if version == 2:
 		selections.append(_manifest["relay_site"])
-		_relay_zone = CANAL_RELAY.SITES[_manifest["relay_site"]]
+		var site: String = _manifest["relay_site"]
+		if site == CANAL_RELAY.SPLIT_SITE:
+			_relay_zones.append(CANAL_RELAY.SITES["lower_relay"])
+		else:
+			_relay_zones[0] = CANAL_RELAY.SITES[site]
 	# The snapshot provider limits stems to 48 characters. Schema-1 inputs are unchanged.
 	_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
 	_relay_active = _manifest["terrain"] == "canal_crossings"
 	if _relay_active:
-		_relay_chinese_font = CANAL_RELAY.simplified_chinese_font(TranslationServer.get_locale())
+		_relay_chinese_font = CANAL_RELAY.simplified_chinese_font(TranslationServer.get_locale(), _relay_zones.size() > 1)
 	# Assemble terrain from identified chunks; providers own blocked cells.
 	var bounds: Vector2i = _terrain.get("bounds")
 	var last_chunk: Vector2i = _terrain.call("chunk_of", bounds - Vector2i.ONE)
@@ -206,7 +211,11 @@ func _export_smoke() -> void:
 		prior = cell
 	print("MIRA_ASSEMBLY_SMOKE provider=%s fog=%s route=%d" % [_route_id, str(fog_enabled()), route.size()])
 	if _manifest["schema"] == 2:
-		print("MIRA_ASSEMBLY_RELAY_SITE id=%s center=%s" % [_manifest["relay_site"], str(relay_center())])
+		if _relay_zones.size() > 1:
+			print("MIRA_ASSEMBLY_RELAY_SITE id=%s centers=%s,%s" % [_manifest["relay_site"],
+				str(relay_center()), str(_relay_zones[1].get_center())])
+		else:
+			print("MIRA_ASSEMBLY_RELAY_SITE id=%s center=%s" % [_manifest["relay_site"], str(relay_center())])
 	if not _scout_names.is_empty():
 		print("MIRA_ASSEMBLY_SCOUT_NAMES count=%d visible=%s" % [_scout_names.size(), str(_scout_font != null)])
 	get_tree().quit(0)
@@ -238,8 +247,8 @@ func is_walkable(cell: Vector2i) -> bool:
 	var blocked: Dictionary = _terrain.get("blocked")
 	return region.has_point(cell) and not blocked.has(cell)
 
-func _is_relay_destination(cell: Vector2i) -> bool:
-	return _relay_zone.has_point(cell) and is_walkable(cell)
+func _is_relay_destination(cell: Vector2i, zone: Rect2i) -> bool:
+	return zone.has_point(cell) and is_walkable(cell)
 
 
 func tile_center(cell: Vector2i) -> Vector2:
@@ -298,7 +307,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				# A squad order anywhere in the marked relay should place both scouts inside it.
 				# All other orders keep the ordinary walkable formation candidates.
-				var destination := Callable(self, "_is_relay_destination" if _relay_active and _relay_zone.has_point(goal) else "is_walkable")
+				var destination := Callable(self, "is_walkable")
+				if _relay_active:
+					for zone in _relay_zones:
+						if zone.has_point(goal):
+							destination = Callable(self, "_is_relay_destination").bind(zone)
+							break
 				var routed: int = _orders.call("order", goal, Callable(self, "_route"), destination)
 				_target = goal
 				_status = "%d scout(s) sent to %s" % [routed, str(goal)] if routed else "No route to the destination."
@@ -349,26 +363,34 @@ func _load() -> void:
 	_status = "Checkpoint restored."
 
 func relay_center() -> Vector2i:
-	return _relay_zone.get_center()
+	return _relay_zones[0].get_center()
 
 
 func relay_feedback() -> String:
 	if not _relay_active:
 		return ""
-	return CANAL_RELAY.feedback(CANAL_RELAY.occupied_tiles(unit_cells(), _relay_zone))
+	return CANAL_RELAY.feedback(_relay_count(unit_cells()), _relay_zones.size() > 1)
+
+
+func _relay_count(cells: Array[Vector2i]) -> int:
+	if _relay_zones.size() > 1:
+		return CANAL_RELAY.occupied_stations(cells, _relay_zones)
+	return CANAL_RELAY.occupied_tiles(cells, _relay_zones[0])
 
 
 func _draw_relay(font: Font, cells: Array[Vector2i]) -> void:
-	var count := CANAL_RELAY.occupied_tiles(cells, _relay_zone)
+	var split := _relay_zones.size() > 1
+	var count := _relay_count(cells)
 	var complete := count >= CANAL_RELAY.SCOUTS_REQUIRED
 	var color := Color("#acecc2") if complete else Color("#ffcf69")
-	var outline := Rect2(ORIGIN + Vector2(_relay_zone.position) * CELL,
-		Vector2(_relay_zone.size) * CELL)
-	# Fixed visible map marker, not a source of fog-of-war vision.
-	draw_rect(outline, color, false, 2.0)
-	draw_arc(tile_center(relay_center()), 10.0, 0.0, TAU, 24, color, 2.0, true)
+	for zone in _relay_zones:
+		var marker_color := Color("#acecc2") if split and CANAL_RELAY.occupied_tiles(cells, zone) > 0 else color
+		var outline := Rect2(ORIGIN + Vector2(zone.position) * CELL, Vector2(zone.size) * CELL)
+		# Fixed visible map markers, not sources of fog-of-war vision.
+		draw_rect(outline, marker_color, false, 2.0)
+		draw_arc(tile_center(zone.get_center()), 10.0, 0.0, TAU, 24, marker_color, 2.0, true)
 	var panel_font := _relay_chinese_font if _relay_chinese_font != null else font
-	for line in CANAL_RELAY.panel_lines(count, _relay_chinese_font != null):
+	for line in CANAL_RELAY.panel_lines(count, _relay_chinese_font != null, split):
 		draw_string(panel_font, Vector2(CANAL_RELAY.PANEL.position.x, float(line["y"])),
 			str(line["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(line["size"]),
 			color if line["accent"] else Color.WHITE)

@@ -16,7 +16,7 @@ SLOTS = {
 }
 CONTRACT = 1
 RELAY_TERRAIN = "canal_crossings"
-RELAY_SITES = ("east_relay", "lower_relay")
+RELAY_SITES = ("east_relay", "lower_relay", "split_relay")
 
 
 def _read_with_schemas(path, allowed):
@@ -132,7 +132,7 @@ def main(argv=None):
     derive.add_argument("--parent", type=Path, default=DEMO / "composition.json",
                         help="parent composition (default: bundled composition.json)")
     derive.add_argument("--terrain", help="choose an installed terrain provider ID")
-    derive.add_argument("--relay-site", choices=RELAY_SITES, help="choose a fixed Canal Crossings relay")
+    derive.add_argument("--relay-site", choices=RELAY_SITES, help="choose a fixed Canal Crossings relay challenge")
     derive.add_argument("--routes", help="choose a compatible routes provider")
     derive.add_argument("--fog", help="choose a compatible vision provider, or 'none'")
     derive.add_argument("--output", type=Path, required=True, help="new file; existing paths are refused")

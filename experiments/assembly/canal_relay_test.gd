@@ -59,10 +59,10 @@ func group_move(demo: Node2D, target: Vector2i) -> Array[Array]:
 	return visits
 
 
-func panel_fits(font: Font, chinese: bool) -> bool:
+func panel_fits(font: Font, chinese: bool, split := false) -> bool:
 	for count in range(3):
 		var last_bottom: float = RELAY.PANEL.position.y
-		for line in RELAY.panel_lines(count, chinese):
+		for line in RELAY.panel_lines(count, chinese, split):
 			var size := int(line["size"])
 			var baseline := float(line["y"])
 			var width := font.get_string_size(str(line["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
@@ -84,11 +84,51 @@ func verify_objective_panel() -> bool:
 	# 640×440 keeps the 960×660 aspect. The progress stays at least 16px in that viewport.
 	var geometry_ok := RELAY.PANEL.position.x >= 24 + 32 * 24 and RELAY.PANEL.end.x <= 960 \
 		and float(RELAY.PROGRESS_SIZE) * 640.0 / 960.0 >= 16.0 \
-		and panel_fits(ThemeDB.fallback_font, false)
+		and panel_fits(ThemeDB.fallback_font, false) and panel_fits(ThemeDB.fallback_font, false, true)
 	if font != null:
 		geometry_ok = geometry_ok and panel_fits(font, true)
+	var split_font: Font = RELAY.simplified_chinese_font("zh-CN", true)
+	if split_font != null:
+		geometry_ok = geometry_ok and panel_fits(split_font, true, true)
 	print("MIRA_CANAL_PANEL cjk=%s layout=%s" % ["host-font" if font != null else "English fallback", geometry_ok])
 	return flags and text_ok and geometry_ok
+
+func press_key(code: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	root.push_input(event, true)
+	await process_frame
+
+
+func verify_split(demo: Node2D) -> bool:
+	var east: Vector2i = RELAY.SITES["east_relay"].get_center()
+	var lower: Vector2i = RELAY.SITES["lower_relay"].get_center()
+	if demo.call("relay_feedback") != "Staffed relays: 0/2":
+		return false
+	await drag_select(demo)
+	await group_move(demo, east + Vector2i.ONE)
+	var cells: Array[Vector2i] = demo.call("unit_cells")
+	if demo.call("relay_feedback") != "Staffed relays: 1/2" or RELAY.occupied_tiles(cells, RELAY.ZONE) != 2:
+		return false
+	if (await move_to(demo, 1, lower)).is_empty() or demo.call("relay_feedback") != "Relay complete: 2/2":
+		return false
+	var finished: Array[Vector2i] = demo.call("unit_cells")
+	# Exercise real F5/F9 while never selecting an actual player's slot.
+	var isolated := "user://mira-assembly/split-test-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	if FileAccess.file_exists(isolated) or DirAccess.dir_exists_absolute(isolated):
+		return false
+	demo.set("_snapshot_path", isolated)
+	await press_key(KEY_F5)
+	var written := FileAccess.file_exists(isolated)
+	var moved := not (await move_to(demo, 1, lower + Vector2i(3, 0))).is_empty()
+	var outside: bool = demo.call("relay_feedback") == "Staffed relays: 1/2"
+	await press_key(KEY_F9)
+	var restored: bool = demo.call("unit_cells") == finished and demo.call("relay_feedback") == "Relay complete: 2/2"
+	if written:
+		DirAccess.remove_absolute(isolated)
+	return written and moved and outside and restored
+
 
 func run() -> void:
 	if not verify_objective_panel():
@@ -112,6 +152,13 @@ func run() -> void:
 		quit()
 		return
 	var chosen: String = demo.get("_manifest").get("relay_site", "east_relay")
+	if chosen == RELAY.SPLIT_SITE:
+		if not await verify_split(demo):
+			fail("split relay must distinguish stacking at one station from staffing both")
+			return
+		print("MIRA_CANAL_SPLIT route=%s one_station=1/2 separated=2/2 restored=2/2" % demo.call("path_provider"))
+		quit()
+		return
 	var center: Vector2i = demo.call("relay_center")
 	if center != (Vector2i(25, 19) if chosen == "lower_relay" else Vector2i(25, 11)):
 		fail("relay did not use the selected fixed site")

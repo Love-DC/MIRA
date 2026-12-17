@@ -114,17 +114,21 @@ jobs:
           }
           $east = Join-Path $profile 'relay v2 east.json'
           $lower = Join-Path $profile 'relay v2 lower.json'
+          $split = Join-Path $profile 'relay v2 split.json'
           $choice.schema = 2
           $choice | Add-Member -NotePropertyName relay_site -NotePropertyValue 'east_relay'
           $choice | ConvertTo-Json | Set-Content -LiteralPath $east -Encoding utf8
           $choice.relay_site = 'lower_relay'
           $choice | ConvertTo-Json | Set-Content -LiteralPath $lower -Encoding utf8
+          $choice.relay_site = 'split_relay'
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $split -Encoding utf8
           $eastSlot = Assert-Slot miss $east
           $lowerSlot = Assert-Slot miss $lower
-          if ($canalSlot -eq $eastSlot -or $canalSlot -eq $lowerSlot -or $eastSlot -eq $lowerSlot) {
+          $splitSlot = Assert-Slot miss $split
+          if (@(@($canalSlot, $eastSlot, $lowerSlot, $splitSlot) | Select-Object -Unique).Count -ne 4) {
             throw 'Schema and fixed relay site must isolate each checkpoint.'
           }
-          foreach ($map in @($east, $lower)) {
+          foreach ($map in @($east, $lower, $split)) {
             $writtenSlot = Assert-Slot write $map
             if ($writtenSlot -ne (Assert-Slot read $map)) { throw 'Versioned relay did not reopen its own slot.' }
             & $env:GODOT --headless --path $project --script res://canal_relay_test.gd -- --composition $map
