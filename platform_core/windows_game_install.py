@@ -81,25 +81,30 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
             pass
         else:
             raise FileExistsError("an installation directory already exists for this package")
-        with prepare_desktop_candidate(archive, record, scratch=store.home,
-                                       entrypoint=entrypoint) as candidate:
-            actual = {path.relative_to(candidate.directory).as_posix()
-                      for path in candidate.directory.rglob("*") if path.is_file()}
-            if actual != {entrypoint, *files}:
-                raise ValueError("installed files differ from the explicit app policy")
-            for name, pin in files.items():
-                if _digest(candidate.directory / name) != pin:
-                    raise ValueError("an approved Windows sidecar does not match")
-            verify_installer(candidate.executable, expected_sha256=_digest(candidate.executable),
-                             publisher_sha256=publisher_sha256)
-            # The pointer is not committed until this same-volume rename succeeds.
-            candidate.directory.rename(destination)
-            try:
-                yield
-            except BaseException:
+        published = False
+        try:
+            with prepare_desktop_candidate(archive, record, scratch=store.home,
+                                           entrypoint=entrypoint) as candidate:
+                actual = {path.relative_to(candidate.directory).as_posix()
+                          for path in candidate.directory.rglob("*") if path.is_file()}
+                if actual != {entrypoint, *files}:
+                    raise ValueError("installed files differ from the explicit app policy")
+                for name, pin in files.items():
+                    if _digest(candidate.directory / name) != pin:
+                        raise ValueError("an approved Windows sidecar does not match")
+                verify_installer(candidate.executable, expected_sha256=_digest(candidate.executable),
+                                 publisher_sha256=publisher_sha256)
+                # The pointer is not committed until this same-volume rename succeeds.
+                candidate.directory.rename(destination)
+                published = True
+            # Close the verification ZIP handle before VersionStore can rename
+            # its archive on Windows. The installed tree remains private.
+            yield
+        except BaseException:
+            if published:
                 # The directory is ours, and the writer lock is still held.
                 shutil.rmtree(destination)
-                raise
+            raise
 
     with stage_signed_release(updater, app_id=store.app_id, channel=store.channel,
                               platform="windows", arch="x86_64",
