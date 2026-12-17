@@ -53,7 +53,7 @@ class ComposerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "组合有变化"):
             preview_args(self.engine, self.child, saved)
 
-    def make_window(self, *, godot=None):
+    def make_window(self, *, godot=None, preview_available=True):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -61,7 +61,7 @@ class ComposerTest(unittest.TestCase):
                 raise
             self.skipTest(f"Tk display unavailable: {exc}")
         self.addCleanup(root.destroy)
-        ui = Composer(root, self.parent, godot=godot)
+        ui = Composer(root, self.parent, godot=godot, preview_available=preview_available)
         root.update()
         self.assertTrue(ui.winfo_viewable())
         return root, ui
@@ -96,6 +96,21 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
         self.assertIn("父组合已变化", ui.status.get())
         self.assertFalse(self.child.exists())
+
+    def test_standalone_saves_without_exposing_or_starting_preview(self):
+        _, ui = self.make_window(godot=self.engine, preview_available=False)
+        labels = [str(widget.cget("text")) for widget in ui.winfo_children()
+                  if widget.winfo_class() == "TLabel"]
+        self.assertTrue(any("仅保存组合" in label for label in labels))
+        self.assertFalse(any("--godot" in label for label in labels))
+        self.assertFalse(ui.play_button.winfo_ismapped())
+        with (patch("composer_ui.subprocess.Popen") as process,
+              patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child))):
+            ui.save_button.invoke()
+            ui.play_button.invoke()
+            process.assert_not_called()
+        self.assertTrue(self.child.is_file())
+        self.assertTrue(ui.play_button.instate(["disabled"]))
 
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)
