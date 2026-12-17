@@ -27,6 +27,17 @@ TERRAIN_PLAY_HINTS = {
     "chunk_map": "一道山脊有两个缺口；可自由练习移动，没有任务目标。",
     "canal_crossings": "两道水道各有一个闸口；把两名侦察员送到金色中继区的不同格。",
 }
+# Exact source attributions are recorded in upstream/GridSearch.md and
+# upstream/SymmetricShadowcasting.md. Do not infer licensing for other providers.
+ROUTE_COMPONENT_DETAILS = {
+    "grid_astar": "四向 A*（Godot AStarGrid2D）",
+    "external": "四向广度优先（GridSearch · MIT）",
+}
+FOG_COMPONENT_DETAILS = {
+    "simple_fog": "按距离显示，不考虑遮挡",
+    "shadow_fog": "阻挡物遮住视野（Albert Ford · CC0 1.0）",
+    NO_FOG: "不加载迷雾组件",
+}
 SITE_TITLES = ("东侧中继站", "下游中继站", "分站值守")
 RELAY_EFFECTS = {"east_relay": "东侧单站", "lower_relay": "下游单站", "split_relay": "双站各一人"}
 FOG_EFFECTS = {None: "关闭", "simple_fog": "基础", "shadow_fog": "遮挡"}
@@ -752,9 +763,12 @@ class Composer(ttk.Frame):
             if self.import_origin is not None and (not has_relay or site >= 0):
                 changes = player_changes(value, self._terrain_id(), None if self.fog.get() == NO_FOG else self.fog.get(),
                                          compose.RELAY_SITES[site] if has_relay else None)
+            route, fog = self.routes.get(), self.fog.get()
             self.preview.set(
                 f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
-                f"新组合：地图 {self.terrain.get()}、寻路 {self.routes.get()}、迷雾 {self.fog.get()}"
+                f"新组合：地图 {self.terrain.get()}、寻路 {route}、迷雾 {fog}"
+                f"\n寻路：{ROUTE_COMPONENT_DETAILS.get(route, route)}"
+                f"\n迷雾：{FOG_COMPONENT_DETAILS.get(fog, fog)}"
                 + (f"\n{map_hint}" if map_hint else "")
                 + (f"\n任务：{self.relay_site.get()}" if has_relay else "")
                 + ("（每站各一人）" if split else "")
