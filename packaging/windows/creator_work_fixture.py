@@ -56,7 +56,14 @@ def prepare_recipient(source, derived, work):
     with TemporaryDirectory(prefix="mira-smoke-lineage-", dir=work) as scratch:
         received = share_assembly.open_work(derived, Path(scratch) / "checked")
         raw = received.composition.read_bytes()
-        if json.loads(raw) != {**source.recipe, "fog": None}:
+        recipe = json.loads(raw)
+        fog_off = "fog" in recipe and recipe["fog"] is None
+        composition_intact = ({key: value for key, value in recipe.items() if key != "fog"}
+                              == {key: value for key, value in source.recipe.items() if key != "fog"})
+        print("MIRA_GUI work_recipe "
+              f"fog_off={'passed' if fog_off else 'failed'} "
+              f"composition_intact={'passed' if composition_intact else 'failed'}", flush=True)
+        if not (fog_off and composition_intact):
             raise RuntimeError("The saved remix must preserve the composition and turn fog off")
         if scout_names.read_optional(received.composition) != NAMES:
             raise RuntimeError("The saved remix lost the original scout names")

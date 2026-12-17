@@ -283,7 +283,13 @@ def main():
         tab_through(composer_window, open_to_fog)
         keypress(0x28)  # ttk Combobox <Down> posts its list.
         time.sleep(0.15)
-        keypress(0x23)  # End selects the terminal option, 关闭迷雾.
+        # A ttk popdown is a Listbox: bare End only scrolls horizontally.
+        # Ctrl+End changes the selection to the terminal 关闭迷雾 entry.
+        key(0x11)
+        try:
+            keypress(0x23)
+        finally:
+            key(0x11, True)
         keypress(0x0D)
         foreground(composer_window, "sender foreground after fog choice")
         assert_unsaved("fog edit")
