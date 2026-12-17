@@ -97,6 +97,17 @@ jobs:
           if ($aSlot -eq $bSlot -or $aSlot -ne $sameSlot) {
             throw 'Composition checkpoint identity was not isolated and stable.'
           }
+          $canal = Join-Path $profile 'Canal crossings & checkpoint.json'
+          $choice = Get-Content -LiteralPath $a -Raw | ConvertFrom-Json
+          $choice.terrain = 'canal_crossings'
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $canal -Encoding utf8
+          $canalSlot = Assert-Slot miss $canal
+          if ($canalSlot -eq $aSlot -or $canalSlot -ne (Assert-Slot write $canal) -or
+              $canalSlot -ne (Assert-Slot read $canal) -or $aSlot -ne (Assert-Slot read $a)) {
+            throw 'Changing only the map must isolate checkpoints without overwriting the default.'
+          }
+          & $env:GODOT --headless --path $project --script res://terrain_variant_test.gd -- --composition $canal
+          if ($LASTEXITCODE -ne 0) { throw 'Canal route acceptance failed.' }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

@@ -22,14 +22,17 @@ def run_smoke(destination, *, verify_player=False):
     """Exercise packaged resources and the same save/validation path as the GUI."""
     parent = compose_demo.DEMO / "composition.json"
     before = parent.read_bytes()
-    value, routes, fog = composer_ui.inspect(parent)
+    value, routes, fog, terrain = composer_ui.inspect(parent)
     if set(routes) != {"external", "grid_astar"}:
         raise RuntimeError("The shipped route options are incomplete")
     if set(fog) != {"simple_fog", "shadow_fog", composer_ui.NO_FOG}:
         raise RuntimeError("The shipped fog options are incomplete")
-    error = composer_ui.save_selection(parent, destination, "external", composer_ui.NO_FOG)
+    if set(terrain) != {"chunk_map", "canal_crossings"}:
+        raise RuntimeError("The shipped terrain options are incomplete")
+    error = composer_ui.save_selection(parent, destination, "external", composer_ui.NO_FOG,
+                                       terrain="canal_crossings")
     if (error or composer_ui.inspect(destination)[0] != {
-        **value, "routes": "external", "fog": None,
+        **value, "terrain": "canal_crossings", "routes": "external", "fog": None,
     } or parent.read_bytes() != before):
         raise RuntimeError(error or "The packaged composition was not saved as requested")
     if verify_player:
@@ -44,7 +47,8 @@ def run_smoke(destination, *, verify_player=False):
         subprocess.run(smoke, cwd=Path(args[0]).parent, shell=False,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True, timeout=20)
-        if "MIRA_ASSEMBLY_SMOKE provider=external fog=false" not in log.read_text(encoding="utf-8"):
+        marker = "MIRA_ASSEMBLY_SMOKE provider=external fog=false route=38"
+        if marker not in log.read_text(encoding="utf-8").splitlines():
             raise RuntimeError("The paired player did not run the saved composition")
 
 
