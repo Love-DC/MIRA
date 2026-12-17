@@ -5,7 +5,7 @@ import platform
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from platform_core.fixture_install import FixtureStore
+from platform_core.fixture_install import FixtureBusyError, FixtureStore
 from platform_core.fixture_status import fixture_status
 
 
@@ -72,7 +72,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     retry_uninstall = False
     busy = False
 
-    def refresh(message="", *, failed_switch=False):
+    def refresh(message="", *, failed_switch=False, lock_busy=False):
         try:
             view = fixture_status(root)
             active, previous = view["current"], view["previous"]
@@ -80,8 +80,9 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             if previous is not None and not previous["verified"]:
                 previous_label = f"无；上个版本 {previous_label}"
             info = f"当前：{_slot_label(active, '未安装')}；可回退：{previous_label}"
-            info += "\n" + _next_action(active, previous, bundled=fixture_dir is not None,
-                                         online=download is not None, failed_switch=failed_switch)
+            if not lock_busy:
+                info += "\n" + _next_action(active, previous, bundled=fixture_dir is not None,
+                                             online=download is not None, failed_switch=failed_switch)
         except (OSError, ValueError) as error:
             active = previous = None
             info = f"无法读取安装状态：{error}"
@@ -102,14 +103,14 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     def poll():
         nonlocal retry_uninstall, busy
         try:
-            message, retry, failed_switch = responses.get_nowait()
+            message, retry, failed_switch, lock_busy = responses.get_nowait()
         except Empty:
             frame.after(100, poll)
             return
         if retry is not None:
             retry_uninstall = retry
         busy = False
-        refresh(message, failed_switch=failed_switch)
+        refresh(message, failed_switch=failed_switch, lock_busy=lock_busy)
 
     def click(action):
         nonlocal busy
@@ -150,16 +151,18 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                 else:
                     store.install(action, fixture_dir / action / name)
                     message = f"已安装测试版本 {action}。"
+            except FixtureBusyError as error:
+                responses.put((f"本次操作未执行：{error}", None, False, True))
             except (OSError, ValueError) as error:
                 message = f"操作未完成：{error}"
-                responses.put((message, True if action == "uninstall" else None, is_switch))
+                responses.put((message, True if action == "uninstall" else None, is_switch, False))
             else:
-                responses.put((message, False if action == "uninstall" else None, False))
+                responses.put((message, False if action == "uninstall" else None, False, False))
 
         try:
             Thread(target=worker, daemon=True).start()
         except RuntimeError:
-            responses.put(("未能启动测试任务。", None, is_switch))
+            responses.put(("未能启动测试任务。", None, is_switch, False))
         frame.after(100, poll)
 
     buttons = []

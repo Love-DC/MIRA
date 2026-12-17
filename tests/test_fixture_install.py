@@ -1,11 +1,15 @@
 from hashlib import sha256
 import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
-from platform_core.fixture_install import FixtureStore
+from platform_core.fixture_install import FixtureBusyError, FixtureStore
+from platform_core.fixture_status import fixture_status
 
 
 class FixtureInstallTest(unittest.TestCase):
@@ -40,6 +44,63 @@ class FixtureInstallTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 new.rollback()
             self.assertEqual(new.state(), ("A", "B"))
+
+    def test_other_process_holds_switch_lock_without_switching_or_launching(self):
+        holder_source = """\
+from pathlib import Path
+import sys
+from unittest.mock import patch
+from platform_core.fixture_install import FixtureStore
+with patch('platform_core.fixture_install.platform.system', return_value='Linux'):
+    with FixtureStore(Path(sys.argv[1]))._locked():
+        Path(sys.argv[2]).touch()
+        sys.stdin.readline()
+"""
+        with TemporaryDirectory() as tmp, patch("platform_core.fixture_install.platform.system", return_value="Linux"), patch(
+            "platform_core.fixture_install.platform.machine", return_value="x86_64"
+        ), patch("platform_core.fixture_install.PINS", {"Linux": {
+                slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}}), patch(
+            "platform_core.fixture_install.launch"
+        ) as execute:
+            root = Path(tmp)
+            a, b = root / "A", root / "B"
+            a.write_bytes(b"A")
+            b.write_bytes(b"B")
+            store = FixtureStore(root / "store")
+            store.install("A", a)
+            before = {p.name: p.read_bytes() for p in store.root.iterdir() if p.is_file()}
+            ready = root / "holder-ready"
+            with subprocess.Popen([sys.executable, "-c", holder_source, str(store.root), str(ready)],
+                                  cwd=Path(__file__).resolve().parents[1], stdin=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as holder:
+                try:
+                    deadline = monotonic() + 5
+                    while not ready.exists() and holder.poll() is None and monotonic() < deadline:
+                        sleep(0.02)
+                    self.assertTrue(ready.exists(), "second process did not acquire the fixture lock")
+                    for action in (lambda: store.install("B", b), store.launch):
+                        with self.assertRaisesRegex(FixtureBusyError, "正在被占用"):
+                            action()
+                    self.assertTrue((store.root / "linux-switch.lock").is_dir())
+                    self.assertEqual(fixture_status(store.root)["current"]["slot"], "A")
+                    self.assertTrue(fixture_status(store.root)["current"]["verified"])
+                    self.assertEqual({p.name: p.read_bytes() for p in store.root.iterdir() if p.is_file()}, before)
+                    execute.assert_not_called()
+                finally:
+                    try:
+                        _, errors = holder.communicate(input="\n", timeout=5)
+                    except subprocess.TimeoutExpired:
+                        holder.kill()
+                        holder.communicate()
+                        raise
+                self.assertEqual(holder.returncode, 0, errors)
+            self.assertEqual(store.install("B", b), "B")
+            self.assertEqual(store.state(), ("B", "A"))
+            with patch.object(store, "_write", side_effect=FileExistsError("not the lock")):
+                with self.assertRaisesRegex(FileExistsError, "not the lock") as err:
+                    store.rollback()
+                self.assertNotIsInstance(err.exception, FixtureBusyError)
+            self.assertEqual(store.state(), ("B", "A"))
 
     def test_uninstall_keeps_data_and_retry_cleans_only_owned_payloads(self):
         with TemporaryDirectory() as tmp, patch("platform_core.fixture_install.platform.system", return_value="Linux"), patch(

@@ -315,6 +315,14 @@ class PreviewDetailTkTests(unittest.TestCase):
                     # recommend the usable A instead of just offering B again.
                     rollback.invoke()
                     wait_for("当前：A（0.1.0）；可回退：B（0.2.0）")
+                    with store._locked():
+                        repair.invoke()
+                        wait_for("测试版本仓正在被占用")
+                        self.assertIn("当前：A（0.1.0）；可回退：B（0.2.0）", root.getvar(status))
+                        self.assertNotIn("可继续使用", root.getvar(status))
+                        self.assertNotIn("打开", root.getvar(status))
+                        self.assertEqual(read_fixture_state(profile), ("A", "B"))
+                        self.assertTrue((profile / "windows-switch.lock").is_dir())
                     bundled_b.write_bytes(b"invalid replacement")
                     repair.invoke()
                     wait_for("可继续使用 A（0.1.0）")

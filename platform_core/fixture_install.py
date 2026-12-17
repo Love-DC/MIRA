@@ -62,6 +62,10 @@ def read_fixture_state(root):
     return states[value]
 
 
+class FixtureBusyError(FileExistsError):
+    """The fixture operation could not acquire the existing store lock."""
+
+
 class FixtureStore:
     """Caller supplies a user-private local app directory, not a shared folder."""
 
@@ -80,7 +84,10 @@ class FixtureStore:
         self._check_root()
         path = self.root / (self._prefix + "-switch.lock")
         # No auto-deletion of a lock left by an interrupted process.
-        path.mkdir(mode=0o700)
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError as error:
+            raise FixtureBusyError("测试版本仓正在被占用；请稍后重试。") from error
         try:
             yield
         finally:
