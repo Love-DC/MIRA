@@ -289,8 +289,12 @@ class Composer(ttk.Frame):
             self.apply_mod_button = ttk.Button(library_actions, text="本地 MOD → 草稿…", name="apply_local_mod",
                                                 command=self._apply_local_mod)
             self.apply_mod_button.pack(side="left")
+            self.import_mod_button = ttk.Button(library_actions, text="导入本地 MOD ZIP…", name="import_local_mod",
+                                                command=self._import_local_mod)
+            self.import_mod_button.pack(side="left", padx=(8, 0))
             if self.mod_library is None:
                 self.apply_mod_button.state(["disabled"])
+                self.import_mod_button.state(["disabled"])
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -534,7 +538,23 @@ class Composer(ttk.Frame):
             return
         self.mod_library = library
         self.apply_mod_button.state(["!disabled"])
+        self.import_mod_button.state(["!disabled"])
         self.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
+
+    def _import_local_mod(self):
+        if self.mod_library is None:
+            return
+        path = filedialog.askopenfilename(parent=self, title="导入本地 Assembly MOD ZIP",
+                                          filetypes=[("MOD ZIP", "*.zip")])
+        if not path:
+            return
+        try:
+            selected = self._mod_adapter().import_assembly_mod(Path(path), self.mod_library)
+        except (BadZipFile, ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
+            self.status.set(f"未导入本地 MOD：{exc}")
+            return
+        self.status.set(f"已导入 {selected.mod_id} · 版本 {selected.version} · {selected.sha256[:12]}。"
+                        "未启用，未修改草稿。")
 
     def _apply_local_mod(self):
         if self.mod_library is None or self.parent_value is None:
