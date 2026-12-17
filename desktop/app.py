@@ -8,7 +8,7 @@ from pathlib import Path
 from platform_core.catalog import local_file, read_json, validate_catalog
 
 DISPLAY = {
-    "unbroken-frontier": ("Unbroken Frontier", "殖民地经营游戏。此条目不代表已有经平台认证的安装包。"),
+    "unbroken-frontier": ("Unbroken Frontier", "殖民地经营游戏。MIRA 目前只展示此游戏的信息。"),
     "platform-check": ("Platform Check", "用于验证非 Godot 应用可以接入的独立测试条目。"),
 }
 
@@ -70,6 +70,8 @@ def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
                     "仍可在下方面板管理已安装的测试版。")
         if test_panel:
             return "请使用下方「Platform Check（仅测试）」面板。安装不会自动启动。"
+    if row["app_id"] == "unbroken-frontier":
+        return "目前没有通过 MIRA 提供的发行安装包，不可安装或启动。"
     return "此目录条目目前不可安装或启动。"
 
 
@@ -131,15 +133,23 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                            "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
 
     test_panel = platform_check_dir is not None or fixture_download is not None
+    fixture_panel = None
+    has_fixture_entry = any(row["app_id"] == "platform-check" and row["channel"] == "preview"
+                            for row in rows)
     if test_panel or bundled_unavailable:
         from desktop.fixture_ui import add_fixture_panel
-        add_fixture_panel(shell, platform_check_dir, download=fixture_download).grid(
-            row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
+        fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
     def refresh(_=None):
         picked = listing.curselection()
         if picked:
             row = rows[picked[0]]
+            if fixture_panel is not None and has_fixture_entry:
+                if row["app_id"] == "platform-check" and row["channel"] == "preview":
+                    fixture_panel.grid()
+                else:
+                    fixture_panel.grid_remove()
             name, info = details(row)
             title.set(name)
             channel = "测试渠道" if row["channel"] == "preview" else "稳定渠道"
