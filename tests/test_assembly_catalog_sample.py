@@ -8,10 +8,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from experiments.assembly.tools.build_catalog_sample import APP_ID, EXE, FILES, build_catalog
 from platform_core.catalog import verify_local
+from platform_core.local_windows_approval import LocalWindowsTestLaunch, read_local_windows_approval
+from platform_core.version_store import VersionStore
+from platform_core.windows_game_install import _cached_entry_digest
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -33,7 +37,9 @@ class AssemblyCatalogSampleTest(unittest.TestCase):
         for name in FILES:
             path = self.source / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(b"public notice fixture")
+            published = REPO / "experiments/assembly" / name
+            path.write_bytes(published.read_bytes() if name.startswith("upstream/") and published.is_file()
+                             else b"public notice fixture")
         (self.source / EXE).write_bytes(self.pe)
         (self.source / "SOURCE-COMMIT.txt").write_text("a" * 40 + "\n", encoding="ascii")
         self.declare_digest()
@@ -59,6 +65,57 @@ class AssemblyCatalogSampleTest(unittest.TestCase):
             "app_id": APP_ID, "channel": "preview", "title": APP_ID,
             "installable": False, "launchable": False,
         }])
+
+    def test_standalone_catalog_bytes_do_not_supply_local_launch_approval(self):
+        app = build_catalog(self.source, self.output)
+        manifest_path = self.output / app["manifest"]
+        manifest = json.loads(manifest_path.read_bytes())
+        artifact = manifest["artifacts"][0]
+        package = self.output / artifact["target"]
+        self.assertEqual((app["app_id"], app["channel"], manifest["sequence"]),
+                         ("mira-assembly-field", "preview", 1))
+
+        owner_dir = self.source.parent / "owner-test"
+        owner_dir.mkdir(mode=0o700)
+        for metadata in (self.output / "catalog.json", manifest_path):
+            raw = metadata.read_bytes()
+            candidate = owner_dir / metadata.name
+            candidate.write_bytes(raw)
+            # An exact pin for public metadata does not turn a catalog or a
+            # release manifest into a separate operator approval.
+            with self.assertRaises(ValueError):
+                read_local_windows_approval(candidate, expected_sha256=hashlib.sha256(raw).hexdigest())
+
+        # The generic launch verifier must be able to check the exact member
+        # list, including public upstream notices. No signature is assumed.
+        sidecars = {name: hashlib.sha256((self.source / name).read_bytes()).hexdigest()
+                    for name in FILES if name != EXE}
+        self.assertEqual(_cached_entry_digest(package, EXE, sidecars), hashlib.sha256(self.pe).hexdigest())
+        license_name = "upstream/GridSearch-LICENSE.txt"
+        self.assertEqual((self.source / license_name).read_bytes(),
+                         (REPO / "experiments/assembly" / license_name).read_bytes())
+        with self.assertRaisesRegex(ValueError, "cached files differ"):
+            _cached_entry_digest(package, EXE, {k: v for k, v in sidecars.items() if k != license_name})
+
+        # A separate record for an unrelated app/channel cannot enable this
+        # entry, even if that test record references identical release bytes.
+        dummy = dict(schema=1, scope="mira-local-windows-test", app_id="unrelated-demo", channel="stable",
+                     platform="windows", arch="x86_64", publisher_sha256="1" * 64, entrypoint=EXE,
+                     versions=[dict(sequence=1, sha256=artifact["sha256"], sidecars=sidecars)])
+        record = owner_dir / "independent-test-only.json"
+        raw = json.dumps(dummy).encode()
+        record.write_bytes(raw)
+        approval = read_local_windows_approval(record, expected_sha256=hashlib.sha256(raw).hexdigest())
+        store = VersionStore(owner_dir / "versions", approval.app_id, approval.channel)
+        launch = LocalWindowsTestLaunch(approval, store, 1)
+        with (patch("platform_core.local_windows_approval._windows_launch_supported", return_value=True),
+              patch("platform_core.windows_game_install.subprocess.Popen") as process):
+            self.assertFalse(launch.available(app))
+            with self.assertRaisesRegex(ValueError, "not approved"):
+                launch.start(app)
+            process.assert_not_called()
+        self.assertFalse(store.pointer.exists())
+        self.assertFalse((store.home / "installed").exists())
 
     def test_bad_export_checksum_does_not_publish_catalog(self):
         (self.source / EXE).write_bytes(self.pe + b"changed after export")
