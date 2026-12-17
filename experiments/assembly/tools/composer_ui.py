@@ -6,6 +6,7 @@ from importlib import import_module
 from io import StringIO
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import tkinter as tk
@@ -237,6 +238,7 @@ class Composer(ttk.Frame):
         self.preview_process = None
         self._preview_import_path = None
         self._imports = {}
+        self.last_mod_export = None
         self.bind("<Destroy>", self._close_imports, add="+")
         self.parent_label = tk.StringVar()
         self.preview = tk.StringVar()
@@ -320,9 +322,14 @@ class Composer(ttk.Frame):
                 self.apply_mod_button.state(["disabled"])
                 self.import_mod_button.state(["disabled"])
         if self.paired_root is not None:
-            self.export_mod_button = ttk.Button(self, text="导出数据 MOD ZIP…", name="export_data_mod",
+            export_actions = ttk.Frame(self)
+            export_actions.grid(row=12, columnspan=2, sticky="w", pady=(6, 0))
+            self.export_mod_button = ttk.Button(export_actions, text="导出数据 MOD ZIP…", name="export_data_mod",
                                                 command=self._export_mod)
-            self.export_mod_button.grid(row=12, columnspan=2, sticky="w", pady=(6, 0))
+            self.export_mod_button.pack(side="left")
+            self.copy_mod_path_button = ttk.Button(
+                export_actions, text="复制 MOD ZIP 路径", command=self._copy_mod_export_path,
+            )
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -335,6 +342,7 @@ class Composer(ttk.Frame):
             self.origin_label.configure(wraplength=width)
 
     def _new(self):
+        self._forget_mod_export()
         self._clear_play_selection()
         try:
             selection = inspect_selection(compose.new_selection())
@@ -451,6 +459,7 @@ class Composer(ttk.Frame):
 
     def _show_selection(self, selection, path, label, *, names=()):
         # Switch save format only after a new selection has been validated.
+        self._forget_mod_export()
         self.active_package = self.import_origin = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
@@ -681,6 +690,7 @@ class Composer(ttk.Frame):
             self.status.set(f"作品包已另存：{destination.name}。请重新打开它。")
 
     def _export_mod(self):
+        self._forget_mod_export()
         if self.parent_value is None:
             return
         try:
@@ -709,25 +719,67 @@ class Composer(ttk.Frame):
             parent=self,
         )
         if mod_id is None:
+            self.status.set("已取消导出，未写入 ZIP。")
             return
         version = simpledialog.askinteger(title, "请输入版本（正整数）：", initialvalue=1,
                                           minvalue=1, parent=self)
         if version is None:
+            self.status.set("已取消导出，未写入 ZIP。")
             return
         path = filedialog.asksaveasfilename(
             parent=self, title=title, initialfile="assembly-mod.zip", defaultextension=".zip",
             filetypes=[("MOD ZIP", "*.zip")], confirmoverwrite=False,
         )
         if not path:
+            self.status.set("已取消导出，未写入 ZIP。")
             return
+        destination = Path(path).absolute()
         try:
-            self._mod_adapter().export_assembly_mod(Path(path), mod_id.strip(), version, delta)
+            self._mod_adapter().export_assembly_mod(destination, mod_id.strip(), version, delta)
         except FileExistsError:
             self.status.set("文件已存在，未覆盖。请换一个文件名。")
         except (OSError, ValueError) as exc:
             self.status.set(f"未导出：{exc}")
         else:
-            self.status.set(f"已导出数据 MOD：{Path(path).name}。未保存组合、未启用或发布。")
+            self.status.set(f"已导出数据 MOD：{destination.name}。未保存组合、未启用或发布。")
+            try:
+                self.last_mod_export = (destination, self._mod_export_stamp(destination))
+            except OSError:
+                self.status.set(f"已导出 {destination.name}，但无法读取本机路径。")
+            else:
+                self.copy_mod_path_button.pack(side="left", padx=(8, 0))
+
+    @staticmethod
+    def _mod_export_stamp(path):
+        file = path.lstat()
+        if not stat.S_ISREG(file.st_mode) or getattr(file, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError("Not a local regular file")
+        return file.st_dev, file.st_ino, file.st_size, file.st_mtime_ns
+
+    def _forget_mod_export(self):
+        self.last_mod_export = None
+        if hasattr(self, "copy_mod_path_button"):
+            self.copy_mod_path_button.pack_forget()
+
+    def _copy_mod_export_path(self):
+        if self.last_mod_export is None:
+            return
+        path, stamp = self.last_mod_export
+        try:
+            unchanged = self._mod_export_stamp(path) == stamp
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            self._forget_mod_export()
+            self.status.set("上次导出的 ZIP 已移动、删除或变化。未复制路径。")
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(str(path))
+        except tk.TclError:
+            self.status.set("无法复制本机路径。请使用导出时选择的位置。")
+        else:
+            self.status.set("已复制本机路径。发给别人时，请发送 ZIP 文件本身。")
 
     def _share(self):
         if self.saved_preview is None:
