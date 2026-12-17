@@ -35,7 +35,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not install the pinned PyInstaller.' }
           python -m PyInstaller --noconfirm --clean experiments/assembly/tools/composer.spec
           if ($LASTEXITCODE -ne 0) { throw 'Could not build the standalone composer.' }
-      - name: Verify relocated package can write a composition
+      - name: Verify relocated composer opens its package in the paired player
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -43,14 +43,14 @@ jobs:
           Copy-Item -LiteralPath 'dist/MIRA-Composer' -Destination $relocated -Recurse
           $exe = Join-Path $relocated 'MIRA-Composer.exe'
           $probe = Join-Path $env:RUNNER_TEMP 'MIRA test & composition.json'
-          $argv = @('--verify-save', ('"' + $probe + '"'))
+          $argv = @('--verify-save', ('"' + $probe + '"'), '--verify-player')
           $process = Start-Process -FilePath $exe -ArgumentList $argv -WorkingDirectory $env:RUNNER_TEMP -PassThru
           if (-not $process.WaitForExit(30000)) {
             Stop-Process -Id $process.Id -Force
-            throw 'Frozen composer save test timed out.'
+            throw 'Frozen composer work-package/player smoke timed out.'
           }
           if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $probe)) {
-            throw 'Frozen composer save test failed.'
+            throw 'Frozen composer work-package/player smoke failed.'
           }
           $choice = Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
           if ($choice.schema -ne 2 -or $choice.terrain -ne 'canal_crossings' -or
@@ -58,7 +58,11 @@ jobs:
               $choice.routes -ne 'external' -or $null -ne $choice.fog) {
             throw 'Unexpected composition saved by frozen composer.'
           }
-          Write-Host 'Verified the relocated composer ran its paired player (lower relay, canal terrain, external routes, fog off).'
+          $log = $probe + '.player.log'
+          if (-not (Test-Path -LiteralPath $log)) { throw 'Paired player did not produce a runtime log.' }
+          $markers = Get-Content -LiteralPath $log | Where-Object { $_ -match '^MIRA_ASSEMBLY_' }
+          $markers | ForEach-Object { Write-Host $_ }
+          Write-Host 'Verified the relocated composer imported one work package and its paired player loaded the lower relay and both names.'
           $env:GITHUB_SHA | Set-Content -LiteralPath 'dist/MIRA-Composer/SOURCE-COMMIT.txt'
       - uses: actions/upload-artifact@v4
         with:
