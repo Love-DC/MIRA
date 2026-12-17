@@ -10,7 +10,6 @@ import time
 
 import creator_visible_smoke as input_proof
 from creator_visible_smoke import button_offset, click, key, process_path, user, wait_for, window
-from mods.import_package import import_package
 from tools import mod_creator
 
 
@@ -113,10 +112,8 @@ def main():
     payload, descriptor = mod_creator.validate(manifest)
     archive = fixture / "import.zip"
     archive.write_bytes(mod_creator.archive(payload, descriptor))
-    imported = import_package(archive, library)
-    pinned = library / (imported["sha256"] + ".json")
-    original = pinned.read_bytes()
-    archive.unlink()  # Owned test input; the installed app only gets the private library.
+    pinned = library / (descriptor["sha256"] + ".json")
+    original = payload
 
     creator = install / "_internal/creator/MIRA-Composer.exe"
     player = creator.parent / "_internal/assembly-player/MIRA-Assembly.exe"
@@ -129,6 +126,13 @@ def main():
     layout.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
     root.update()
     chosen_apply_offset = button_offset(root, layout.apply_mod_button)
+    button_offset(root, layout.import_mod_button)
+    layout.status.set(f"已导入 studio.fog · 版本 1 · {descriptor['sha256'][:12]}。未启用，未修改草稿。")
+    root.update()
+    imported_save_offset = button_offset(root, layout.save_button)
+    layout.status.set("新组合已保存：before-apply.json。可试玩；要分享请点「分享作品…」。")
+    root.update()
+    import_saved_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
     layout.status.set("未应用本地 MOD：library pin SHA or identity mismatch")
     root.update()
     rejected_save_offset = button_offset(root, layout.save_button)
@@ -203,11 +207,41 @@ def main():
                 raise RuntimeError("Incorrect draft output or unexpected game launch")
             return path
 
+        # The folder dialog restores focus to its chooser. Traverse the two
+        # enabled actions, rather than clicking during the focus restoration.
+        user.SetForegroundWindow(app)
+        wait_for(lambda: not window(choose_title) and user.GetForegroundWindow() == app,
+                 "Creator foreground before ZIP keyboard traversal", timeout=5)
+        time.sleep(0.25)
+        for stage in ("apply", "import"):
+            press(0x09)  # Folder chooser -> Apply -> Import.
+            time.sleep(0.15)
+            if user.GetForegroundWindow() != app:
+                raise RuntimeError(f"Creator lost foreground after Tab to {stage}")
+        key(0x20)
+        time.sleep(0.08)
+        key(0x20, True)
+        import_title = "导入本地 Assembly MOD ZIP"
+        dialog = wait_for(lambda: window(import_title), "native local MOD archive picker via Tab/Tab/Space")
+        if process_path(dialog) != creator:
+            raise RuntimeError("Wrong process opened the local MOD archive picker")
+        print("MIRA_GUI installed_mod_zip=keyboard_picker_owned_by_creator", flush=True)
+        fill_path = getattr(input_proof, "fill_path_dialog", None) or input_proof.fill_save_dialog
+        fill_path(dialog, archive)
+        wait_for(lambda: not window(import_title) and pinned.is_file(), "installed import publishes the verified pin")
+        if pinned.read_bytes() != original or window(game_title) or window(mod_title):
+            raise RuntimeError("Import wrote wrong bytes or automatically applied/launched")
+        default = compose.new_selection()
+        expect_saved("before-apply.json", default, imported_save_offset)
+        print("MIRA_GUI installed_mod_zip=imported_draft_untouched", flush=True)
+        # The archive is now unnecessary; subsequent Apply uses only the verified library file.
+        archive.unlink()
+        send_to(open_library(import_saved_choose_offset), 0x1B)
+        wait_for(lambda: not window(choose_title), "cancel picker while retaining imported library")
         choice = pick_mod()
         pinned.write_bytes(original + b" ")  # Change only our disposable record after listing.
         send_to(choice, 0x0D)
         wait_for(lambda: not window(mod_title), "rejected bad pin dialog closed")
-        default = compose.new_selection()
         expect_saved("unchanged.json", default, rejected_save_offset)
         print("MIRA_GUI installed_mod_library=bad_pin_unchanged", flush=True)
 
