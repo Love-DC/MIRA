@@ -3,7 +3,7 @@ extends Node2D
 
 const ORIGIN := Vector2(24, 64)
 const CELL := 24
-const SAVE_PATH := "user://mira-assembly/demo.json"
+const SNAPSHOT_NAMESPACE := "user://mira-assembly/selection-v1-"
 
 const MAX_SELECTION_BYTES := 16 * 1024
 const SELECTION_CAPABILITIES := {
@@ -11,6 +11,7 @@ const SELECTION_CAPABILITIES := {
 	"fog": "vision.tiles", "snapshot": "snapshot.unit_tiles",
 }
 
+var _snapshot_path := ""
 var _custom_selection := false
 var _manifest: Dictionary
 var _catalog: Dictionary
@@ -127,6 +128,12 @@ func _ready() -> void:
 	if _terrain == null or _orders == null or _routes == null or _snapshot == null or (fog_id != null and _fog == null):
 		_failure = "A selected component is missing or incompatible. Check composition.json."
 		return
+	# Hash only the validated startup selections, not the JSON location or runtime toggles.
+	var selections: Array = [int(_manifest["schema"])]
+	for slot in ["terrain", "orders", "routes", "fog", "snapshot"]:
+		selections.append(_manifest[slot])
+	# The snapshot provider limits stems to 48 characters.
+	_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
 	# Assemble terrain from identified chunks; providers own blocked cells.
 	var bounds: Vector2i = _terrain.get("bounds")
@@ -172,6 +179,9 @@ func unit_cells() -> Array[Vector2i]:
 		return []
 	var result: Array[Vector2i] = _orders.get("cells")
 	return result.duplicate()
+
+func snapshot_path() -> String:
+	return _snapshot_path
 
 func selected_count() -> int:
 	var selected: Array = _orders.get("selected") if _orders != null else []
@@ -276,11 +286,11 @@ func _save() -> void:
 	if cells.size() != 2 or cells[0] == cells[1]:
 		_status = "Wait for the scouts to clear the same tile, then save."
 		return
-	var code: int = _snapshot.call("write_snapshot", SAVE_PATH, cells)
+	var code: int = _snapshot.call("write_snapshot", _snapshot_path, cells)
 	_status = "Checkpoint saved in the demo profile." if code == OK else "Checkpoint could not be saved."
 
 func _load() -> void:
-	var packet: Dictionary = _snapshot.call("read_snapshot", SAVE_PATH)
+	var packet: Dictionary = _snapshot.call("read_snapshot", _snapshot_path)
 	if not packet.get("ok", false):
 		_status = "No valid checkpoint. Existing world left unchanged."
 		return

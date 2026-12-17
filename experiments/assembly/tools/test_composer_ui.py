@@ -128,7 +128,7 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(preview_args(self.engine, self.child, value, paired_root=bundle),
                          [str(player), "--", "--composition", str(self.child)])
         player.unlink()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "配套播放器缺失"):
             preview_args(self.engine, self.child, value, paired_root=bundle)
 
     def test_paired_player_starts_only_after_explicit_click(self):

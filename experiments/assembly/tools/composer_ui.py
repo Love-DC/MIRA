@@ -51,6 +51,8 @@ def preview_args(engine, selection, expected, *, paired_root=None):
         engine = paired_root / "assembly-player" / "MIRA-Assembly.exe"
         if engine.resolve() != engine:
             raise ValueError("配套播放器不可使用链接或重定向路径。")
+        if not engine.is_file():
+            raise ValueError("配套播放器缺失，请重新完整解压预览包。")
     if engine is None:
         raise ValueError("未配置可信的本地 Godot。")
     engine = Path(engine)
