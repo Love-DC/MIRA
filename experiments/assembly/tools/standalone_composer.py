@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import os
 import subprocess
+import tempfile
 import sys
 import tkinter as tk
 
@@ -16,6 +17,7 @@ if PACKAGE_ROOT is not None:
     compose_demo.DEMO = PACKAGE_ROOT / "assembly"
 
 import composer_ui
+import share_assembly
 
 
 def run_smoke(destination, *, verify_player=False):
@@ -35,24 +37,29 @@ def run_smoke(destination, *, verify_player=False):
         raise RuntimeError("The packaged composition's scout names were not saved as requested")
     if error or composer_ui.inspect(destination)[0] != selection:
         raise RuntimeError(error or "The packaged parentless composition was not saved as requested")
-    if verify_player:
-        if PAIRED_ROOT is None:
-            raise RuntimeError("A frozen Windows package is required for paired smoke")
-        args = composer_ui.preview_args(None, destination, composer_ui.inspect(destination)[0],
-                                        paired_root=PAIRED_ROOT)
-        log = destination.with_name(destination.name + ".player.log")
-        if log.exists() or log.is_symlink():
-            raise RuntimeError("Refusing to replace an existing paired smoke log")
-        smoke = [args[0], "--headless", "--log-file", str(log), *args[1:], "--smoke"]
-        subprocess.run(smoke, cwd=Path(args[0]).parent, shell=False,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, check=True, timeout=20)
-        marker = "MIRA_ASSEMBLY_SMOKE provider=external fog=false route=38"
-        output = log.read_text(encoding="utf-8").splitlines()
-        if (marker not in output
-                or "MIRA_ASSEMBLY_RELAY_SITE id=lower_relay center=(25, 19)" not in output
-                or "MIRA_ASSEMBLY_SCOUT_NAMES count=2 visible=true" not in output):
-            raise RuntimeError("The paired player did not run the saved composition")
+    with tempfile.TemporaryDirectory(prefix="mira-composer-share-") as work:
+        work = Path(work)
+        package = share_assembly.pack(destination, work / ("share" + share_assembly.SUFFIX))
+        imported = share_assembly.unpack(package, work / "received")
+        if composer_ui.inspect(imported)[0] != selection or composer_ui.load_display_names(imported) != (names, False):
+            raise RuntimeError("The work package did not preserve the composition and names")
+        if verify_player:
+            if PAIRED_ROOT is None:
+                raise RuntimeError("A frozen Windows package is required for paired smoke")
+            args = composer_ui.preview_args(None, imported, selection, paired_root=PAIRED_ROOT)
+            log = destination.with_name(destination.name + ".player.log")
+            if log.exists() or log.is_symlink():
+                raise RuntimeError("Refusing to replace an existing paired smoke log")
+            smoke = [args[0], "--headless", "--log-file", str(log), *args[1:], "--smoke"]
+            subprocess.run(smoke, cwd=Path(args[0]).parent, shell=False,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True, timeout=20)
+            marker = "MIRA_ASSEMBLY_SMOKE provider=external fog=false route=38"
+            output = log.read_text(encoding="utf-8").splitlines()
+            if (marker not in output
+                    or "MIRA_ASSEMBLY_RELAY_SITE id=lower_relay center=(25, 19)" not in output
+                    or "MIRA_ASSEMBLY_SCOUT_NAMES count=2 visible=true" not in output):
+                raise RuntimeError("The paired player did not run the imported work")
 
 
 def main(argv=None):

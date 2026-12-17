@@ -6,11 +6,14 @@ from io import StringIO
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 import tkinter as tk
 from tkinter import filedialog, simpledialog, ttk
+from zipfile import BadZipFile
 
 import compose_demo as compose
 import scout_names
+import share_assembly
 
 
 NO_FOG = "关闭迷雾"
@@ -154,6 +157,9 @@ class Composer(ttk.Frame):
         self.saved_names = ()
         self.scout_names = ()
         self.preview_process = None
+        self._preview_import_path = None
+        self._imports = {}
+        self.bind("<Destroy>", self._close_imports, add="+")
         self.parent_label = tk.StringVar()
         self.preview = tk.StringVar()
         self.status = tk.StringVar()
@@ -167,7 +173,7 @@ class Composer(ttk.Frame):
         entry.grid(row=2, sticky="w")
         self.new_button = ttk.Button(entry, text="新建组合", command=self._new)
         self.new_button.pack(side="left", padx=(0, 5))
-        self.open_button = ttk.Button(entry, text="打开已有组合…", command=self._open)
+        self.open_button = ttk.Button(entry, text="打开组合或作品包…", command=self._open)
         self.open_button.pack(side="left")
         self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
         self.names_button.pack(side="left", padx=(5, 0))
@@ -194,12 +200,17 @@ class Composer(ttk.Frame):
             control.bind("<<ComboboxSelected>>", self._preview)
         ttk.Label(self, textvariable=self.preview, wraplength=552, justify="left").grid(
             row=8, columnspan=2, sticky="w", pady=12)
-        self.save_button = ttk.Button(self, text="另存为新组合…", command=self._save)
-        self.save_button.grid(row=9, column=0, sticky="w")
-        self.play_button = ttk.Button(self, text="试玩已保存组合", command=self._play)
+        actions = ttk.Frame(self)
+        actions.grid(row=9, columnspan=2, sticky="ew")
+        self.save_button = ttk.Button(actions, text="另存为新组合…", command=self._save)
+        self.save_button.pack(side="left")
+        self.share_button = ttk.Button(actions, text="分享作品…", command=self._share)
+        self.share_button.pack(side="left", padx=(8, 0))
+        self.share_button.state(["disabled"])
+        self.play_button = ttk.Button(actions, text="试玩已保存组合", command=self._play)
         self.play_button.state(["disabled"])
         if preview_available:
-            self.play_button.grid(row=9, column=1, sticky="e")
+            self.play_button.pack(side="right")
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
         elif self.paired_root is not None:
@@ -231,32 +242,91 @@ class Composer(ttk.Frame):
                         if self.preview_configured else "选好组件后保存为新文件。")
 
     def _open(self):
-        path = filedialog.askopenfilename(parent=self, title="打开已保存的组合",
-                                          filetypes=[("组合 JSON", "*.json")])
-        if path:
-            self._load(Path(path).absolute(), opened=True)
+        path = filedialog.askopenfilename(
+            parent=self, title="打开组合或作品包",
+            filetypes=[("组合或作品包", ("*.json", "*" + share_assembly.SUFFIX)),
+                       ("组合 JSON", "*.json"), ("MIRA 作品包", "*" + share_assembly.SUFFIX)],
+        )
+        if not path:
+            return
+        path = Path(path).absolute()
+        if path.name.lower().endswith(share_assembly.SUFFIX):
+            self._open_package(path)
+        else:
+            self._load(path, opened=True)
 
-    def _load(self, path, *, opened=False):
+    def _open_package(self, package):
+        self._clear_play_selection()
+        folder = None
+        try:
+            folder = Path(tempfile.mkdtemp(prefix="mira-assembly-work-")).resolve()
+            selection = share_assembly.unpack(package, folder / "work")
+            owned = {selection: selection.lstat()}
+            names = scout_names.attachment_for(selection)
+            if names.is_file():
+                owned[names] = names.lstat()
+            self._imports[selection] = (folder, owned)
+        except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
+            if folder is not None:
+                try:
+                    folder.rmdir()
+                except OSError:
+                    pass  # Never recursively remove files that were not ours to publish.
+            self.status.set(f"未打开作品包：{exc}")
+            return
+        if not self._load(selection, opened=True, package_name=package.name):
+            self._discard_import(selection)
+
+    def _discard_import(self, selection):
+        folder, owned = self._imports.pop(selection)
+        try:
+            if folder.resolve() != folder or selection.parent.resolve() != selection.parent:
+                return
+        except OSError:
+            return
+        for path, attrs in owned.items():
+            try:
+                if os.path.samestat(attrs, path.lstat()):
+                    path.unlink()
+            except OSError:
+                pass
+        for path in (selection.parent, folder):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
+
+    def _close_imports(self, event):
+        if event.widget is self:
+            active = (self._preview_import_path if self.preview_process is not None
+                      and self.preview_process.poll() is None else None)
+            for selection in tuple(self._imports):
+                if selection != active:
+                    self._discard_import(selection)
+
+    def _load(self, path, *, opened=False, package_name=None):
         if opened:
             self._clear_play_selection()
         try:
             selection = inspect(path)
         except (OSError, ValueError) as exc:
             self.status.set(f"未打开组合：{exc}")
-            return
+            return False
         names, invalid_names = load_display_names(path)
-        self._show_selection(selection, path, f"{'已有组合' if opened else '默认模板'} · {path.name}",
-                             names=names)
+        title = f"共享作品 · {package_name}" if package_name else f"{'已有组合' if opened else '默认模板'} · {path.name}"
+        self._show_selection(selection, path, title, names=names)
         if opened:
-            if self.preview_configured:
-                self.saved_preview = (path, self.parent_value)
-                self.saved_names = names
-                self.play_button.state(["!disabled"])
+            self._remember_saved(path, self.parent_value, names)
+            if package_name:
+                self.status.set("已打开共享作品；试玩或另存都不会修改原包。"
+                                if self.preview_configured else "已打开共享作品；另存不会修改原包。")
+            elif self.preview_configured:
                 self.status.set("姓名附件无效，试玩将忽略它；原件未改。"
                                 if invalid_names else "已打开原件，可以直接试玩，或修改后另存。")
             else:
                 self.status.set("姓名附件无效；改动后另存不会复制该附件。"
                                 if invalid_names else "已打开原件。改动后请另存，原件不会修改。")
+        return True
 
     def _show_selection(self, selection, path, label, *, names=()):
         value, routes, fog, terrain = selection
@@ -286,10 +356,18 @@ class Composer(ttk.Frame):
         self._preview()
         self.status.set("姓名只改显示。保存新文件后可试玩。")
 
+    def _remember_saved(self, path, selection, names):
+        self.saved_preview = (path, selection)
+        self.saved_names = names
+        self.share_button.state(["!disabled"])
+        if self.preview_configured:
+            self.play_button.state(["!disabled"])
+
     def _clear_play_selection(self):
         self.saved_preview = None
         self.saved_names = ()
         self.play_button.state(["disabled"])
+        self.share_button.state(["disabled"])
 
     def _terrain_id(self):
         index = self.terrain.current()
@@ -364,10 +442,26 @@ class Composer(ttk.Frame):
             self.status.set(f"未保存：{error}")
         else:
             self.status.set(f"新组合已保存：{destination.name}。未启动游戏。")
-            self.saved_preview = (destination, next_value)
-            self.saved_names = self.scout_names
-            if self.preview_configured:
-                self.play_button.state(["!disabled"])
+            self._remember_saved(destination, next_value, self.scout_names)
+
+    def _share(self):
+        if self.saved_preview is None:
+            return
+        path, expected = self.saved_preview
+        destination = filedialog.asksaveasfilename(
+            parent=self, title="分享作品为一个文件", initialfile=f"{path.stem}{share_assembly.SUFFIX}",
+            defaultextension=share_assembly.SUFFIX, confirmoverwrite=False,
+            filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
+        )
+        if not destination:
+            return
+        try:
+            package = share_assembly.pack(path, Path(destination).absolute(),
+                                          expected=(expected, self.saved_names))
+        except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
+            self.status.set(f"未生成作品包：{exc}")
+        else:
+            self.status.set(f"已生成作品包：{package.name}。只需分享这一个文件。")
 
     def _play(self):
         if not self.preview_configured or self.saved_preview is None:
@@ -384,6 +478,7 @@ class Composer(ttk.Frame):
                 args, cwd=Path(args[0]).parent if self.paired_root else compose.DEMO, shell=False,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
+            self._preview_import_path = self.saved_preview[0]
         except (OSError, ValueError) as exc:
             self.status.set(f"未启动试玩：{exc}")
         else:

@@ -34,18 +34,18 @@ new save. Names change only the visible labels: the recipe and its gameplay
 checkpoint identity are unchanged. No font is downloaded; a player without a
 usable local font will still play normally without labels.
 
-If the composition has names, saving creates an adjacent
-`my-composition.json.names.json` alongside `my-composition.json`. Neither
-existing file is overwritten. To share the names, send this **pair together**
-and keep both files in the same directory. If you rename the recipe, rename
-the attachment to its new complete filename plus `.names.json`. Sending only
-the recipe still works and has no name labels.
+Save the composition once, then choose **分享作品…** to create one
+`.mira-assembly.zip` file. Send just that file. The recipient can select it in
+**打开组合或作品包…**, see the same scene and names, and explicitly click **试玩已保存组合**.
+Opening never launches the game or modifies the received package. After editing,
+save as a new composition before sharing or playing again.
 
-A recipient with the same preview catalogue can use **打开已有组合…** to play
-and save a separate remix. A bad name attachment is ignored with a warning.
-The name data contains only two display strings, not scripts, paths, assets,
-private plugins or saves. The recipe itself still records only its original
-v1/v2 choices; it never authorizes or fetches missing components.
+A composition with names still creates an adjacent
+`my-composition.json.names.json` during normal saving. The share package
+includes it automatically when present. No executable, save, resource file or
+plugin is included. Both people need the matching local Assembly catalogue
+and player. A raw JSON, optionally with its sidecar in the same directory,
+also remains supported.
 
 ## Build and verify
 

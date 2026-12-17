@@ -437,6 +437,95 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(process.call_args.args[0][-1], str(self.child))
         self.assertEqual((old.read_bytes(), old_sidecar.read_bytes()), original)
 
+    def test_share_one_work_open_play_and_remix_without_touching_the_package(self):
+        from scout_names import attachment_for
+        from share_assembly import SUFFIX
+
+        bundle, _player = self.make_paired_player()
+        author_root, author = self.make_window(paired_root=bundle)
+        author_root.geometry("620x460")
+        author.new_button.invoke()
+        for control, choice in (
+            (author.terrain, "双闸水道"), (author.routes, "external"),
+            (author.fog, NO_FOG), (author.relay_site, "下游中继站"),
+        ):
+            control.current(list(control["values"]).index(choice))
+            control.event_generate("<<ComboboxSelected>>")
+            author_root.update()
+        self.assertTrue(author.share_button.instate(["disabled"]))
+        with patch("composer_ui.ScoutNameDialog") as dialog:
+            dialog.return_value.result = ("河风", "砾光")
+            author.names_button.invoke()
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+            author.save_button.invoke()
+        self.assertTrue(author.share_button.instate(["!disabled"]))
+        changed_attachment = attachment_for(self.child)
+        attachment_bytes = changed_attachment.read_bytes()
+        changed_attachment.write_text('{"scout_names":["Different","Draft"]}', encoding="utf-8")
+        refused = self.child.with_name("refuse externally changed work" + SUFFIX)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(refused)):
+            author.share_button.invoke()
+        self.assertIn("已变化", author.status.get())
+        self.assertFalse(refused.exists())
+        changed_attachment.write_bytes(attachment_bytes)
+        package = self.child.with_name("sent & work" + SUFFIX)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(package)):
+            author.share_button.invoke()
+        self.assertIn("只需分享这一个文件", author.status.get())
+        self.assertTrue(package.is_file())
+        originals = {p: p.read_bytes() for p in (self.child, attachment_for(self.child), package)}
+
+        reader_root, reader = self.make_window(paired_root=bundle)
+        reader_root.geometry("620x460")
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(package)),
+              patch("composer_ui.subprocess.Popen") as process):
+            reader.open_button.invoke()
+            reader_root.update()
+            self.assertIn("共享作品", reader.parent_label.get())
+            self.assertIn("下游中继站", reader.preview.get())
+            self.assertIn("河风 / 砾光", reader.preview.get())
+            process.assert_not_called()
+            imported = reader.parent_path
+            self.assertEqual(imported.name, "composition.json")
+            self.assertTrue(reader.share_button.instate(["!disabled"]))
+            reader.play_button.invoke()
+            self.assertEqual(process.call_args.args[0][-1], str(imported))
+            process.return_value.poll.return_value = 0
+            reader.fog.set("simple_fog")
+            reader.fog.event_generate("<<ComboboxSelected>>")
+            reader_root.update()
+            self.assertTrue(reader.share_button.instate(["disabled"]))
+            self.assertTrue(reader.play_button.instate(["disabled"]))
+            remix = package.with_name("new remix.json")
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(remix)):
+                reader.save_button.invoke()
+            self.assertEqual(json.loads(remix.read_bytes())["fog"], "simple_fog")
+            self.assertEqual(attachment_for(remix).read_bytes(), originals[attachment_for(self.child)])
+            self.assertEqual(process.call_count, 1)
+
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+        # Discard only the two imported temp files, not even an unrelated file placed beside them.
+        extra = imported.with_name("user kept this.txt")
+        extra.write_bytes(b"must not remove")
+        self.addCleanup(shutil.rmtree, imported.parent.parent, True)
+        reader.event_generate("<Destroy>")
+        self.assertEqual(extra.read_bytes(), b"must not remove")
+        self.assertFalse(imported.exists())
+
+    def test_bad_package_clears_old_play_and_share_targets(self):
+        bundle, _ = self.make_paired_player()
+        _root, ui = self.make_window(paired_root=bundle)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)):
+            ui.open_button.invoke()
+        self.assertTrue(ui.share_button.instate(["!disabled"]))
+        bad = self.child.with_name("bad.mira-assembly.zip")
+        bad.write_bytes(b"not a work package")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(bad)):
+            ui.open_button.invoke()
+        self.assertIn("未打开作品包", ui.status.get())
+        self.assertTrue(ui.share_button.instate(["disabled"]))
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)
         self.assertTrue(ui.play_button.instate(["disabled"]))
