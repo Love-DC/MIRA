@@ -28,7 +28,9 @@ godot --headless --path experiments/assembly --export-release "Windows x86_64" C
 
 ## 生成和试玩自己的组合
 
-如果已经装有 Python/Tk，可以运行 `pythonw experiments/assembly/tools/composer_ui.py`（Windows）或用 `python` 启动这份独立图形工具。选父组合、查看继承的地图/指挥/存档能力、选寻路/迷雾，再另存为新的 JSON。工具不启动游戏，也不会覆盖已有文件。目前它不打包进样机或主启动器。 默认不启动任何程序。如果你已经安装并信任某个本地 Godot，可以在打开工具时用 `--godot "C:/Path To/Godot.exe"` 显式配置它。另存成功后，只有再单独点击「试玩已保存组合」才会启动这个固定样机。也可以保持未配置，继续使用上面的命令启动。
+Windows 的 [带创作器预览安装](../../docs/windows-preview.md) 使用 `with_creator` 构建选项，常规预览不包含它。安装后从应用库点击「创作并试玩」打开组装器，也可使用独立配套预览包。先点「先试玩示例」可以直接进入内置双闸水道，不需要另存、不读取或写入游戏进度，也不改变当前草稿。要试自己的改动，先保存一份新组合，再点「试玩已保存组合」。
+
+源码模式可通过 Python/Tk 运行 `pythonw experiments/assembly/tools/composer_ui.py`（Windows）或用 `python` 启动。可用 `--godot "C:/Path To/Godot.exe"` 显式指定可信的本地 Godot，以便在另存后试玩；源码模式没有内置示例入口。所有模式都必须点击才会启动，不覆盖已有作品。
 
 先把示例路径换成尚不存在的本地绝对路径（Windows 可用 `C:/Temp/my-selection.json`）：
 

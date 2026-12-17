@@ -60,6 +60,14 @@ def run_smoke(destination, *, verify_player=False):
                     or "MIRA_ASSEMBLY_RELAY_SITE id=lower_relay center=(25, 19)" not in output
                     or "MIRA_ASSEMBLY_SCOUT_NAMES count=2 visible=true" not in output):
                 raise RuntimeError("The paired player did not run the imported work")
+            subprocess.run([args[0], "--headless", "--log-file", str(log), "--", "--sample", "--smoke"],
+                           cwd=Path(args[0]).parent, shell=False, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=20)
+            sample_output = log.read_text(encoding="utf-8").splitlines()
+            if "MIRA_ASSEMBLY_SAMPLE terrain=canal_crossings save=disabled" not in sample_output:
+                raise RuntimeError("The paired player did not run the fixed, non-saving sample")
+            # Keep both exact process records for the CI report.
+            log.write_text("\n".join(output + sample_output) + "\n", encoding="utf-8")
 
 
 def main(argv=None):

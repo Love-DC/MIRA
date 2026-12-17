@@ -146,6 +146,39 @@ class ComposerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "配套播放器缺失"):
             preview_args(self.engine, self.child, value, paired_root=bundle)
 
+    def test_fixed_sample_starts_without_dialog_or_editing_the_current_work(self):
+        bundle, engine = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        root.geometry("620x460")
+        root.update_idletasks()
+        self.assertTrue(ui.sample_button.winfo_ismapped())
+        self.assertLessEqual(ui.sample_button.winfo_rootx() + ui.sample_button.winfo_width(),
+                             root.winfo_rootx() + root.winfo_width())
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        draft = (ui.terrain.get(), ui.routes.get(), ui.fog.get(), ui.parent_path)
+        with (patch("composer_ui.subprocess.Popen") as proc,
+              patch("tkinter.filedialog.askopenfilename") as opened,
+              patch("tkinter.filedialog.asksaveasfilename") as saved):
+            proc.assert_not_called()
+            proc.return_value.poll.return_value = None
+            ui.sample_button.invoke()
+            self.assertIn("示例不保存进度", ui.status.get())
+            ui.sample_button.invoke()
+            self.assertIn("试玩已在运行", ui.status.get())
+            expected = proc.call_args.args[0]
+            self.assertEqual(expected, [str(engine), "--", "--sample"])
+            self.assertFalse(proc.call_args.kwargs["shell"])
+            proc.assert_called_once()
+            opened.assert_not_called()
+            saved.assert_not_called()
+        self.assertEqual((ui.terrain.get(), ui.routes.get(), ui.fog.get(), ui.parent_path), draft)
+        self.assertIsNone(ui.saved_preview)
+        self.assertFalse(self.child.exists())
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        other_root, source_ui = self.make_window(godot=self.engine)
+        other_root.update_idletasks()
+        self.assertFalse(source_ui.sample_button.winfo_ismapped())
+
     def test_paired_player_starts_only_after_explicit_click(self):
         bundle, player = self.make_paired_player()
         _, ui = self.make_window(paired_root=bundle)
