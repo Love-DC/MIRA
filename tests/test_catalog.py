@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from desktop.app import load_catalog, read_model
+from desktop.app import installation_hint, load_catalog, read_model
 from platform_core.catalog import read_json, validate_catalog, verify_local
 
 
@@ -44,6 +44,21 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(verify_local(self.root), (2, 2))
         self.assertEqual([r["app_id"] for r in read_model(load_catalog(self.root))], ["meadow-notes", "quiet-clock"])
         self.assertTrue(all(not r["installable"] and not r["launchable"] for r in read_model(load_catalog(self.root))))
+
+    def test_browse_hint_does_not_claim_release_availability(self):
+        _, package = self.add("mira-assembly-field", "windows", "x86_64", "zip", b"fixture")
+        row, = load_catalog(self.root)
+        browse_hint = installation_hint(row)
+        self.assertIn("仅展示", browse_hint)
+        self.assertIn("目录不会检查发行包是否可下载", browse_hint)
+        self.assertEqual(verify_local(self.root), (1, 1))
+
+        package.unlink()
+        self.assertEqual(installation_hint(load_catalog(self.root)[0]), browse_hint)
+        self.assertFalse(read_model([row])[0]["installable"])
+        self.assertFalse(read_model([row])[0]["launchable"])
+        self.assertIn("缺失或校验失败", installation_hint(
+            {"app_id": "platform-check", "channel": "preview"}, bundled_unavailable=True))
 
     def test_path_and_unknown_execution_fields_fail(self):
         manifest, _ = self.add("test-app", "windows", "x86_64", "zip", b"test")
