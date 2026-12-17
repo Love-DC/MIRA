@@ -52,42 +52,48 @@ jobs:
               throw 'Fixture unexpectedly trusted before temporary runner root setup'
             }
             Write-Output 'MIRA_NATIVE_AUTHENTICODE fixture=signed_untrusted'
-            $publicOnly = Join-Path $work 'fixture.cer'
-            Export-Certificate -Cert $cert -FilePath $publicOnly | Out-Null
-            # Bound the test-only root import to this one ephemeral console process
-            # and this one generated certificate. Do not change any trust policy.
-            $certutil = Join-Path $env:SystemRoot 'System32\certutil.exe'
-            $arguments = @('-user', '-f', '-addstore', 'Root', ('"' + $publicOnly + '"'))
-            $import = Start-Process -FilePath $certutil -ArgumentList $arguments -RedirectStandardOutput (Join-Path $work 'root-out.txt') -RedirectStandardError (Join-Path $work 'root-err.txt') -PassThru
-            if (-not $import.WaitForExit(30000)) {
-              $import.Kill()
-              $import.WaitForExit()
-              throw 'Test-only CurrentUser certificate import timed out'
+            # Use an installed Microsoft tool only as a read-only data fixture.
+            # The leaf pin comes from that independently selected installed file,
+            # not from the temporary TUF feed or the signed candidate ZIP.
+            $paths = @(
+              (Join-Path $PSHOME 'pwsh.exe'),
+              (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'),
+              (Join-Path $env:ProgramFiles 'Microsoft Visual Studio\2022\Enterprise\Common7\IDE\devenv.exe'),
+              (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+            )
+            $trusted = $null
+            $trustedPath = $null
+            foreach ($candidate in $paths) {
+              if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+              $candidateSignature = Get-AuthenticodeSignature -LiteralPath $candidate
+              if ($candidateSignature.Status.ToString() -eq 'Valid' -and
+                  $candidateSignature.SignatureType.ToString() -eq 'Authenticode' -and
+                  $candidateSignature.SignerCertificate.Subject -match '(^|,\s*)O=Microsoft Corporation(,|$)') {
+                $trusted = $candidateSignature
+                $trustedPath = $candidate
+                break
+              }
             }
-            if ($import.ExitCode -ne 0) { throw 'Test-only CurrentUser certificate import failed' }
-            if ((Get-AuthenticodeSignature -LiteralPath $binary).Status.ToString() -ne 'Valid') {
-              throw 'Fresh disposable runner root did not validate the fixture'
-            }
-            Write-Output 'MIRA_NATIVE_AUTHENTICODE fixture=locally_trusted'
+            if ($null -eq $trusted) { throw 'No known embedded-signed Microsoft data fixture on this hosted runner' }
+            $approvedFixture = Join-Path $work 'already-trusted.exe'
+            Copy-Item -LiteralPath $trustedPath -Destination $approvedFixture
+            Write-Output 'MIRA_NATIVE_AUTHENTICODE fixture=installed_trust_selected'
             $sha = [System.Security.Cryptography.SHA256]::Create()
             try {
-              $env:MIRA_NATIVE_PUBLISHER_SHA256 = [Convert]::ToHexString($sha.ComputeHash($cert.RawData)).ToLowerInvariant()
-              $env:MIRA_NATIVE_SIGNED_FIXTURE = $binary
+              $env:MIRA_NATIVE_PUBLISHER_SHA256 = [Convert]::ToHexString($sha.ComputeHash($trusted.SignerCertificate.RawData)).ToLowerInvariant()
+              $env:MIRA_NATIVE_SIGNED_FIXTURE = $approvedFixture
+              $env:MIRA_NATIVE_UNTRUSTED_FIXTURE = $binary
+              $env:MIRA_NATIVE_UNTRUSTED_SHA256 = [Convert]::ToHexString($sha.ComputeHash($cert.RawData)).ToLowerInvariant()
               python -m unittest discover -s tests -p test_self_update_approved.py -v
               if ($LASTEXITCODE -ne 0) { throw 'Native publisher and TUF tests failed' }
             } finally {
               $sha.Dispose()
             }
           } finally {
-            Remove-Item Env:\MIRA_NATIVE_PUBLISHER_SHA256,Env:\MIRA_NATIVE_SIGNED_FIXTURE -ErrorAction SilentlyContinue
+            Remove-Item Env:\MIRA_NATIVE_PUBLISHER_SHA256,Env:\MIRA_NATIVE_SIGNED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_SHA256 -ErrorAction SilentlyContinue
             if ($null -ne $cert) {
-              $runnerRoot = 'Cert:\CurrentUser\Root\' + $cert.Thumbprint
               $runnerKey = 'Cert:\CurrentUser\My\' + $cert.Thumbprint
-              try {
-                if (Test-Path -LiteralPath $runnerRoot) { Remove-Item -LiteralPath $runnerRoot -Force }
-              } finally {
-                if (Test-Path -LiteralPath $runnerKey) { Remove-Item -LiteralPath $runnerKey -DeleteKey -Force }
-              }
+              if (Test-Path -LiteralPath $runnerKey) { Remove-Item -LiteralPath $runnerKey -DeleteKey -Force }
             }
             foreach ($folder in @($work, (Join-Path $env:RUNNER_TEMP 'mira-ci-authenticode-fixture'))) {
               if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }

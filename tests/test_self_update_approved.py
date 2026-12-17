@@ -13,6 +13,7 @@ if CryptoSigner is not None:
     from tuf.api.exceptions import RepositoryError
     from tuf.ngclient import Updater
     from platform_core.self_update_approved import INSTALLER, verify_approved_update
+    from platform_core.windows_publisher import verify_installer
     from tools.build_preview_feed import build_preview_feed
 
 
@@ -108,3 +109,11 @@ class ApprovedInstallerTests(unittest.TestCase):
             self.approved(publisher_sha256=pin)
         self.assertEqual(list(self.scratch.iterdir()), [])
         self.assertEqual(self.installed.read_bytes(), b"installed program never modified")
+
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("MIRA_NATIVE_UNTRUSTED_FIXTURE"),
+                         "requires a freshly signed fixture with no runner trust")
+    def test_native_signed_fixture_without_os_trust_is_rejected(self):
+        path = Path(os.environ["MIRA_NATIVE_UNTRUSTED_FIXTURE"])
+        with self.assertRaisesRegex(ValueError, "valid embedded Authenticode"):
+            verify_installer(path, expected_sha256=sha256(path.read_bytes()).hexdigest(),
+                             publisher_sha256=os.environ["MIRA_NATIVE_UNTRUSTED_SHA256"])
