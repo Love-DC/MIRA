@@ -1,6 +1,8 @@
 """Pack or unpack an offline Assembly composition and optional display-only names."""
 
 import argparse
+from dataclasses import dataclass
+from hashlib import sha256
 import io
 import json
 import os
@@ -18,8 +20,22 @@ else:
 SUFFIX = ".mira-assembly.zip"
 RECIPE = "composition.json"
 NAMES = RECIPE + scout_names.SUFFIX
-LIMITS = {RECIPE: 16 * 1024, NAMES: scout_names.MAX_BYTES}
+LINEAGE = "lineage.json"
+LIMITS = {RECIPE: 16 * 1024, NAMES: scout_names.MAX_BYTES, LINEAGE: 128}
 PACKAGE_LIMIT = 32 * 1024
+
+
+@dataclass(frozen=True)
+class ImportedWork:
+    composition: Path
+    fingerprint: str
+    declared_upstream: str | None
+
+
+def _fingerprint(value):
+    if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
+        raise ValueError("lineage must be one lowercase SHA-256 fingerprint")
+    return value
 
 
 def _read_regular(path, limit):
@@ -100,7 +116,7 @@ def _publish(files):
         raise
 
 
-def pack(composition, destination, *, expected=None):
+def pack(composition, destination, *, expected=None, direct_upstream=None):
     composition = Path(composition)
     if composition.suffix.lower() != ".json":
         raise ValueError("choose a saved Assembly composition JSON")
@@ -113,11 +129,26 @@ def pack(composition, destination, *, expected=None):
     saved = _validate(members)
     if expected is not None and saved != expected:
         raise ValueError("已保存的组合或姓名附件已变化，请重新打开或另存。")
+    if direct_upstream is not None:
+        members[LINEAGE] = json.dumps(
+            {"upstream_sha256": _fingerprint(direct_upstream)}, separators=(",", ":"),
+        ).encode("ascii")
     _publish({destination: _archive(members)})
     return destination
 
 
-def unpack(package, destination):
+def copy_work(package, destination, *, fingerprint):
+    """Re-share exactly the received or saved bytes, without creating a new edge."""
+    raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
+    if sha256(raw).hexdigest() != fingerprint:
+        raise ValueError("作品包已变化，请重新打开后再分享。")
+    destination = _package_path(destination)
+    _publish({destination: raw})
+    return destination
+
+
+def open_work(package, destination):
+    """Read one package and bind its fingerprint to the exact validated bytes."""
     raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
     members = {}
     with ZipFile(io.BytesIO(raw)) as archive:
@@ -137,6 +168,12 @@ def unpack(package, destination):
     if RECIPE not in members or raw != _archive(members):
         raise ValueError("not a canonical Assembly work package")
     _validate(members)
+    declared_upstream = None
+    if LINEAGE in members:
+        record = _json(members.pop(LINEAGE))
+        if not isinstance(record, dict) or set(record) != {"upstream_sha256"}:
+            raise ValueError("lineage must contain only upstream_sha256")
+        declared_upstream = _fingerprint(record["upstream_sha256"])
     destination = Path(destination)
     destination.mkdir()
     try:
@@ -147,7 +184,11 @@ def unpack(package, destination):
         except OSError:
             pass
         raise
-    return destination / RECIPE
+    return ImportedWork(destination / RECIPE, sha256(raw).hexdigest(), declared_upstream)
+
+
+def unpack(package, destination):
+    return open_work(package, destination).composition
 
 
 def main():

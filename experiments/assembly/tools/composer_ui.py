@@ -160,6 +160,8 @@ class Composer(ttk.Frame):
         self.preview_configured = self.godot is not None or self.paired_root is not None
         self.saved_preview = None
         self.saved_names = ()
+        self.active_package = None
+        self.import_origin = None
         self.scout_names = ()
         self.preview_process = None
         self._preview_import_path = None
@@ -247,6 +249,7 @@ class Composer(ttk.Frame):
             selection = inspect_selection(compose.new_selection())
         except (OSError, ValueError) as exc:
             self.parent_path = self.parent_value = None
+            self.active_package = self.import_origin = None
             self.parent_label.set("未创建组合")
             self.save_button.state(["disabled"])
             self.status.set(f"无法新建组合：{exc}")
@@ -277,7 +280,8 @@ class Composer(ttk.Frame):
         folder = None
         try:
             folder = Path(tempfile.mkdtemp(prefix="mira-assembly-work-")).resolve()
-            selection = share_assembly.unpack(package, folder / "work")
+            receipt = share_assembly.open_work(package, folder / "work")
+            selection = receipt.composition
             owned = {selection: selection.lstat()}
             names = scout_names.attachment_for(selection)
             if names.is_file():
@@ -290,9 +294,11 @@ class Composer(ttk.Frame):
                 except OSError:
                     pass  # Never recursively remove files that were not ours to publish.
             self.status.set(f"未打开作品包：{exc}")
-            return
-        if not self._load(selection, opened=True, package_name=package.name):
+            return False
+        if not self._load(selection, opened=True, package=package, receipt=receipt):
             self._discard_import(selection)
+            return False
+        return True
 
     def _discard_import(self, selection):
         folder, owned = self._imports.pop(selection)
@@ -321,7 +327,7 @@ class Composer(ttk.Frame):
                 if selection != active:
                     self._discard_import(selection)
 
-    def _load(self, path, *, opened=False, package_name=None):
+    def _load(self, path, *, opened=False, package=None, receipt=None):
         if opened:
             self._clear_play_selection()
         try:
@@ -330,13 +336,15 @@ class Composer(ttk.Frame):
             self.status.set(f"未打开组合：{exc}")
             return False
         names, invalid_names = load_display_names(path)
-        title = f"共享作品 · {package_name}" if package_name else f"{'已有组合' if opened else '默认模板'} · {path.name}"
+        title = f"共享作品 · {package.name}" if package else f"{'已有组合' if opened else '默认模板'} · {path.name}"
         self._show_selection(selection, path, title, names=names)
         if opened:
             self._remember_saved(path, self.parent_value, names)
-            if package_name:
-                self.status.set("共享作品已打开，可直接试玩。想改就另存自己的副本，原包不变。"
-                                if self.preview_configured else "共享作品已打开。想改就另存自己的副本，原包不变。")
+            self.import_origin, self.active_package = receipt, package
+            if receipt:
+                self.save_button.configure(text="另存作品包…")
+                title = "共享作品已打开，可直接试玩。" if self.preview_configured else "共享作品已打开。"
+                self.status.set(title + "改动请另存，原包不变。\n" + self._receipt_hint())
             elif self.preview_configured:
                 self.status.set("姓名附件无效，试玩将忽略它；原件未改。"
                                 if invalid_names else "原件已打开，可直接试玩。想改就另存自己的副本。")
@@ -345,7 +353,14 @@ class Composer(ttk.Frame):
                                 if invalid_names else "原件已打开。想改就另存自己的副本。")
         return True
 
+    def _receipt_hint(self):
+        receipt = self.import_origin
+        declared = receipt.declared_upstream[:12] if receipt.declared_upstream else "未声明"
+        return f"本包指纹：{receipt.fingerprint[:12]} · 上游自述：{declared}"
+
     def _show_selection(self, selection, path, label, *, names=()):
+        # Switch save format only after a new selection has been validated.
+        self.active_package = self.import_origin = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
         self.scout_names = names
@@ -421,10 +436,18 @@ class Composer(ttk.Frame):
     def _save(self):
         if self.parent_value is None:
             return
-        path = filedialog.asksaveasfilename(
-            parent=self, title="另存新组合", initialfile="my-composition.json",
-            defaultextension=".json", filetypes=[("组合 JSON", "*.json")], confirmoverwrite=False,
-        )
+        packaged = self.import_origin is not None
+        if packaged:
+            path = filedialog.asksaveasfilename(
+                parent=self, title="另存作品包", initialfile="my-work" + share_assembly.SUFFIX,
+                defaultextension=share_assembly.SUFFIX, confirmoverwrite=False,
+                filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
+            )
+        else:
+            path = filedialog.asksaveasfilename(
+                parent=self, title="另存新组合", initialfile="my-composition.json",
+                defaultextension=".json", filetypes=[("组合 JSON", "*.json")], confirmoverwrite=False,
+            )
         if not path:
             return
         if self.parent_path is not None:
@@ -436,7 +459,7 @@ class Composer(ttk.Frame):
                 self.status.set(f"父组合无法读取：{exc}")
                 return
         destination = Path(path).absolute()
-        if destination.suffix.lower() != ".json":
+        if not packaged and destination.suffix.lower() != ".json":
             self.status.set("请使用 .json 扩展名。")
             return
         terrain = self._terrain_id()
@@ -458,6 +481,9 @@ class Composer(ttk.Frame):
             self.parent_value, terrain=terrain, routes=routes,
             fog="none" if fog == NO_FOG else fog, relay_site=relay_site,
         )
+        if packaged:
+            self._save_package(destination, next_value)
+            return
         error = save_new_selection(destination, next_value, names=self.scout_names)
         if error:
             self.status.set(f"未保存：{error}")
@@ -468,6 +494,22 @@ class Composer(ttk.Frame):
                 action += "单发 JSON 不含姓名。"
             self.status.set(f"{message}：{destination.name}。{action}")
             self._remember_saved(destination, next_value, self.scout_names)
+
+    def _save_package(self, destination, value):
+        try:
+            with tempfile.TemporaryDirectory(prefix="mira-assembly-save-") as folder:
+                draft = Path(folder) / share_assembly.RECIPE
+                error = save_new_selection(draft, value, names=self.scout_names)
+                if error:
+                    raise ValueError(error)
+                share_assembly.pack(draft, destination, direct_upstream=self.import_origin.fingerprint)
+        except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
+            self.status.set(f"未保存作品包：{exc}")
+            return
+        if self._open_package(destination):
+            self.status.set(f"你的作品包已另存：{destination.name}。未启动试玩。\n" + self._receipt_hint())
+        else:
+            self.status.set(f"作品包已另存：{destination.name}。请重新打开它。")
 
     def _share(self):
         if self.saved_preview is None:
@@ -481,8 +523,12 @@ class Composer(ttk.Frame):
         if not destination:
             return
         try:
-            package = share_assembly.pack(path, Path(destination).absolute(),
-                                          expected=(expected, self.saved_names))
+            if self.active_package is not None and self.import_origin is not None:
+                package = share_assembly.copy_work(self.active_package, Path(destination).absolute(),
+                                                   fingerprint=self.import_origin.fingerprint)
+            else:
+                package = share_assembly.pack(path, Path(destination).absolute(),
+                                              expected=(expected, self.saved_names))
         except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
             self.status.set(f"未生成作品包：{exc}")
         else:
