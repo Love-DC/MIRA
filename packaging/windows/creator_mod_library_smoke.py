@@ -134,7 +134,7 @@ def main():
     rejected_save_offset = button_offset(root, layout.save_button)
     layout.status.set("新组合已保存：unchanged.json。可试玩；要分享请点「分享作品…」。")
     root.update()
-    saved_apply_offset = button_offset(root, layout.apply_mod_button)
+    saved_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
     layout.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
     root.update()
     applied_save_offset = button_offset(root, layout.save_button)
@@ -142,7 +142,7 @@ def main():
     root.update()
     play_offset = button_offset(root, layout.play_button)
     print(f"MIRA_GUI source_mod_layout choice={choose_offset} initial={canceled_apply_offset} "
-          f"selected={chosen_apply_offset} rejected={rejected_save_offset} saved={saved_apply_offset} "
+          f"selected={chosen_apply_offset} rejected={rejected_save_offset} saved_chooser={saved_choose_offset} "
           f"applied={applied_save_offset} play={play_offset}", flush=True)
     root.destroy()
     process = subprocess.Popen([str(creator)], cwd=fixture, env={
@@ -154,8 +154,8 @@ def main():
         if process_path(app) != creator or window(mod_title) or window(game_title):
             raise RuntimeError("Unexpected installed Creator process or implicit action")
 
-        def open_library():
-            click(app, choose_offset, "choose a local MOD library")
+        def open_library(offset=choose_offset):
+            click(app, offset, "choose a local MOD library")
             return wait_for(lambda: window(choose_title), "native library picker")
 
         send_to(open_library(), 0x1B)
@@ -169,9 +169,26 @@ def main():
         enter_exact_folder(open_library(), library)
         wait_for(lambda: not window(choose_title), "choose the fixture directory")
 
-        def pick_mod(offset):
-            click(app, offset, "select imported MOD")
-            return wait_for(lambda: window(mod_title), "imported MOD selection")
+        def pick_mod():
+            # After the native picker returns, Tk restores focus to the chooser.
+            # Use its next keyboard target (Apply) instead of sampling a mouse
+            # click as the modal transfers focus back to the Creator.
+            user.SetForegroundWindow(app)
+            wait_for(lambda: not window(choose_title) and user.GetForegroundWindow() == app,
+                     "Creator foreground after native picker", timeout=5)
+            time.sleep(0.25)
+            press(0x09)  # Tab, chooser → Apply
+            time.sleep(0.15)
+            if user.GetForegroundWindow() != app:
+                raise RuntimeError("Creator lost foreground after Tab to Apply")
+            key(0x20)  # Space
+            time.sleep(0.08)
+            key(0x20, True)
+            result = wait_for(lambda: window(mod_title), "imported MOD selection via Tab/Space")
+            if process_path(result) != creator:
+                raise RuntimeError("Wrong process opened the MOD selection")
+            print("MIRA_GUI installed_mod_library=keyboard_mod_dialog_opened", flush=True)
+            return result
 
         def expect_saved(name, expected, offset):
             path = fixture / name
@@ -186,7 +203,7 @@ def main():
                 raise RuntimeError("Incorrect draft output or unexpected game launch")
             return path
 
-        choice = pick_mod(chosen_apply_offset)
+        choice = pick_mod()
         pinned.write_bytes(original + b" ")  # Change only our disposable record after listing.
         send_to(choice, 0x0D)
         wait_for(lambda: not window(mod_title), "rejected bad pin dialog closed")
@@ -195,7 +212,9 @@ def main():
         print("MIRA_GUI installed_mod_library=bad_pin_unchanged", flush=True)
 
         pinned.write_bytes(original)
-        send_to(pick_mod(saved_apply_offset), 0x0D)
+        send_to(open_library(saved_choose_offset), 0x1B)
+        wait_for(lambda: not window(choose_title), "cancel picker while retaining selected library")
+        send_to(pick_mod(), 0x0D)
         wait_for(lambda: not window(mod_title), "apply the verified local data MOD")
         expect_saved("my-edit.json", {**default, "fog": None}, applied_save_offset)
         if pinned.read_bytes() != original or sorted(p.name for p in library.iterdir()) != [pinned.name]:
