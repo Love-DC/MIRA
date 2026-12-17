@@ -1,0 +1,191 @@
+"""Local Windows Steam shortcuts, separate from MIRA release catalogs."""
+import json
+import os
+import platform
+import re
+import stat
+from tempfile import NamedTemporaryFile
+
+from desktop.fixture_ui import default_store
+
+MAX_SHORTCUTS = 100
+
+
+def is_windows():
+    return platform.system() == "Windows"
+
+
+def steam_uri(app_id):
+    if (type(app_id) is not str or not re.fullmatch(r"[1-9][0-9]{0,9}", app_id)
+            or int(app_id) > 2**32 - 1):
+        raise ValueError("请输入有效的 Steam AppID：不带前导零的 ASCII 正整数。")
+    return f"steam://run/{app_id}"
+
+
+def _title(value):
+    if type(value) is not str or not 1 <= len(value) <= 60 or not value.isprintable() or not value.strip(" "):
+        raise ValueError("请输入 1–60 个可见字符作为显示名称。")
+    return value.strip(" ")
+
+
+def _settings():
+    return default_store().parent / "steam-shortcuts.json"
+
+
+def _load(path):
+    try:
+        attrs = path.lstat()
+    except FileNotFoundError:
+        return {}
+    if (not stat.S_ISREG(attrs.st_mode)
+            or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("快捷方式配置必须是本地普通文件。")
+    with path.open("rb") as stream:
+        raw = stream.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("快捷方式配置过大。")
+    obj = json.loads(raw.decode("utf-8"))
+    if type(obj) is not dict or len(obj) > MAX_SHORTCUTS:
+        raise ValueError("无效的快捷方式配置。")
+    for app_id, name in obj.items():
+        steam_uri(app_id)
+        _title(name)
+    return obj
+
+
+def _save(path, entries):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temp = None
+    try:
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temp = stream.name
+            json.dump(entries, stream, ensure_ascii=False)
+        os.replace(temp, path)
+    finally:
+        if temp is not None and os.path.exists(temp):
+            os.unlink(temp)
+
+
+def _open(app_id):
+    if not is_windows():
+        raise ValueError("此快捷方式仅支持 Windows。")
+    os.startfile(steam_uri(app_id))
+
+
+def add_steam_shortcuts_button(parent, root):
+    from tkinter import messagebox, ttk
+
+    window = None
+
+    def open_panel():
+        nonlocal window
+        if window is not None and window.winfo_exists():
+            window.lift()
+            return
+        try:
+            window = _show_panel(root, _settings())
+        except (OSError, ValueError, RecursionError):
+            messagebox.showerror("无法读取 Steam 快捷方式", "本地快捷方式配置无法读取，未修改文件。", parent=root)
+
+    return ttk.Button(parent, text="Steam 快捷方式", name="steam_shortcuts", command=open_panel)
+
+
+def _show_panel(root, path):
+    import tkinter as tk
+    from tkinter import ttk
+
+    entries = _load(path)
+    window = tk.Toplevel(root, name="steam_shortcuts_panel")
+    window.title("本地 Steam 快捷方式")
+    panel = ttk.Frame(window, padding=12, name="controls")
+    panel.pack(fill="both", expand=True)
+    panel.columnconfigure(1, weight=1)
+    panel.rowconfigure(3, weight=1)
+    ttk.Label(panel, text="只保存快捷方式。登录、拥有资格、安装和更新由 Steam 处理。").grid(
+        row=0, columnspan=3, sticky="w", pady=(0, 8))
+    ttk.Label(panel, text="显示名称").grid(row=1, column=0, sticky="w")
+    title = ttk.Entry(panel, name="game_title", width=32)
+    title.grid(row=1, column=1, sticky="ew")
+    ttk.Label(panel, text="Steam AppID").grid(row=2, column=0, sticky="w")
+    app = ttk.Entry(panel, name="steam_app_id", width=32)
+    app.grid(row=2, column=1, sticky="ew")
+    listing = tk.Listbox(panel, width=38, height=6, name="steam_games", exportselection=False)
+    listing.grid(row=3, column=0, columnspan=3, sticky="nsew", pady=8)
+    status = ttk.Label(panel, name="steam_status", wraplength=390)
+    status.grid(row=5, column=0, columnspan=3, sticky="w")
+    row_ids = []
+
+    def selected():
+        pick = listing.curselection()
+        return row_ids[pick[0]] if pick else None
+
+    def refresh_buttons(_event=None):
+        state = "normal" if selected() is not None else "disabled"
+        launch.configure(state=state)
+        remove.configure(state=state)
+
+    def refresh_rows():
+        row_ids[:] = sorted(entries, key=lambda app_id: (entries[app_id].casefold(), int(app_id)))
+        listing.delete(0, "end")
+        for app_id in row_ids:
+            listing.insert("end", f"{entries[app_id]} · {app_id}")
+        refresh_buttons()
+
+    def add():
+        nonlocal entries
+        try:
+            app_id, name = app.get(), _title(title.get())
+            steam_uri(app_id)
+            latest = _load(path)
+            if app_id in latest:
+                raise ValueError("这款 Steam 应用已有快捷方式。")
+            if len(latest) >= MAX_SHORTCUTS:
+                raise ValueError("快捷方式已达上限，请先移除不用的条目。")
+            latest[app_id] = name
+            _save(path, latest)
+            entries = latest
+        except (OSError, ValueError, RecursionError) as error:
+            status.configure(text=str(error) if isinstance(error, ValueError) else "无法保存本地快捷方式。")
+            return
+        title.delete(0, "end")
+        app.delete(0, "end")
+        refresh_rows()
+        status.configure(text="已添加快捷方式，未打开 Steam。")
+
+    def open_selected():
+        app_id = selected()
+        if app_id is None:
+            return
+        try:
+            _open(app_id)
+        except (OSError, ValueError):
+            status.configure(text="无法打开 Steam。请确认已安装 Steam 并由 Windows 关联。")
+            return
+        status.configure(text="已向 Windows 请求通过 Steam 打开，实际启动由 Steam 决定。")
+
+    def remove_selected():
+        nonlocal entries
+        app_id = selected()
+        if app_id is None:
+            return
+        try:
+            latest = _load(path)
+            if latest.get(app_id) != entries.get(app_id):
+                raise ValueError("快捷方式已改变，请重新打开列表。")
+            del latest[app_id]
+            _save(path, latest)
+            entries = latest
+        except (OSError, ValueError, RecursionError):
+            status.configure(text="无法移除快捷方式，请重新打开列表。")
+            return
+        refresh_rows()
+        status.configure(text="已移除快捷方式，未卸载游戏或修改存档。")
+
+    ttk.Button(panel, name="add_steam_game", text="添加快捷方式", command=add).grid(row=2, column=2, padx=(6, 0))
+    launch = ttk.Button(panel, name="open_steam_game", text="通过 Steam 打开", command=open_selected)
+    launch.grid(row=4, column=0, sticky="w")
+    remove = ttk.Button(panel, name="remove_steam_game", text="移除快捷方式", command=remove_selected)
+    remove.grid(row=4, column=2, sticky="e")
+    listing.bind("<<ListboxSelect>>", refresh_buttons)
+    refresh_rows()
+    return window

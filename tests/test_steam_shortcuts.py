@@ -1,0 +1,128 @@
+"""No real Steam, Windows protocol registration, or player state in these tests."""
+from contextlib import suppress
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from desktop.app import make_window
+from desktop import steam_shortcuts as steam
+from platform_core.catalog import validate_catalog
+
+
+class SteamShortcutTests(unittest.TestCase):
+    def test_strict_app_id_and_title(self):
+        self.assertEqual(steam.steam_uri("1"), "steam://run/1")
+        self.assertEqual(steam.steam_uri("4294967295"), "steam://run/4294967295")
+        for value in (1, "", "0", "0001", "4294967296", "12345678901", "１", "١", "+1", "1 ",
+                      "1\n", "1\u200b", "steam://run/123", "123//--arg", "123?q=x", r"C:\game.exe", "123/"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                steam.steam_uri(value)
+        for value in ("", " ", "标题\n续", "游戏\u202Eabc", "a" * 61, "游戏\x00"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                steam._title(value)
+        self.assertEqual(steam._title("本地游戏 1"), "本地游戏 1")
+
+    def test_catalog_does_not_authorize_and_other_platform_cannot_open(self):
+        with self.assertRaises(ValueError):
+            validate_catalog({"schema": 1, "apps": [{"app_id": "foreign-game", "channel": "preview",
+                             "manifest": "releases/foreign-game/preview.json", "steam_app_id": "222"}]})
+        with patch.object(steam, "is_windows", return_value=False),                 patch.object(steam.os, "startfile", create=True) as dispatch:
+            with self.assertRaises(ValueError):
+                steam._open("222")
+            dispatch.assert_not_called()
+
+    def test_damaged_preferences_not_an_external_command(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "shortcuts.json"
+            path.write_text('{"steam://run/123//--arg":"external"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                steam._load(path)
+            self.assertEqual(path.read_text(encoding="utf-8"), '{"steam://run/123//--arg":"external"}')
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_windows_mouse_add_select_open_remove_and_reopen(self):
+        import tkinter as tk
+
+        def click(control, x=5, y=5):
+            control.update()
+            self.assertTrue(control.winfo_ismapped())
+            control.event_generate("<Enter>", x=x, y=y)
+            control.event_generate("<ButtonPress-1>", x=x, y=y)
+            control.update()
+            control.event_generate("<ButtonRelease-1>", x=x, y=y)
+            control.update()
+
+        def panel(root):
+            content = next(child for child in root.winfo_children()
+                           if str(child).endswith(".steam_shortcuts_panel"))
+            return content.nametowidget("controls")
+
+        def root_library(windows):
+            with patch.object(steam, "is_windows", return_value=windows):
+                root, listing, _, actions = make_window([{"app_id": "unbroken-frontier", "channel": "preview"}])
+            self.addCleanup(lambda: safe_destroy(root))
+            return root, listing, actions
+
+        def safe_destroy(widget):
+            with suppress(tk.TclError):
+                widget.destroy()
+
+        home = Path(self.enterContext(TemporaryDirectory())).resolve()
+        prefs = home / "MIRA" / "steam-shortcuts.json"
+        untouched = [home / "other-game.sav", home / "my-mod.zip", home / "store-status.json"]
+        for item in untouched:
+            item.write_bytes(b"keep")
+        self.enterContext(patch.object(steam, "_settings", return_value=prefs))
+        dispatch = self.enterContext(patch.object(steam.os, "startfile", create=True))
+        root, library, actions = root_library(False)
+        self.assertNotIn("steam_shortcuts", library.master.children)
+        self.assertTrue(actions[1].instate(["disabled"]))
+        safe_destroy(root)
+
+        root, library, actions = root_library(True)
+        click(library.master.nametowidget("steam_shortcuts"))
+        view = panel(root)
+        self.assertFalse(prefs.exists())
+        view.nametowidget("game_title").insert(0, "我的试玩")
+        app = view.nametowidget("steam_app_id")
+        app.insert(0, "123//--arg")
+        click(view.nametowidget("add_steam_game"))
+        self.assertFalse(prefs.exists())
+        app.delete(0, "end")
+        app.insert(0, "123")
+        click(view.nametowidget("add_steam_game"))
+        self.assertEqual(json.loads(prefs.read_bytes()), {"123": "我的试玩"})
+        dispatch.assert_not_called()
+        self.assertTrue(actions[1].instate(["disabled"]))
+        safe_destroy(root)
+
+        root, library, _ = root_library(True)
+        click(library.master.nametowidget("steam_shortcuts"))
+        view = panel(root)
+        games = view.nametowidget("steam_games")
+        launch = view.nametowidget("open_steam_game")
+        self.assertEqual(games.get(0), "我的试玩 · 123")
+        self.assertTrue(launch.instate(["disabled"]))
+        click(games)
+        self.assertFalse(launch.instate(["disabled"]))
+        dispatch.assert_not_called()
+        with patch.object(steam, "is_windows", return_value=True):
+            click(launch)
+            dispatch.assert_called_once_with("steam://run/123")
+            dispatch.side_effect = FileNotFoundError("no handler")
+            click(launch)
+            self.assertEqual(dispatch.call_count, 2)
+            self.assertIn("无法打开 Steam", view.nametowidget("steam_status").cget("text"))
+        click(view.nametowidget("remove_steam_game"))
+        self.assertEqual(json.loads(prefs.read_bytes()), {})
+        self.assertEqual([item.read_bytes() for item in untouched], [b"keep"] * 3)
+        self.assertEqual(dispatch.call_count, 2)
+        safe_destroy(root)
+
+        root, library, _ = root_library(True)
+        click(library.master.nametowidget("steam_shortcuts"))
+        self.assertEqual(panel(root).nametowidget("steam_games").size(), 0)
+        self.assertEqual(dispatch.call_count, 2)

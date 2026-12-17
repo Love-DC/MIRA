@@ -185,8 +185,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     help_button = ttk.Button(shell, text="预览说明", command=toggle_preview_help, name="preview_help")
     help_button.grid(row=2, column=0, sticky="w")
+    from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
+    if is_windows():
+        add_steam_shortcuts_button(shell, root).grid(row=3, column=0, sticky="w", pady=(6, 0))
     ttk.Label(shell, text=("签名目录已验证 · 仅测试面板允许安装已知制品" if trusted else
-                           "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
+                           "离线目录预览 · 还未接入可信安装源")).grid(row=4, column=0, columnspan=2, sticky="w", pady=(16, 0))
 
     test_panel = platform_check_dir is not None or fixture_download is not None
     fixture_panel = None
@@ -195,7 +198,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if test_panel or bundled_unavailable:
         from desktop.fixture_ui import add_fixture_panel
         fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
-        fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        fixture_panel.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
     def poll_test_operation():
         nonlocal pending_operation, operation_notice, local_windows_test_launch
