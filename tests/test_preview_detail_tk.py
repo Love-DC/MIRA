@@ -1,4 +1,5 @@
 """Opt-in real Tk regression: DISPLAY=... MIRA_TEST_TK=1 python -m unittest discover -s tests."""
+import gc
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +11,19 @@ from desktop.app import make_window
 
 @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires a real Tk display")
 class PreviewDetailTkTests(unittest.TestCase):
+    def setUp(self):
+        # Reap cycles from windows destroyed by the preceding test before a
+        # fixture worker can trigger garbage collection off the Tk thread.
+        gc.collect()
+
+    @staticmethod
+    def _close_window(root):
+        # A destroyed Tcl interpreter must not leave a scheduled fixture
+        # poll for the next test to encounter.
+        for callback in root.tk.splitlist(root.tk.call("after", "info")):
+            root.after_cancel(callback)
+        root.destroy()
+
     def test_small_window_detail_can_scroll_without_displacing_fixture_controls(self):
         rows = [
             {"app_id": "unbroken-frontier", "channel": "preview"},
@@ -17,7 +31,7 @@ class PreviewDetailTkTests(unittest.TestCase):
         ]
         with TemporaryDirectory() as home, patch("desktop.fixture_ui.default_store", return_value=Path(home)):
             root, listing, _, actions = make_window(rows, platform_check_dir=Path(home))
-            self.addCleanup(root.destroy)
+            self.addCleanup(self._close_window, root)
             root.geometry("545x400")
             root.update()
             shell = listing.master
@@ -95,11 +109,11 @@ class PreviewDetailTkTests(unittest.TestCase):
                 self.assertIs(root.focus_get(), listing)
                 self.assertTrue(all(button.instate(["disabled"]) for button in actions))
             finally:
-                root.destroy()
+                self._close_window(root)
 
     def test_missing_bundle_and_empty_library_offer_keyboard_help(self):
         root, listing, _, actions = make_window([])
-        self.addCleanup(root.destroy)
+        self.addCleanup(self._close_window, root)
         root.geometry("545x400")
         root.update()
         root.focus_force()
@@ -152,7 +166,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     status = panel.nametowidget("fixture_status").cget("textvariable")
                     self.assertIn("没有可用测试安装包。", empty.getvar(status))
                 finally:
-                    empty.destroy()
+                    self._close_window(empty)
 
                 store = FixtureStore(root_path)
                 for slot in pins:
@@ -191,7 +205,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     self.assertFalse(panel.nametowidget("launch_installed").instate(["disabled"]))
                     self.assertFalse(panel.nametowidget("rollback").instate(["disabled"]))
                 finally:
-                    candidate_root.destroy()
+                    self._close_window(candidate_root)
 
                 root, listing, _, actions = make_window(rows, bundled_unavailable=True)
                 try:
@@ -242,7 +256,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     self.assertEqual(read_fixture_state(root_path), (None, None))
                     self.assertEqual(save.read_text(encoding="utf-8"), "keep me")
                 finally:
-                    root.destroy()
+                    self._close_window(root)
 
     def test_missing_bundle_payload_allows_verified_same_version_repair(self):
         from hashlib import sha256
@@ -315,6 +329,14 @@ class PreviewDetailTkTests(unittest.TestCase):
                     # recommend the usable A instead of just offering B again.
                     rollback.invoke()
                     wait_for("当前：A（0.1.0）；可回退：B（0.2.0）")
+                    with store._locked():
+                        repair.invoke()
+                        wait_for("测试版本仓正在被占用")
+                        self.assertIn("当前：A（0.1.0）；可回退：B（0.2.0）", root.getvar(status))
+                        self.assertNotIn("可继续使用", root.getvar(status))
+                        self.assertNotIn("打开", root.getvar(status))
+                        self.assertEqual(read_fixture_state(profile), ("A", "B"))
+                        self.assertTrue((profile / "windows-switch.lock").is_dir())
                     bundled_b.write_bytes(b"invalid replacement")
                     repair.invoke()
                     wait_for("可继续使用 A（0.1.0）")
@@ -333,7 +355,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                         self.assertNotIn("操作未完成", fresh.getvar(fresh_status))
                         self.assertNotIn("可继续使用", fresh.getvar(fresh_status))
                     finally:
-                        fresh.destroy()
+                        self._close_window(fresh)
 
                     bundled_b.write_bytes(b"B")
                     repair.invoke()
@@ -341,7 +363,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     self.assertNotIn("可继续使用", root.getvar(status))
                     self.assertEqual(read_fixture_state(profile), ("B", "A"))
                 finally:
-                    root.destroy()
+                    self._close_window(root)
 
                 # A corrupt previous slot must not be advertised as actionable.
                 (profile / "windows-A.bin").write_bytes(b"unexpected")
@@ -356,4 +378,4 @@ class PreviewDetailTkTests(unittest.TestCase):
                     self.assertTrue(panel.nametowidget("rollback").instate(["disabled"]))
                     self.assertFalse(panel.nametowidget("launch_installed").instate(["disabled"]))
                 finally:
-                    root.destroy()
+                    self._close_window(root)
