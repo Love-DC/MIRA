@@ -87,7 +87,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     shell.rowconfigure(1, weight=1)
 
     ttk.Label(shell, text="应用库", font=("TkDefaultFont", 12, "bold")).grid(row=0, column=0, sticky="w")
-    listing = tk.Listbox(shell, width=27, exportselection=False, name="apps")
+    listing = tk.Listbox(shell, width=20, height=4, exportselection=False, name="apps")
     listing.grid(row=1, column=0, sticky="ns", padx=(0, 18), pady=(10, 0))
     title = tk.StringVar(value="空应用库")
     ttk.Label(shell, textvariable=title, font=("TkDefaultFont", 16, "bold")).grid(row=0, column=1, sticky="w")
@@ -95,7 +95,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     detail.grid(row=1, column=1, sticky="nsew", pady=(8, 4))
     detail.columnconfigure(0, weight=1)
     detail.rowconfigure(0, weight=1)
-    body = tk.Text(detail, name="description", height=1, width=1, wrap="char",
+    body = tk.Text(detail, name="description", height=5, width=16, wrap="char", takefocus=True,
                    font="TkDefaultFont", borderwidth=0, padx=6, pady=4)
     scroll = ttk.Scrollbar(detail, orient="vertical", command=body.yview)
     body.configure(yscrollcommand=scroll.set)
@@ -109,6 +109,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         body.configure(state="disabled")
         body.yview_moveto(0.0)
 
+    def move_detail_focus(_event, backward=False):
+        target = body.tk_focusPrev() if backward else body.tk_focusNext()
+        target.focus_set()
+        return "break"
+
+    body.bind("<Tab>", move_detail_focus)
+    body.bind("<Shift-Tab>", lambda event: move_detail_focus(event, backward=True))
     show_detail("平台可以独立打开。加载游戏目录后，这里将显示游戏详情。")
     buttons = ttk.Frame(shell)
     buttons.grid(row=2, column=1, sticky="w")
@@ -137,6 +144,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             channel = "测试渠道" if row["channel"] == "preview" else "稳定渠道"
             hint = installation_hint(row, test_panel=test_panel, bundled_unavailable=bundled_unavailable)
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
+
+    # Measure the requested controls and five detail lines with the current
+    # Tk font scaling before selecting any title from an external catalog.
+    root.update_idletasks()
+    root.minsize(max(545, shell.winfo_reqwidth()), max(400, shell.winfo_reqheight()))
 
     for row in rows:
         listing.insert("end", details(row)[0])
