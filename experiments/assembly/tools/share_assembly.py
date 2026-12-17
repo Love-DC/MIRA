@@ -137,6 +137,16 @@ def pack(composition, destination, *, expected=None, direct_upstream=None):
     return destination
 
 
+def copy_work(package, destination, *, fingerprint):
+    """Re-share exactly the received or saved bytes, without creating a new edge."""
+    raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
+    if sha256(raw).hexdigest() != fingerprint:
+        raise ValueError("作品包已变化，请重新打开后再分享。")
+    destination = _package_path(destination)
+    _publish({destination: raw})
+    return destination
+
+
 def open_work(package, destination):
     """Read one package and bind its fingerprint to the exact validated bytes."""
     raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
