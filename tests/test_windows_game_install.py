@@ -15,7 +15,8 @@ if signed.CryptoSigner is not None:
     from tuf.ngclient import Updater
 
     from platform_core.version_store import VersionStore
-    from platform_core.windows_game_install import install_approved_windows_app, rollback_approved_windows_app
+    from platform_core.windows_game_install import (install_approved_windows_app, rollback_approved_windows_app,
+                                                   verify_approved_windows_launch)
     from tools.build_preview_feed import build_preview_series
 
 
@@ -54,7 +55,7 @@ def make_source(directory, sequence, tool, sidecar):
                      and os.environ.get("MIRA_NATIVE_SIGNED_FIXTURE"),
                      "requires the isolated native Windows fixture job")
 class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
-    async def test_install_and_rollback_only_complete_approved_trees(self):
+    async def test_install_rollback_and_read_only_launch_probe(self):
         runner = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
         tool = Path(os.environ["MIRA_NATIVE_SIGNED_FIXTURE"]).resolve(strict=True)
         self.assertTrue(tool.is_relative_to(runner))
@@ -216,7 +217,44 @@ class IndependentNoLaunchInstallTests(unittest.IsolatedAsyncioTestCase):
                                  {"current": first.record, "previous": replacement.record, "highest": 2})
                 self.assertEqual((first.directory / SIDECAR).read_bytes(), one)
                 self.assertEqual((replacement.directory / SIDECAR).read_bytes(), two)
-            self.assertEqual(inspector_calls, ["verified"] * 6)
+
+                pointer_before_probe = install.pointer.read_bytes()
+
+                def readiness(sequence=1):
+                    return verify_approved_windows_launch(
+                        install, platform="windows", arch="x86_64", approved_sequence=sequence,
+                        approved_sha256=digests[sequence - 1], publisher_sha256=pin, entrypoint=ENTRY,
+                        sidecars={SIDECAR: digest((one, two)[sequence - 1])})
+
+                # B is still installed but no longer active after the rollback.
+                with self.assertRaisesRegex(ValueError, "differs from the explicit approval"):
+                    readiness(2)
+                self.assertEqual(readiness(),
+                                 {"app_id": APP, "channel": "preview", "version": "1-test",
+                                  "sequence": 1, "sha256": digests[0], "launch": "not-performed"})
+
+                old_sidecar.write_bytes(b"changed before launch")
+                with self.assertRaisesRegex(ValueError, "sidecar does not match"):
+                    readiness()
+                self.assertEqual(old_sidecar.read_bytes(), b"changed before launch")
+                old_sidecar.write_bytes(one)
+
+                old_entry.write_bytes(b"modified before launch")
+                with self.assertRaisesRegex(ValueError, "executable differs"):
+                    readiness()
+                self.assertEqual(old_entry.read_bytes(), b"modified before launch")
+                old_entry.write_bytes(tool_bytes)
+
+                # Simulate observing a concurrent selector at the final read.
+                approved = install.verified_state()
+                changed = {"current": replacement.record, "previous": first.record, "highest": 2}
+                with patch.object(install, "verified_state", side_effect=[approved, changed]), \
+                        self.assertRaisesRegex(ValueError, "changed during verification"):
+                    readiness()
+                self.assertEqual(install.pointer.read_bytes(), pointer_before_probe)
+                self.assertEqual(install.verified_state(), approved)
+                self.assertFalse((install.home / ".writer").exists())
+            self.assertEqual(inspector_calls, ["verified"] * 8)
             self.assertIsNone(second.verified_state()["current"])
             self.assertFalse((second.home / "installed").exists())
             self.assertEqual(unrelated.read_bytes(), b"must remain untouched")
