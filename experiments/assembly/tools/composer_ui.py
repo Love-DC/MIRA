@@ -579,11 +579,8 @@ class Composer(ttk.Frame):
             self.status.set(f"无法新建组合：{exc}")
             return
         self._show_selection(selection, None, "新组合 · 无父文件")
-        if self.paired_root is not None:
-            self.status.set("可先试玩双闸水道示例，不需要保存。要试玩自己的组合，请先保存。")
-        else:
-            self.status.set("选好组件后保存，再点击试玩。"
-                            if self.preview_configured else "选好组件后保存为新文件。")
+        example = "也可以直接试玩双闸水道示例。" if self.paired_root is not None else ""
+        self.status.set("选好组件后，可以保存为新文件。" + self._draft_preview_action() + example)
 
     def _open(self):
         path = filedialog.askopenfilename(
@@ -717,8 +714,11 @@ class Composer(ttk.Frame):
             return
         self.scout_names = dialog.result
         self._preview()
-        self.status.set("姓名只改显示。请先保存新组合。"
-                        if self.parent_path is None else "姓名只改显示。请另存自己的副本，原件不变。")
+        save_hint = "保存为新组合可保留姓名。" if self.parent_path is None else "另存自己的副本可保留姓名，原件不变。"
+        self.status.set("姓名只改显示。" + save_hint + self._draft_preview_action())
+
+    def _draft_preview_action(self):
+        return "可点「试玩草稿（不保存进度）」，无需另存。" if self.preview_configured else ""
 
     def _remember_saved(self, path, selection, names):
         self._forget_mod_trial()
@@ -743,8 +743,8 @@ class Composer(ttk.Frame):
             self._forget_mod_trial()
         self._clear_play_selection()
         if _event is not None:
-            self.status.set("改动未保存。保存为新组合。"
-                            if self.parent_path is None else "改动未保存。请另存自己的副本，原件不变。")
+            save_hint = "保存为新组合。" if self.parent_path is None else "可另存自己的副本，原件不变。"
+            self.status.set("改动未保存。" + save_hint + self._draft_preview_action())
         has_relay = self._terrain_id() == compose.RELAY_TERRAIN
         if has_relay:
             self.site_label.grid()
@@ -919,7 +919,7 @@ class Composer(ttk.Frame):
 
     def _mod_draft_preview_hint(self):
         if self.preview_configured:
-            return "可点「试玩草稿（不保存进度）」，无需另存。"
+            return self._draft_preview_action()
         return "此工具未配置试玩；可先另存，再用组装实验试玩。"
 
     def _matches_mod_trial(self):
