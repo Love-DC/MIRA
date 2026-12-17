@@ -28,6 +28,8 @@ godot --headless --path experiments/assembly --export-release "Windows x86_64" C
 
 ## 生成和试玩自己的组合
 
+如果已经装有 Python/Tk，可以运行 `pythonw experiments/assembly/tools/composer_ui.py`（Windows）或用 `python` 启动这份独立图形工具。选父组合、查看继承的地图/指挥/存档能力、选寻路/迷雾，再另存为新的 JSON。工具不启动游戏，也不会覆盖已有文件。目前它不打包进样机或主启动器。
+
 先把示例路径换成尚不存在的本地绝对路径（Windows 可用 `C:/Temp/my-selection.json`）：
 
 ```sh
@@ -43,6 +45,8 @@ godot --path experiments/assembly -- --composition /tmp/my-selection.json
 ```sh
 python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -v
 ```
+
+如果路径包含空格，请对 `--output` 和 `--composition` 的路径值加引号。
 
 ## 谁负责什么
 
