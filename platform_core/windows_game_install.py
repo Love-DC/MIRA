@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import stat
+import subprocess
 from zipfile import BadZipFile, ZipFile
 
 from .desktop_bundle import _MAX_FILES, _parts, _plan, prepare_desktop_candidate
@@ -259,6 +260,38 @@ def verify_approved_windows_launch(store: VersionStore, *, platform: str, arch: 
         raise ValueError("active installed Windows version changed during verification")
     return dict(app_id=store.app_id, channel=store.channel, version=record.version,
                 sequence=record.sequence, sha256=record.sha256, launch="not-performed")
+
+
+def _windows_launch_supported() -> bool:
+    return os.name == "nt"
+
+
+def launch_approved_windows_app(store: VersionStore, *, platform: str, arch: str,
+                                approved_sequence: int, approved_sha256: str,
+                                publisher_sha256: str, entrypoint: str,
+                                sidecars: dict[str, str]) -> None:
+    """Launch an explicitly chosen test version, not a portable or catalogue EXE.
+
+    The installation directory must already be private to the operating user.
+    The lease only serializes cooperating changes made through this store.
+    """
+    if not _windows_launch_supported() or (platform, arch) != ("windows", "x86_64"):
+        raise OSError("Windows x64 launch requires the Windows test mode")
+    _real_private_directory(store.home)
+    if store.home.resolve(strict=True) != store.home:
+        raise ValueError("the Windows test store must have a canonical path")
+    with store._writer():
+        verify_approved_windows_launch(
+            store, platform=platform, arch=arch, approved_sequence=approved_sequence,
+            approved_sha256=approved_sha256, publisher_sha256=publisher_sha256,
+            entrypoint=entrypoint, sidecars=sidecars)
+        installed = store.home / "installed" / approved_sha256
+        executable = installed.joinpath(*_parts(entrypoint))
+        for member in (entrypoint, *sidecars):
+            path = installed.joinpath(*_parts(member))
+            if path.resolve(strict=True) != path or path.lstat().st_nlink != 1:
+                raise ValueError("an approved Windows launch member has a writable alias")
+        subprocess.Popen([str(executable)], cwd=installed, shell=False)
 
 
 @dataclass(frozen=True)
