@@ -10,7 +10,8 @@ import stat
 from .catalog import METADATA_MAX, _unique, exact, identity, schema
 from .https_transport import _private_directory
 from .version_store import VersionStore
-from .windows_game_install import WindowsUninstallApproval, _approved_policy, _sha256
+from .windows_game_install import (WindowsUninstallApproval, _approved_policy, _sha256,
+                                   launch_approved_windows_app)
 
 _SCOPE = "mira-local-windows-test"
 
@@ -107,3 +108,30 @@ def read_local_windows_approval(path: Path, *, expected_sha256: str) -> LocalWin
         parsed.append(_Version(seq, zip_sha, tuple(sorted(sidecars.items()))))
     return LocalWindowsApproval(obj["app_id"], obj["channel"], obj["publisher_sha256"],
                                 obj["entrypoint"], tuple(parsed))
+
+
+@dataclass(frozen=True)
+class LocalWindowsTestLaunch:
+    """Explicit host configuration, never constructed from a directory listing."""
+    approval: LocalWindowsApproval
+    store: VersionStore
+    sequence: int
+
+    def _options(self, row) -> dict:
+        if (row["app_id"], row["channel"]) != (self.approval.app_id, self.approval.channel):
+            raise ValueError("selected row is not approved for this Windows test launch")
+        if self.approval.app_id == "unbroken-frontier":
+            raise ValueError("Unbroken Frontier is not an enabled local launch fixture")
+        return self.approval.version_options(self.store, sequence=self.sequence)
+
+    def available(self, row) -> bool:
+        try:
+            options = self._options(row)
+            current = self.store.state()["current"]
+            return current is not None and (current.sequence, current.sha256) == (
+                options["approved_sequence"], options["approved_sha256"])
+        except (OSError, ValueError):
+            return False
+
+    def start(self, row) -> None:
+        launch_approved_windows_app(self.store, **self._options(row))
