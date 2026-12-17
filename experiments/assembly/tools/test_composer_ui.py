@@ -226,6 +226,70 @@ class ComposerTest(unittest.TestCase):
                          {**json.loads(self.original), "terrain": "canal_crossings"})
         self.assertEqual(self.parent.read_bytes(), self.original)
 
+    def test_legacy_open_relay_edit_and_v2_save_use_only_fixed_sites(self):
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        legacy_choice = {**json.loads(self.original), "terrain": "canal_crossings"}
+        legacy = self.child.with_name("old canal.json")
+        legacy.write_text(json.dumps(legacy_choice), encoding="utf-8")
+        original = legacy.read_bytes()
+        self.assertFalse(ui.relay_site.winfo_ismapped())
+        with patch("composer_ui.subprocess.Popen") as process:
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(legacy)):
+                ui.open_button.invoke()
+            root.update()
+            self.assertTrue(ui.relay_site.winfo_ismapped())
+            self.assertEqual(tuple(ui.relay_site["values"]), ("东侧中继站", "下游中继站"))
+            self.assertEqual(ui.relay_site.get(), "东侧中继站")
+            process.assert_not_called()
+            ui.play_button.invoke()
+            self.assertEqual(process.call_args.args[0][-1], str(legacy))
+            self.assertEqual(legacy.read_bytes(), original)
+            process.return_value.poll.return_value = 0
+
+            v1_copy = self.child.with_name("same v1.json")
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(v1_copy)):
+                ui.save_button.invoke()
+            self.assertEqual(json.loads(v1_copy.read_bytes()), legacy_choice)
+
+            ui.relay_site.current(1)
+            ui.relay_site.event_generate("<<ComboboxSelected>>")
+            root.update()
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(legacy)):
+                ui.save_button.invoke()
+            self.assertEqual(legacy.read_bytes(), original)
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+                ui.save_button.invoke()
+            self.assertEqual(json.loads(self.child.read_bytes()),
+                             {**legacy_choice, "schema": 2, "relay_site": "lower_relay"})
+            ui.play_button.invoke()
+            self.assertEqual(process.call_args.args[0][-1], str(self.child))
+            self.assertEqual(process.call_count, 2)
+
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(self.child)):
+                ui.open_button.invoke()
+            self.assertEqual(ui.relay_site.get(), "下游中继站")
+            ui.relay_site.current(0)
+            ui.relay_site.event_generate("<<ComboboxSelected>>")
+            root.update()
+            east = self.child.with_name("new east.json")
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(east)):
+                ui.save_button.invoke()
+            self.assertEqual(json.loads(east.read_bytes()),
+                             {**legacy_choice, "schema": 2, "relay_site": "east_relay"})
+            ui.terrain.current(list(ui.terrain["values"]).index("默认山脊"))
+            ui.terrain.event_generate("<<ComboboxSelected>>")
+            root.update()
+            self.assertFalse(ui.relay_site.winfo_ismapped())
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+            ridge = self.child.with_name("back to ridge.json")
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(ridge)):
+                ui.save_button.invoke()
+            self.assertEqual(json.loads(ridge.read_bytes()), json.loads(self.original))
+        self.assertEqual(legacy.read_bytes(), original)
+
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)
         self.assertTrue(ui.play_button.instate(["disabled"]))
