@@ -6,6 +6,11 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 
 from platform_core.fixture_install import FixtureStore, read_fixture_state
+from platform_core.fixture_status import fixture_version
+
+
+def _slot_label(slot, empty):
+    return f"{slot}（{fixture_version(slot)}）" if slot is not None else empty
 
 
 def default_store() -> Path:
@@ -35,7 +40,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     def refresh(message=""):
         try:
             active, previous = read_fixture_state(root)
-            info = f"当前：{active or '未安装'}；可回退：{previous or '无'}"
+            info = f"当前：{_slot_label(active, '未安装')}；可回退：{_slot_label(previous, '无')}"
         except (OSError, ValueError) as error:
             active = previous = None
             info = f"无法读取安装状态：{error}"
