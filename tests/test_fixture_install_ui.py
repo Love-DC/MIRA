@@ -4,7 +4,7 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
 
-from desktop.fixture_ui import add_fixture_panel
+from desktop.fixture_ui import _next_action, add_fixture_panel
 
 
 class FixtureInstallUi(unittest.TestCase):
@@ -61,3 +61,23 @@ class FixtureInstallUi(unittest.TestCase):
             self.assertEqual(ask.call_args.kwargs["default"], "no")
             self.assertIn("当前：未安装；可回退：无", status.set.call_args.args[0])
             self.assertIn("保留测试存档", status.set.call_args.args[0])
+
+    def test_contextual_action_never_points_to_unavailable_source(self):
+        a = {"slot": "A", "verified": True}
+        b = {"slot": "B", "verified": True}
+        broken = {"slot": "B", "verified": False}
+        cases = [
+            (None, None, True, False, "从这里开始：点「安装 / 切换 A」。"),
+            (None, None, False, True, "从这里开始：点「可信源：下载并安装 A」。"),
+            (None, None, False, False, "没有可用测试安装包。"),
+            (a, None, True, False, "想试版本切换？点「安装 / 切换 B」。"),
+            (a, None, False, False, "点「启动已安装版本」"),
+            (b, a, False, False, "点「回退上个版本」返回 A。"),
+            (b, None, True, False, "点「启动已安装版本」"),
+            (broken, a, True, False, "点「安装 / 切换 B」修复当前版本。"),
+            (broken, a, False, False, "点「回退上个版本」恢复可用版本。"),
+            (broken, None, False, False, "此面板无法修复当前版本。"),
+        ]
+        for current, previous, bundled, online, expected in cases:
+            with self.subTest(current=current, previous=previous, bundled=bundled, online=online):
+                self.assertIn(expected, _next_action(current, previous, bundled=bundled, online=online))

@@ -145,9 +145,12 @@ class PreviewDetailTkTests(unittest.TestCase):
             with patch("desktop.fixture_ui.default_store", return_value=root_path), patch(
                 "tkinter.messagebox.askyesno", return_value=True
             ):
-                empty, *_ = make_window(rows, bundled_unavailable=True)
+                empty, empty_listing, *_ = make_window(rows, bundled_unavailable=True)
                 try:
                     self.assertFalse(root_path.exists())
+                    panel = next(w for w in empty_listing.master.winfo_children() if "fixture_status" in w.children)
+                    status = panel.nametowidget("fixture_status").cget("textvariable")
+                    self.assertIn("没有可用测试安装包。", empty.getvar(status))
                 finally:
                     empty.destroy()
 
@@ -182,6 +185,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     visible = candidate_root.getvar(status)
                     self.assertIn("操作未完成", visible)
                     self.assertIn("当前：B（0.2.0）；可回退：A（0.1.0）", visible)
+                    self.assertIn("点「回退上个版本」返回 A。", visible)
                     self.assertEqual(read_fixture_state(root_path), ("B", "A"))
                     self.assertEqual({p.name: p.read_bytes() for p in root_path.iterdir()}, before)
                     self.assertFalse(panel.nametowidget("launch_installed").instate(["disabled"]))
@@ -273,6 +277,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     launch = panel.nametowidget("launch_installed")
                     rollback = panel.nametowidget("rollback")
                     self.assertIn("当前：B（0.2.0）（缺失或校验失败）", root.getvar(status))
+                    self.assertIn("点「安装 / 切换 B」修复当前版本。", root.getvar(status))
                     self.assertTrue(launch.instate(["disabled"]))
                     self.assertFalse(rollback.instate(["disabled"]))
                     self.assertFalse(repair.instate(["disabled"]))
