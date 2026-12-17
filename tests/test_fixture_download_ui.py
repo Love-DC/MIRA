@@ -39,7 +39,7 @@ class FixtureDownloadUI(unittest.TestCase):
             frame.after.call_args.args[1]()
             download.assert_called_once_with(store, "A")
             store.launch.assert_not_called()
-            self.assertIn("当前：A", status.set.call_args.args[0])
+            self.assertIn("当前：A（0.1.0）", status.set.call_args.args[0])
 
     def test_failed_download_does_not_change_store(self):
         try:

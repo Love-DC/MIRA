@@ -6,6 +6,11 @@ from .fixture_install import _verified, fixture_prefix, read_fixture_state
 _VERSIONS = {"A": "0.1.0", "B": "0.2.0"}
 
 
+def fixture_version(slot: str) -> str:
+    """Return the known version of a pinned Platform Check slot."""
+    return _VERSIONS[slot]
+
+
 def fixture_status(root):
     root = Path(root)
     current, previous = read_fixture_state(root)
@@ -19,6 +24,6 @@ def fixture_status(root):
             intact = False
         else:
             intact = True
-        return {"slot": slot, "version": _VERSIONS[slot], "verified": intact}
+        return {"slot": slot, "version": fixture_version(slot), "verified": intact}
 
     return {"app_id": "platform-check", "current": describe(current), "previous": describe(previous)}

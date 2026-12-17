@@ -41,7 +41,7 @@ class FixtureInstallUi(unittest.TestCase):
                               ("B", Path("fixture/B/platform-check.exe"))])
             store.launch.assert_called_once_with()
             store.rollback.assert_called_once_with()
-            self.assertIn("当前：A；可回退：B", status.set.call_args.args[0])
+            self.assertIn("当前：A（0.1.0）；可回退：B（0.2.0）", status.set.call_args.args[0])
             commands[4]()
             store.uninstall.assert_not_called()
             commands[4]()

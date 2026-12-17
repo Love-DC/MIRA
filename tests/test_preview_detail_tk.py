@@ -158,6 +158,36 @@ class PreviewDetailTkTests(unittest.TestCase):
                     store.install(slot, binary)
                 save = root_path / "player-data.txt"
                 save.write_text("keep me", encoding="utf-8")
+                fixture_dir = Path(home) / "damaged-bundle"
+                candidate = fixture_dir / "A" / "platform-check.exe"
+                candidate.parent.mkdir(parents=True)
+                candidate.write_bytes(b"damaged update")
+                before = {p.name: p.read_bytes() for p in root_path.iterdir()}
+                candidate_root, candidate_listing, *_ = make_window(rows, platform_check_dir=fixture_dir)
+                try:
+                    candidate_listing.selection_clear(0, "end")
+                    candidate_listing.selection_set(1)
+                    candidate_listing.event_generate("<<ListboxSelect>>")
+                    candidate_root.update()
+                    panel = candidate_listing.master.grid_slaves(row=4, column=0)[0]
+                    status = panel.nametowidget("fixture_status").cget("textvariable")
+                    panel.nametowidget("install_a").invoke()
+                    deadline = monotonic() + 3
+                    while monotonic() < deadline:
+                        candidate_root.update()
+                        if "操作未完成" in candidate_root.getvar(status):
+                            break
+                        sleep(0.01)
+                    visible = candidate_root.getvar(status)
+                    self.assertIn("操作未完成", visible)
+                    self.assertIn("当前：B（0.2.0）；可回退：A（0.1.0）", visible)
+                    self.assertEqual(read_fixture_state(root_path), ("B", "A"))
+                    self.assertEqual({p.name: p.read_bytes() for p in root_path.iterdir()}, before)
+                    self.assertFalse(panel.nametowidget("launch_installed").instate(["disabled"]))
+                    self.assertFalse(panel.nametowidget("rollback").instate(["disabled"]))
+                finally:
+                    candidate_root.destroy()
+
                 root, listing, _, actions = make_window(rows, bundled_unavailable=True)
                 try:
                     shell = listing.master
@@ -191,15 +221,15 @@ class PreviewDetailTkTests(unittest.TestCase):
                             sleep(0.01)
                         self.fail(root.getvar(status))
 
-                    self.assertIn("当前：B；可回退：A", root.getvar(status))
+                    self.assertIn("当前：B（0.2.0）；可回退：A（0.1.0）", root.getvar(status))
                     self.assertTrue(panel.winfo_ismapped())
                     pick(0)
                     self.assertFalse(panel.winfo_ismapped())
                     pick(1)
                     self.assertIs(shell.grid_slaves(row=4, column=0)[0], panel)
-                    self.assertIn("当前：B；可回退：A", root.getvar(status))
+                    self.assertIn("当前：B（0.2.0）；可回退：A（0.1.0）", root.getvar(status))
                     panel.nametowidget("rollback").invoke()
-                    wait_for("当前：A；可回退：B")
+                    wait_for("当前：A（0.1.0）；可回退：B（0.2.0）")
                     self.assertEqual(read_fixture_state(root_path), ("A", "B"))
                     panel.nametowidget("uninstall").invoke()
                     wait_for("当前：未安装")
