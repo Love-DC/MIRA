@@ -9,7 +9,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
-from composer_ui import Composer, DEFAULT_PARENT, NO_FOG, inspect, preview_args, save_selection
+from composer_ui import Composer, DEFAULT_PARENT, NO_FOG, inspect, preview_args, save_new_selection, save_selection
 
 
 class ComposerTest(unittest.TestCase):
@@ -53,6 +53,19 @@ class ComposerTest(unittest.TestCase):
         self.child.write_text(json.dumps({**saved, "fog": "simple_fog"}), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "组合有变化"):
             preview_args(self.engine, self.child, saved)
+
+    def test_parentless_save_requires_no_json_template_or_existing_parent(self):
+        from compose_demo import new_selection
+
+        original = json.loads(DEFAULT_PARENT.read_bytes())
+        self.assertEqual(new_selection(), original)
+        candidate = {**new_selection(), "routes": "external", "fog": None}
+        with patch("composer_ui.compose._read_composition",
+                   side_effect=AssertionError("parentless mode tried reading a JSON template")):
+            self.assertIsNone(save_new_selection(self.child, candidate))
+            self.assertIn("output already exists", save_new_selection(self.child, original))
+        self.assertEqual(json.loads(self.child.read_bytes()), candidate)
+        self.assertEqual(self.parent.read_bytes(), self.original)
 
     def make_window(self, *, godot=None, preview_available=True, paired_root=None):
         try:
@@ -289,6 +302,82 @@ class ComposerTest(unittest.TestCase):
                 ui.save_button.invoke()
             self.assertEqual(json.loads(ridge.read_bytes()), json.loads(self.original))
         self.assertEqual(legacy.read_bytes(), original)
+
+    def test_open_then_new_then_save_and_play_with_visible_compact_status(self):
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        root.geometry("620x460")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)):
+            ui.open_button.invoke()
+        self.assertIn("已有组合", ui.parent_label.get())
+        self.assertEqual(ui.save_button["text"], "另存为新组合…")
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+
+        with (patch("composer_ui.subprocess.Popen") as process,
+              patch("composer_ui.compose._read_composition",
+                    side_effect=AssertionError("new mode tried reading an existing JSON"))):
+            ui.new_button.invoke()
+            self.assertIsNone(ui.parent_path)
+            self.assertIn("无父文件", ui.parent_label.get())
+            self.assertEqual(ui.save_button["text"], "保存新组合…")
+            self.assertTrue(ui.play_button.instate(["disabled"]))
+            self.assertIn("固定组件", ui.preview.get())
+            for chooser, option in (
+                (ui.terrain, "双闸水道"), (ui.routes, "external"), (ui.fog, "shadow_fog"),
+                (ui.relay_site, "下游中继站"),
+            ):
+                chooser.current(list(chooser["values"]).index(option))
+                chooser.event_generate("<<ComboboxSelected>>")
+                root.update()
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.parent)):
+                ui.save_button.invoke()
+            self.assertIn("未保存", ui.status.get())
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+                ui.save_button.invoke()
+            root.update()
+            process.assert_not_called()
+            self.assertIn("新组合已保存", ui.status.get())
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
+            top = ui.status_label.winfo_rooty() - root.winfo_rooty()
+            self.assertGreaterEqual(top, 0)
+            self.assertLess(top + ui.status_label.winfo_height(), root.winfo_height())
+        expected = {**json.loads(self.original), "schema": 2, "terrain": "canal_crossings",
+                    "routes": "external", "fog": "shadow_fog", "relay_site": "lower_relay"}
+        self.assertEqual(json.loads(self.child.read_bytes()), expected)
+        with patch("composer_ui.subprocess.Popen") as process:
+            ui.play_button.invoke()
+            process.assert_called_once()
+            self.assertEqual(process.call_args.args[0][-1], str(self.child))
+
+    def test_hiding_relay_when_switching_maps_drops_explicit_or_inherited_site(self):
+        baseline = json.loads(self.original)
+        for version in (1, 2):
+            with self.subTest(version=version):
+                old = self.child.with_name(f"original v{version}.json")
+                new = self.child.with_name(f"new ridge from v{version}.json")
+                original = {**baseline, "terrain": "canal_crossings", "schema": version}
+                if version == 2:
+                    original["relay_site"] = "lower_relay"
+                old.write_text(json.dumps(original), encoding="utf-8")
+                before = old.read_bytes()
+                root, ui = self.make_window(godot=self.engine)
+                with patch("tkinter.filedialog.askopenfilename", return_value=str(old)):
+                    ui.open_button.invoke()
+                if version == 1:
+                    ui.relay_site.current(1)
+                    ui.relay_site.event_generate("<<ComboboxSelected>>")
+                    root.update()
+                self.assertEqual(ui.relay_site.get(), "下游中继站")
+                ui.terrain.current(list(ui.terrain["values"]).index("默认山脊"))
+                ui.terrain.event_generate("<<ComboboxSelected>>")
+                root.update()
+                self.assertFalse(ui.relay_site.winfo_ismapped())
+                self.assertTrue(ui.play_button.instate(["disabled"]))
+                with patch("tkinter.filedialog.asksaveasfilename", return_value=str(new)):
+                    ui.save_button.invoke()
+                self.assertEqual(json.loads(new.read_bytes()), baseline)
+                self.assertEqual(old.read_bytes(), before)
 
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)

@@ -2,11 +2,13 @@
 
 This is a portable authoring tool for the shipped Assembly Field catalogue, not
 an installer or a new MIRA Launcher. The recipient does not need Python.
-Unpack the whole `MIRA-Composer` directory and open `MIRA-Composer.exe`. Use
-**另存为新组合…** to save JSON outside the package, then click **试玩已保存组合**
+Unpack the whole `MIRA-Composer` directory and open `MIRA-Composer.exe`. The
+first screen is a new composition and needs no parent JSON. Choose components,
+use **保存新组合…** to save outside the package, then click **试玩已保存组合**
 to open the same-build bundled player. You can also use **打开已有组合…**, select
 an existing JSON and play it without making a copy. Changes to a loaded
-combination must be saved as a new file before play. Opening or saving never
+combination must be saved as a new file before play. Click **新建组合** at any
+time to start fresh without changing the current file. Opening or saving never
 starts a game and does not rewrite the original. **地图** offers the default
 ridge layout (`chunk_map`) and the staggered two-gate map
 (`canal_crossings`). Changing the map is a new composition and therefore uses
@@ -66,8 +68,8 @@ For a Linux cross-platform check, build on Linux with the same PyInstaller
 command and invoke `dist/MIRA-Composer/MIRA-Composer --verify-save` with a new
 absolute JSON path. Linux has a save-only package without a paired player; it does
 not produce a Windows package. The smoke exercises
-bundled resources, available providers, composition save and validation, and
-parent preservation. On Windows it also starts the paired export in headless
+bundled resources, available providers, and parentless composition save and
+validation. On Windows it also starts the paired export in headless
 mode and checks the player reports the saved composition. The smoke does not
 render the GUI. Do not ship only the
 executable: the `_internal` directory contains required Tk and demo files.

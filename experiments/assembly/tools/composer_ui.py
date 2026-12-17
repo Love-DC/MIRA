@@ -20,7 +20,10 @@ DEFAULT_PARENT = compose.DEMO / "composition.json"
 
 
 def inspect(parent, catalog=CATALOG):
-    value = compose._read_composition(parent)
+    return inspect_selection(compose._read_composition(parent), catalog)
+
+
+def inspect_selection(value, catalog=CATALOG):
     providers = compose._providers(catalog)
     compose._check(catalog.parent, providers, value)
 
@@ -49,6 +52,18 @@ def save_selection(parent, destination, routes, fog, catalog=CATALOG, *, terrain
     return None if code == 0 else error.getvalue().strip().removeprefix("compose_demo: ")
 
 
+def save_new_selection(destination, value, catalog=CATALOG):
+    """Validate a parentless selection and write it only to a new file."""
+    try:
+        inspect_selection(value, catalog)
+        compose._write_selection(destination, value)
+    except FileExistsError:
+        return f"output already exists: {destination}; choose a new file"
+    except (OSError, ValueError) as exc:
+        return str(exc)
+    return None
+
+
 def preview_args(engine, selection, expected, *, paired_root=None):
     """Only the explicitly configured engine, bundled project and saved JSON."""
     if paired_root is not None:
@@ -75,7 +90,7 @@ def preview_args(engine, selection, expected, *, paired_root=None):
 
 
 class Composer(ttk.Frame):
-    def __init__(self, master, parent=DEFAULT_PARENT, *, godot=None, preview_available=True, paired_root=None):
+    def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
@@ -95,38 +110,44 @@ class Composer(ttk.Frame):
 
         ttk.Label(self, text="打开或创建组合", font="TkHeadingFont").grid(
             row=0, columnspan=2, sticky="w")
-        instructions = ("可以直接试玩已保存的组合；改动请另存，不会覆盖原件。"
-                        if self.preview_configured else "可以打开已有组合；改动请另存，不会覆盖原件。")
+        instructions = "不需要父文件即可新建；也可打开已有组合，改动请另存。"
         ttk.Label(self, text=instructions).grid(
             row=1, columnspan=2, sticky="w", pady=(4, 12))
-        self.open_button = ttk.Button(self, text="打开已有组合…", command=self._open)
-        self.open_button.grid(row=2, sticky="w")
+        entry = ttk.Frame(self)
+        entry.grid(row=2, sticky="w")
+        self.new_button = ttk.Button(entry, text="新建组合", command=self._new)
+        self.new_button.pack(side="left", padx=(0, 5))
+        self.open_button = ttk.Button(entry, text="打开已有组合…", command=self._open)
+        self.open_button.pack(side="left")
         ttk.Label(self, textvariable=self.parent_label, wraplength=430).grid(
             row=2, column=1, sticky="w", padx=(10, 0))
 
-        ttk.Label(self, text="地图").grid(row=3, sticky="w")
+        self.status_label = ttk.Label(self, textvariable=self.status, wraplength=520, justify="left")
+        self.status_label.grid(row=3, columnspan=2, sticky="w", pady=(4, 2))
+
+        ttk.Label(self, text="地图").grid(row=4, sticky="w")
         self.terrain = ttk.Combobox(self, state="readonly")
-        self.terrain.grid(row=3, column=1, sticky="ew", padx=(10, 0))
-        ttk.Label(self, text="寻路").grid(row=4, sticky="w", pady=8)
-        ttk.Label(self, text="迷雾").grid(row=5, sticky="w")
+        self.terrain.grid(row=4, column=1, sticky="ew", padx=(10, 0))
+        ttk.Label(self, text="寻路").grid(row=5, sticky="w", pady=8)
+        ttk.Label(self, text="迷雾").grid(row=6, sticky="w")
         self.routes = ttk.Combobox(self, state="readonly")
         self.fog = ttk.Combobox(self, state="readonly")
-        self.routes.grid(row=4, column=1, sticky="ew", padx=(10, 0))
-        self.fog.grid(row=5, column=1, sticky="ew", padx=(10, 0))
+        self.routes.grid(row=5, column=1, sticky="ew", padx=(10, 0))
+        self.fog.grid(row=6, column=1, sticky="ew", padx=(10, 0))
         self.site_label = ttk.Label(self, text="任务中继站")
-        self.site_label.grid(row=6, sticky="w")
+        self.site_label.grid(row=7, sticky="w")
         self.relay_site = ttk.Combobox(self, state="readonly", values=SITE_TITLES)
-        self.relay_site.grid(row=6, column=1, sticky="ew", padx=(10, 0))
+        self.relay_site.grid(row=7, column=1, sticky="ew", padx=(10, 0))
         for control in (self.terrain, self.routes, self.fog, self.relay_site):
             control.bind("<<ComboboxSelected>>", self._preview)
         ttk.Label(self, textvariable=self.preview, justify="left").grid(
-            row=7, columnspan=2, sticky="w", pady=12)
+            row=8, columnspan=2, sticky="w", pady=12)
         self.save_button = ttk.Button(self, text="另存为新组合…", command=self._save)
-        self.save_button.grid(row=8, column=0, sticky="w")
+        self.save_button.grid(row=9, column=0, sticky="w")
         self.play_button = ttk.Button(self, text="试玩已保存组合", command=self._play)
         self.play_button.state(["disabled"])
         if preview_available:
-            self.play_button.grid(row=8, column=1, sticky="e")
+            self.play_button.grid(row=9, column=1, sticky="e")
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
         elif self.paired_root is not None:
@@ -136,11 +157,26 @@ class Composer(ttk.Frame):
         else:
             preview_help = "试玩未配置：可用 --godot 指定可信的本地 Godot。"
         ttk.Label(self, text=preview_help, wraplength=520).grid(
-            row=9, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Label(self, textvariable=self.status, wraplength=520, justify="left").grid(
             row=10, columnspan=2, sticky="w", pady=(8, 0))
         self.save_button.state(["disabled"])
-        self._load(parent)
+        if parent is None:
+            self._new()
+        else:
+            self._load(parent)
+
+    def _new(self):
+        self._clear_play_selection()
+        try:
+            selection = inspect_selection(compose.new_selection())
+        except (OSError, ValueError) as exc:
+            self.parent_path = self.parent_value = None
+            self.parent_label.set("未创建组合")
+            self.save_button.state(["disabled"])
+            self.status.set(f"无法新建组合：{exc}")
+            return
+        self._show_selection(selection, None, "新组合 · 无父文件")
+        self.status.set("选好组件后保存，再点击试玩。"
+                        if self.preview_configured else "选好组件后保存为新文件。")
 
     def _open(self):
         path = filedialog.askopenfilename(parent=self, title="打开已保存的组合",
@@ -152,12 +188,24 @@ class Composer(ttk.Frame):
         if opened:
             self._clear_play_selection()
         try:
-            value, routes, fog, terrain = inspect(path)
+            selection = inspect(path)
         except (OSError, ValueError) as exc:
             self.status.set(f"未打开组合：{exc}")
             return
+        self._show_selection(selection, path, f"{'已有组合' if opened else '默认模板'} · {path.name}")
+        if opened:
+            if self.preview_configured:
+                self.saved_preview = (path, self.parent_value)
+                self.play_button.state(["!disabled"])
+                self.status.set("已打开原件，可以直接试玩，或修改后另存。")
+            else:
+                self.status.set("已打开原件。改动后请另存，原件不会修改。")
+
+    def _show_selection(self, selection, path, label):
+        value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
-        self.parent_label.set(f"{'已有组合' if opened else '默认模板'} · {path.name}")
+        self.parent_label.set(label)
+        self.save_button.configure(text="保存新组合…" if path is None else "另存为新组合…")
         self._terrain_ids = terrain
         self.terrain.configure(values=tuple(TERRAIN_TITLES.get(provider, provider) for provider in terrain))
         self.terrain.current(terrain.index(value["terrain"]))
@@ -169,13 +217,6 @@ class Composer(ttk.Frame):
         self._preview()
         self.status.set("")
         self.save_button.state(["!disabled"])
-        if opened:
-            if self.preview_configured:
-                self.saved_preview = (path, value)
-                self.play_button.state(["!disabled"])
-                self.status.set("已打开原件，可以直接试玩，或修改后另存。")
-            else:
-                self.status.set("已打开原件。改动后请另存，原件不会修改。")
 
     def _clear_play_selection(self):
         self.saved_preview = None
@@ -188,7 +229,8 @@ class Composer(ttk.Frame):
     def _preview(self, _event=None):
         self._clear_play_selection()
         if _event is not None:
-            self.status.set("改动未保存。另存为新组合，原件不会修改。")
+            self.status.set("改动未保存。保存为新组合。"
+                            if self.parent_path is None else "改动未保存。另存为新组合，原件不会修改。")
         has_relay = self._terrain_id() == compose.RELAY_TERRAIN
         if has_relay:
             self.site_label.grid()
@@ -198,26 +240,30 @@ class Composer(ttk.Frame):
             self.relay_site.grid_remove()
         value = self.parent_value
         if value is not None:
+            role = "继承" if self.parent_path is not None else "固定组件"
             self.preview.set(
-                f"继承：指挥 {value['orders']}、快照 {value['snapshot']}\n"
+                f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
                 f"新组合：地图 {self.terrain.get()}、寻路 {self.routes.get()}、迷雾 {self.fog.get()}"
                 + (f"\n中继站：{self.relay_site.get()}" if has_relay else "")
             )
 
     def _save(self):
+        if self.parent_value is None:
+            return
         path = filedialog.asksaveasfilename(
             parent=self, title="另存新组合", initialfile="my-composition.json",
             defaultextension=".json", filetypes=[("组合 JSON", "*.json")], confirmoverwrite=False,
         )
         if not path:
             return
-        try:
-            if compose._read_composition(self.parent_path) != self.parent_value:
-                self.status.set("父组合已变化。请重新选择它并确认预览后再保存。")
+        if self.parent_path is not None:
+            try:
+                if compose._read_composition(self.parent_path) != self.parent_value:
+                    self.status.set("父组合已变化。请重新选择它并确认预览后再保存。")
+                    return
+            except (OSError, ValueError) as exc:
+                self.status.set(f"父组合无法读取：{exc}")
                 return
-        except (OSError, ValueError) as exc:
-            self.status.set(f"父组合无法读取：{exc}")
-            return
         destination = Path(path).absolute()
         if destination.suffix.lower() != ".json":
             self.status.set("请使用 .json 扩展名。")
@@ -237,16 +283,19 @@ class Composer(ttk.Frame):
             if chosen != "east_relay" or self.parent_value["schema"] == 2:
                 relay_site = chosen
         routes, fog = self.routes.get(), self.fog.get()
-        error = save_selection(self.parent_path, destination, routes, fog, terrain=terrain,
-                               relay_site=relay_site)
+        next_value = compose.derive_child(
+            self.parent_value, terrain=terrain, routes=routes,
+            fog="none" if fog == NO_FOG else fog, relay_site=relay_site,
+        )
+        if self.parent_path is None:
+            error = save_new_selection(destination, next_value)
+        else:
+            error = save_selection(self.parent_path, destination, routes, fog, terrain=terrain,
+                                   relay_site=relay_site)
         if error:
             self.status.set(f"未保存：{error}")
         else:
-            self.status.set(f"新组合已保存：{path}\n父组合未改变，未启动游戏。")
-            next_value = compose.derive_child(
-                self.parent_value, terrain=terrain, routes=routes,
-                fog="none" if fog == NO_FOG else fog, relay_site=relay_site,
-            )
+            self.status.set(f"新组合已保存：{destination.name}。未启动游戏。")
             self.saved_preview = (destination, next_value)
             if self.preview_configured:
                 self.play_button.state(["!disabled"])

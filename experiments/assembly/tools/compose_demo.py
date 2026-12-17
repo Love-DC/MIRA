@@ -88,6 +88,20 @@ def _check(root, providers, composition):
             raise ValueError(f"{slot}: {provider_id!r} has no local demo script; {suggestion}")
 
 
+def new_selection():
+    """Start with this workbench's known components, not an existing composition file."""
+    return {
+        "schema": 1, "terrain": "chunk_map", "orders": "rts_units",
+        "routes": "grid_astar", "fog": "simple_fog", "snapshot": "local_json",
+    }
+
+
+def _write_selection(output, value):
+    payload = json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+    with output.open("x", encoding="utf-8", newline="\n") as file:
+        file.write(payload)
+
+
 def derive_child(parent, *, terrain=None, routes=None, fog=None, relay_site=None):
     """Make a new choice. An explicit relay upgrades it; leaving Canal Crossings removes it."""
     child = dict(parent)
@@ -139,9 +153,7 @@ def main(argv=None):
         child = derive_child(parent, terrain=args.terrain, routes=args.routes, fog=args.fog,
                              relay_site=args.relay_site)
         _check(root, providers, child)
-        payload = json.dumps(child, indent=2, ensure_ascii=False) + "\n"
-        with args.output.open("x", encoding="utf-8", newline="\n") as file:
-            file.write(payload)
+        _write_selection(args.output, child)
         print(f"Wrote {args.output}. The parent is unchanged; no game was launched.")
         return 0
     except FileExistsError:
