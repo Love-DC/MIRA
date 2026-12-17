@@ -97,6 +97,16 @@ jobs:
           if ($aSlot -eq $bSlot -or $aSlot -ne $sameSlot) {
             throw 'Composition checkpoint identity was not isolated and stable.'
           }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify JSON-only composition handoff to a separate workspace
+        shell: pwsh
+        env:
+          GODOT_BIN: ${{ steps.sdk.outputs.godot }}
+        run: |
+          python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k recipient -v
+          if ($LASTEXITCODE -ne 0) { throw 'JSON-only composition handoff failed.' }
       - name: Export an unsigned portable Windows sample
         shell: pwsh
         env:

@@ -11,6 +11,15 @@ starts a game and does not rewrite the original.
 The Windows package requires neither a Godot editor install nor terminal commands.
 It will not search for or execute another game binary.
 
+## Share a composition
+
+Send the saved JSON, not your original template file or its directory. A
+recipient with the same Assembly Field preview catalogue can open that JSON
+with **打开已有组合…**, play it and save a separate remix. The JSON records
+selection IDs only: it does not contain saves, private plugins or their assets,
+and it does not fetch missing or incompatible providers. Use the same preview
+build for both people when sharing.
+
 ## Build and verify
 
 From the checkout root on a native Windows x64 runner, using CPython 3.12 x64
@@ -23,7 +32,7 @@ python -m PyInstaller --noconfirm --clean experiments/assembly/tools/composer.sp
 
 $exe = (Resolve-Path 'dist/MIRA-Composer/MIRA-Composer.exe').Path
 $probe = Join-Path ([IO.Path]::GetTempPath()) "MIRA smoke & $([guid]::NewGuid()).json"
-$process = Start-Process -FilePath $exe -ArgumentList @('--verify-save', ('"' + $probe + '"')) -PassThru
+$process = Start-Process -FilePath $exe -ArgumentList @('--verify-save', ('"' + $probe + '"'), '--verify-player') -PassThru
 if (-not $process.WaitForExit(30000)) {
     Stop-Process -Id $process.Id -Force
     throw 'Frozen composer save test timed out.'
