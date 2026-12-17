@@ -1,6 +1,7 @@
 """Direct HTTPS for python-tuf with an independently supplied trust root."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import http.client
 import os
@@ -87,6 +88,23 @@ def _private_directory(directory: Path):
         if st.st_uid != os.geteuid() or st.st_mode & 0o077:
             raise ValueError("TUF cache must be owned by this process user and private")
     # Windows callers must supply an OS-private directory with matching ACLs.
+
+
+
+@contextmanager
+def tuf_cache_lock(cache: Path):
+    """Coordinate all clients writing metadata to the same private cache."""
+    _private_directory(cache)
+    lock = cache / ".frontier-desktop.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError as error:
+        raise ValueError("目录缓存正在使用；请退出其他实例后重试。") from error
+    try:
+        os.close(fd)
+        yield
+    finally:
+        lock.unlink()
 
 
 def build_https_updater(*, base_url: str, bootstrap: bytes, cache_dir: Path) -> Updater:

@@ -4,14 +4,13 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 import sys
 
 from tuf.api.exceptions import DownloadError, RepositoryError
 
-from .https_transport import _private_directory, build_https_updater
+from .https_transport import build_https_updater, tuf_cache_lock
 from .signed_release import stage_signed_release
 
 APP_ID = "mira"
@@ -36,16 +35,9 @@ def https_plan(feed, *, root_file: Path, root_sha256: str, cache: Path, highest_
         root = handle.read(512 * 1024 + 1)
     if len(root) > 512 * 1024 or sha256(root).hexdigest() != root_sha256:
         raise ValueError("TUF root does not match the configured fingerprint")
-    _private_directory(cache)
-    # Never overwrite or delete a lock belonging to another invocation.
-    lock = cache / ".mira-self-update.lock"
-    fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    os.close(fd)
-    try:
+    with tuf_cache_lock(cache):
         updater = build_https_updater(base_url=feed, bootstrap=root, cache_dir=cache)
         return preflight(updater, highest_sequence=highest_sequence)
-    finally:
-        lock.unlink()
 
 
 def main() -> int:

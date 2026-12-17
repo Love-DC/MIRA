@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-from .https_transport import build_https_updater, _private_directory
+from .https_transport import build_https_updater, _private_directory, tuf_cache_lock
 from .preview_launch import PINS
 from .signed_release import stage_signed_release
 
@@ -56,19 +56,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         cache = args.cache.absolute()
-        _private_directory(cache)
-        lock = cache / ".frontier-desktop.lock"
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        try:
-            os.close(fd)
+        with tuf_cache_lock(cache):
             if args.root.is_symlink() or not args.root.is_file():
                 raise ValueError("需要单独提供的可信根文件")
             with args.root.open("rb") as stream:
                 root = stream.read(512 * 1024 + 1)
             updater = build_https_updater(base_url=args.feed, bootstrap=root, cache_dir=cache)
             output = stage_fixture(updater, args.slot, args.directory, highest_sequence=args.highest_sequence)
-        finally:
-            lock.unlink()
     except (OSError, ValueError, RuntimeError, BadZipFile, DownloadError, RepositoryError) as error:
         parser.exit(1, f"无法暂存测试程序：{error}\n")
     print(f"已验证并暂存：{output}。尚未安装或启动。")
