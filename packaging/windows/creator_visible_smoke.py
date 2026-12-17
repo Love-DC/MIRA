@@ -4,6 +4,7 @@ The source Tk layout only supplies button coordinates. The actual windows and
 file dialog belong to the installed binaries. No Tk .invoke() or headless game.
 """
 import ctypes
+import json
 import os
 from hashlib import sha256
 from pathlib import Path
@@ -155,6 +156,94 @@ def space():
     key(0x20, True)
 
 
+def commit_no_fog(handle):
+    time.sleep(0.15)
+    # Bare End only scrolls horizontally in the ttk popdown listbox.
+    key(0x11)
+    try:
+        keypress(0x23)
+    finally:
+        key(0x11, True)
+    keypress(0x0D)
+    foreground(handle, "Creator after fog choice")
+
+
+def check_draft(player, title, creator_window, offsets, temporary, profile, env, work):
+    from compose_demo import new_selection
+    from composer_ui import preview_args, save_new_selection
+
+    new, fog, draft = offsets
+    expected = {**new_selection(), "fog": None}
+    normal_recipe = work / "normal-draft-counterpart.json"
+    if error := save_new_selection(normal_recipe, expected):
+        raise RuntimeError(error)
+    original_recipe = sha256(normal_recipe.read_bytes()).hexdigest()
+
+    def snapshots():
+        return {file.relative_to(profile): (file.stat().st_mtime_ns, sha256(file.read_bytes()).hexdigest())
+                for file in profile.rglob("selection-v1-*.json") if file.is_file()}
+
+    def close_player(handle, stage):
+        if not user.PostMessageW(handle, 0x0010, 0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not window(title), stage)
+
+    if snapshots() or window(title):
+        raise RuntimeError("Expected a clean isolated profile before normal Player")
+    args = preview_args(None, normal_recipe, expected, paired_root=player.parent.parent)
+    normal = subprocess.Popen(args, cwd=player.parent, env=env)
+    try:
+        handle = wait_for(lambda: window(title), "normal installed Player window")
+        if process_path(handle) != player:
+            raise RuntimeError("Normal installed Player identity mismatch")
+        foreground(handle, "normal installed Player for F5")
+        keypress(0x74)
+        wait_for(snapshots, "normal installed Player writes F5 checkpoint")
+        close_player(handle, "normal installed Player window closes")
+        normal.wait(timeout=10)
+    finally:
+        if normal.poll() is None:
+            normal.terminate()
+            normal.wait(timeout=5)
+
+    before = snapshots()
+    if len(before) != 1 or not all((profile / name).stat().st_size > 0 for name in before):
+        raise RuntimeError("Expected one nonempty checkpoint for the same normal composition")
+    click(creator_window, new, "start new draft")
+    click(creator_window, fog, "focus and open draft fog options")
+    # Clicking the right side posts the readonly combobox popdown directly.
+    commit_no_fog(creator_window)
+    if window(title):
+        raise RuntimeError("New composer draft implicitly launched the game")
+    click(creator_window, draft, "explicitly try the unsaved draft")
+
+    def draft_window():
+        if window("另存新组合") or window("另存作品包"):
+            raise RuntimeError("Draft preview unexpectedly opened a save dialog")
+        return window(title)
+
+    handle = wait_for(draft_window, "installed Player opens from unsaved draft")
+    if process_path(handle) != player:
+        raise RuntimeError("Draft preview did not open the same installed Player")
+    recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
+                      "live temporary draft recipe")
+    if json.loads(recipe.read_bytes()) != expected:
+        raise RuntimeError("Draft did not launch with the identical normal composition and fog off")
+    foreground(handle, "installed draft Player for F9/F5")
+    keypress(0x78)
+    time.sleep(0.3)
+    keypress(0x74)
+    time.sleep(0.3)
+    if snapshots() != before:
+        raise RuntimeError("Installed draft changed the prior checkpoint")
+    close_player(handle, "installed draft Player window closes")
+    wait_for(lambda: not recipe.parent.parent.exists(), "owned draft recipe and directory cleaned")
+    if snapshots() != before or sha256(normal_recipe.read_bytes()).hexdigest() != original_recipe:
+        raise RuntimeError("Closing the installed draft changed the checkpoint or normal recipe")
+    print("MIRA_GUI draft=installed_fog_off foreground_F9_F5=sent checkpoint_sha_mtime=unchanged cleanup=passed",
+          flush=True)
+
+
 def main():
     from desktop.app import load_catalog, make_window
     repo = Path(__file__).resolve().parents[2]
@@ -207,6 +296,13 @@ def main():
     layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
     sample_offset = button_offset(root, layout.sample_button)
     open_package_offset = button_offset(root, layout.open_button)
+    new_offset = button_offset(root, layout.new_button)
+    fog_x, fog_y = button_offset(root, layout.fog)
+    fog_offset = (fog_x + layout.fog.winfo_width() // 2 - 8, fog_y)
+    layout.fog.current(len(layout.fog["values"]) - 1)
+    layout.fog.event_generate("<<ComboboxSelected>>")
+    draft_offset = button_offset(root, layout.draft_play_button)
+    layout._new()
     if not layout._open_package(source.package):
         raise RuntimeError("Source Tk could not calibrate the loaded fixture")
     before_status = layout.status.get()
@@ -261,6 +357,9 @@ def main():
             raise RuntimeError("Try sample created a composition or profile JSON")
         print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
 
+        check_draft(player, player_title, composer_window, (new_offset, fog_offset, draft_offset),
+                    temporary, profile, isolated(profile, temporary), work)
+
         open_title = "打开组合或作品包"
         save_title = "另存作品包"
 
@@ -282,16 +381,7 @@ def main():
         foreground(composer_window, "sender foreground after Open")
         tab_through(composer_window, open_to_fog)
         keypress(0x28)  # ttk Combobox <Down> posts its list.
-        time.sleep(0.15)
-        # A ttk popdown is a Listbox: bare End only scrolls horizontally.
-        # Ctrl+End changes the selection to the terminal 关闭迷雾 entry.
-        key(0x11)
-        try:
-            keypress(0x23)
-        finally:
-            key(0x11, True)
-        keypress(0x0D)
-        foreground(composer_window, "sender foreground after fog choice")
+        commit_no_fog(composer_window)
         assert_unsaved("fog edit")
         tab_through(composer_window, fog_to_save)
         space()
