@@ -91,3 +91,9 @@ class FixtureInstallUi(unittest.TestCase):
                 self.assertNotIn("可继续使用", _next_action(
                     current, None, bundled=True, online=False, failed_switch=True))
         self.assertNotIn("可继续使用", _next_action(a, None, bundled=True, online=False))
+        b = {"slot": "B", "version": "0.2.0", "verified": True}
+        with_previous = _next_action(b, a, bundled=False, online=True, failed_switch=True)
+        self.assertIn("可继续使用 B（0.2.0）", with_previous)
+        self.assertIn("点「回退上个版本」返回 A。", with_previous)
+        self.assertNotIn("回退上个版本", _next_action(
+            b, {**a, "verified": False}, bundled=False, online=True, failed_switch=True))

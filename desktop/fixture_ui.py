@@ -37,7 +37,10 @@ def _next_action(active, previous, *, bundled, online, failed_switch=False):
             return "点「回退上个版本」恢复可用版本。"
         return "此面板无法修复当前版本。请重新安装完整预览。"
     if failed_switch:
-        return f"可继续使用 {_slot_label(active, '未安装')}。点「启动已安装版本」打开。"
+        hint = f"可继续使用 {_slot_label(active, '未安装')}。点「启动已安装版本」打开。"
+        if can_rollback:
+            hint += f"也可点「回退上个版本」返回 {previous['slot']}。"
+        return hint
     if active["slot"] == "A" and (label := install_label("B")):
         return f"想试版本切换？点「{label}」。"
     if active["slot"] == "B" and can_rollback:
