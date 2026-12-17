@@ -49,3 +49,30 @@ class BundledFixtureTests(unittest.TestCase):
             self.assertEqual(make_window.call_args.kwargs["platform_check_dir"], Path("fixture"))
             app.main(["--catalog", "another"], default_fixture_dir=Path("fixture"))
             self.assertIsNone(make_window.call_args.kwargs["platform_check_dir"])
+
+    def test_missing_preview_bundle_only_warns_in_default_catalog_mode(self):
+        with TemporaryDirectory() as work, patch.object(sys, "_MEIPASS", work, create=True), patch.object(
+            entrypoint, "main"
+        ) as main:
+            entrypoint.run([])
+            self.assertTrue(main.call_args.kwargs["default_fixture_unavailable"])
+            self.assertIsNone(main.call_args.kwargs["default_fixture_dir"])
+        with patch.object(app, "load_catalog", return_value=[]), patch.object(
+            app, "make_window", return_value=(unittest.mock.Mock(),)
+        ) as window:
+            app.main([], default_fixture_unavailable=True)
+            self.assertTrue(window.call_args.kwargs["bundled_unavailable"])
+            app.main(["--catalog", "other"], default_fixture_unavailable=True)
+            self.assertFalse(window.call_args.kwargs["bundled_unavailable"])
+            app.main(["--platform-check-dir", "manual"], default_fixture_unavailable=True)
+            self.assertFalse(window.call_args.kwargs["bundled_unavailable"])
+
+    def test_details_direct_only_the_supported_preview_to_install_controls(self):
+        fixture = {"app_id": "platform-check", "channel": "preview"}
+        stable = {"app_id": "platform-check", "channel": "stable"}
+        game = {"app_id": "unbroken-frontier", "channel": "preview"}
+        self.assertIn("使用下方", app.installation_hint(fixture, test_panel=True))
+        self.assertIn("校验失败", app.installation_hint(fixture, bundled_unavailable=True))
+        self.assertIn("不可安装", app.installation_hint(fixture))
+        for row in (stable, game):
+            self.assertIn("不可安装", app.installation_hint(row, test_panel=True, bundled_unavailable=True))
