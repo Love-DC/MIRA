@@ -70,7 +70,7 @@ class ComposerTest(unittest.TestCase):
 
     def test_real_window_changes_two_choices_and_writes_separate_child(self):
         root, ui = self.make_window()
-        self.assertIn("地图 chunk_map", ui.preview.get())
+        self.assertIn("地图 默认山脊", ui.preview.get())
         self.assertIn("grid_astar", ui.preview.get())
         for control, selection in ((ui.routes, "external"), (ui.fog, NO_FOG)):
             control.current(list(control["values"]).index(selection))
@@ -208,12 +208,12 @@ class ComposerTest(unittest.TestCase):
     def test_choose_map_save_and_play_from_official_catalog(self):
         bundle, player = self.make_paired_player()
         root, ui = self.make_window(paired_root=bundle)
-        self.assertEqual(ui.terrain.get(), "chunk_map")
-        self.assertEqual(tuple(ui.terrain["values"]), ("canal_crossings", "chunk_map"))
+        self.assertEqual(ui.terrain.get(), "默认山脊")
+        self.assertEqual(tuple(ui.terrain["values"]), ("双闸水道", "默认山脊"))
         ui.terrain.current(0)
         ui.terrain.event_generate("<<ComboboxSelected>>")
         root.update()
-        self.assertIn("地图 canal_crossings", ui.preview.get())
+        self.assertIn("地图 双闸水道", ui.preview.get())
         with (patch("composer_ui.subprocess.Popen") as process,
               patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child))):
             ui.save_button.invoke()

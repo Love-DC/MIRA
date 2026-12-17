@@ -13,6 +13,7 @@ import compose_demo as compose
 
 
 NO_FOG = "关闭迷雾"
+TERRAIN_TITLES = {"chunk_map": "默认山脊", "canal_crossings": "双闸水道"}
 CATALOG = compose.DEMO / "components.json"
 DEFAULT_PARENT = compose.DEMO / "composition.json"
 
@@ -80,6 +81,7 @@ class Composer(ttk.Frame):
         master.title("MIRA · 组装实验")
         self.parent_path = None
         self.parent_value = None
+        self._terrain_ids = ()
         self.godot = godot if preview_available else None
         self.paired_root = paired_root if preview_available else None
         self.preview_configured = self.godot is not None or self.paired_root is not None
@@ -150,8 +152,9 @@ class Composer(ttk.Frame):
             return
         self.parent_path, self.parent_value = path, value
         self.parent_label.set(f"{'已有组合' if opened else '默认模板'} · {path.name}")
-        self.terrain.configure(values=terrain)
-        self.terrain.set(value["terrain"])
+        self._terrain_ids = terrain
+        self.terrain.configure(values=tuple(TERRAIN_TITLES.get(provider, provider) for provider in terrain))
+        self.terrain.current(terrain.index(value["terrain"]))
         self.routes.configure(values=routes)
         self.fog.configure(values=fog)
         self.routes.set(value["routes"])
@@ -200,7 +203,12 @@ class Composer(ttk.Frame):
         if destination.suffix.lower() != ".json":
             self.status.set("请使用 .json 扩展名。")
             return
-        terrain, routes, fog = self.terrain.get(), self.routes.get(), self.fog.get()
+        terrain_index = self.terrain.current()
+        if terrain_index < 0:
+            self.status.set("请选择地图。")
+            return
+        terrain = self._terrain_ids[terrain_index]
+        routes, fog = self.routes.get(), self.fog.get()
         error = save_selection(self.parent_path, destination, routes, fog, terrain=terrain)
         if error:
             self.status.set(f"未保存：{error}")
