@@ -26,10 +26,11 @@ class ComposerTest(unittest.TestCase):
         self.engine.chmod(0o700)
 
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
-        value, routes, fog = inspect(self.parent)
+        value, routes, fog, terrain = inspect(self.parent)
         self.assertEqual(value, json.loads(self.original))
         self.assertEqual(routes, ("external", "grid_astar"))
         self.assertEqual(fog, ("shadow_fog", "simple_fog", NO_FOG))
+        self.assertEqual(terrain, ("canal_crossings", "chunk_map"))
         error = save_selection(self.parent, self.child, "simple_fog", NO_FOG)
         self.assertIn("expected routes.cardinal contract 1", error)
         self.assertFalse(self.child.exists())
@@ -203,6 +204,27 @@ class ComposerTest(unittest.TestCase):
             self.assertTrue(ui.play_button.instate(["disabled"]))
             ui.play_button.invoke()
             process.assert_not_called()
+
+    def test_choose_map_save_and_play_from_official_catalog(self):
+        bundle, player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        self.assertEqual(ui.terrain.get(), "chunk_map")
+        self.assertEqual(tuple(ui.terrain["values"]), ("canal_crossings", "chunk_map"))
+        ui.terrain.current(0)
+        ui.terrain.event_generate("<<ComboboxSelected>>")
+        root.update()
+        self.assertIn("地图 canal_crossings", ui.preview.get())
+        with (patch("composer_ui.subprocess.Popen") as process,
+              patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child))):
+            ui.save_button.invoke()
+            process.assert_not_called()
+            ui.play_button.invoke()
+            process.assert_called_once()
+            self.assertEqual(process.call_args.args[0],
+                             [str(player), "--", "--composition", str(self.child)])
+        self.assertEqual(json.loads(self.child.read_bytes()),
+                         {**json.loads(self.original), "terrain": "canal_crossings"})
+        self.assertEqual(self.parent.read_bytes(), self.original)
 
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)

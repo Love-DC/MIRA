@@ -56,6 +56,18 @@ class ComposeDemoTest(unittest.TestCase):
         self.assertEqual(json.loads(grandchild.read_bytes()), expected)
         self.assertEqual(self.output.read_bytes(), child)
 
+    def test_terrain_uses_shipped_ids_and_does_not_accept_script_paths(self):
+        parent = json.loads((DEMO / "composition.json").read_bytes())
+        chosen = self.derive("--terrain", "canal_crossings")
+        self.assertEqual(chosen.returncode, 0, chosen.stdout + chosen.stderr)
+        self.assertEqual(json.loads(self.output.read_bytes()),
+                         {**parent, "terrain": "canal_crossings"})
+        refused = self.derive("--terrain", "canal_world.gd",
+                              output=self.output.with_name("untrusted-map.json"))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("unknown provider", refused.stderr)
+        self.assertFalse(self.output.with_name("untrusted-map.json").exists())
+
     def test_capability_mismatch_and_unknown_provider_are_actionable(self):
         for provider, expected in (
             ("simple_fog", "expected routes.cardinal contract 1"),

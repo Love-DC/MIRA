@@ -7,7 +7,10 @@ Unpack the whole `MIRA-Composer` directory and open `MIRA-Composer.exe`. Use
 to open the same-build bundled player. You can also use **打开已有组合…**, select
 an existing JSON and play it without making a copy. Changes to a loaded
 combination must be saved as a new file before play. Opening or saving never
-starts a game and does not rewrite the original.
+starts a game and does not rewrite the original. **地图** offers the default
+ridge layout (`chunk_map`) and the staggered two-gate map
+(`canal_crossings`). Changing the map is a new composition and therefore uses
+a separate checkpoint; the old composition and its save remain available.
 The Windows package requires neither a Godot editor install nor terminal commands.
 It will not search for or execute another game binary.
 
@@ -41,7 +44,8 @@ if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $probe)) {
     throw 'Frozen composer save test failed.'
 }
 $choice = Get-Content -LiteralPath $probe -Raw | ConvertFrom-Json
-if ($choice.schema -ne 1 -or $choice.routes -ne 'external' -or $null -ne $choice.fog) {
+if ($choice.schema -ne 1 -or $choice.terrain -ne 'canal_crossings' -or
+    $choice.routes -ne 'external' -or $null -ne $choice.fog) {
     throw 'Unexpected composition saved by frozen composer.'
 }
 Remove-Item -LiteralPath $probe, "$probe.player.log"

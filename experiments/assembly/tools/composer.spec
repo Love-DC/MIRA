@@ -9,7 +9,7 @@ tools = Path(SPECPATH).resolve()
 demo = tools.parent
 resources = (
     "components.json", "composition.json",
-    "grid_world.gd", "unit_orders.gd", "path_grid.gd", "path_external.gd",
+    "grid_world.gd", "canal_world.gd", "unit_orders.gd", "path_grid.gd", "path_external.gd",
     "fog_basic.gd", "fog_shadow.gd", "save_json.gd",
 )
 # Fail instead of picking up undeclared content or pretending a missing provider is available.
