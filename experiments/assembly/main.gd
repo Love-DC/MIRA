@@ -34,6 +34,7 @@ var _status := "Drag a box around both scouts, then right-click an open tile."
 var _failure := ""
 var _target := Vector2i(-1, -1)
 var _relay_active := false
+var _relay_chinese_font: Font
 
 func _read_object(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -138,6 +139,8 @@ func _ready() -> void:
 	_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
 	_relay_active = _manifest["terrain"] == "canal_crossings"
+	if _relay_active:
+		_relay_chinese_font = CANAL_RELAY.simplified_chinese_font(TranslationServer.get_locale())
 	# Assemble terrain from identified chunks; providers own blocked cells.
 	var bounds: Vector2i = _terrain.get("bounds")
 	var last_chunk: Vector2i = _terrain.call("chunk_of", bounds - Vector2i.ONE)
@@ -321,11 +324,11 @@ func _draw_relay(font: Font, cells: Array[Vector2i]) -> void:
 	# Fixed visible map marker, not a source of fog-of-war vision.
 	draw_rect(outline, color, false, 2.0)
 	draw_arc(tile_center(CANAL_RELAY.BEACON), 10.0, 0.0, TAU, 24, color, 2.0, true)
-	draw_string(font, Vector2(810, 485), "CANAL RELAY", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
-	draw_string(font, Vector2(810, 508), "Bring both scouts", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
-	draw_string(font, Vector2(810, 527), "to the marked relay.", HORIZONTAL_ALIGNMENT_LEFT, -1, 13)
-	draw_string(font, Vector2(810, 551), CANAL_RELAY.feedback(count),
-		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, color)
+	var panel_font := _relay_chinese_font if _relay_chinese_font != null else font
+	for line in CANAL_RELAY.panel_lines(count, _relay_chinese_font != null):
+		draw_string(panel_font, Vector2(CANAL_RELAY.PANEL.position.x, float(line["y"])),
+			str(line["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(line["size"]),
+			color if line["accent"] else Color.WHITE)
 
 
 func _draw() -> void:

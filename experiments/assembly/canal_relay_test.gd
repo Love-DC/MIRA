@@ -35,7 +35,41 @@ func move_to(demo: Node2D, scout: int, target: Vector2i) -> Array[Vector2i]:
 			return visits
 	return []
 
+func panel_fits(font: Font, chinese: bool) -> bool:
+	for count in range(3):
+		var last_bottom: float = RELAY.PANEL.position.y
+		for line in RELAY.panel_lines(count, chinese):
+			var size := int(line["size"])
+			var baseline := float(line["y"])
+			var width := font.get_string_size(str(line["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+			var bottom := baseline + font.get_descent(size)
+			if width > RELAY.PANEL.size.x or baseline - font.get_ascent(size) < last_bottom \
+					or bottom > RELAY.PANEL.end.y:
+				return false
+			last_bottom = bottom
+	return true
+
+func verify_objective_panel() -> bool:
+	var chinese := RELAY.panel_lines(2, true)
+	var english := RELAY.panel_lines(0, false)
+	var font: Font = RELAY.simplified_chinese_font("zh-CN")
+	var flags := RELAY.wants_simplified_chinese("zh_Hans_CN") and not RELAY.wants_simplified_chinese("zh_Hant_TW") \
+		and RELAY.simplified_chinese_font("en-US") == null
+	var text_ok := chinese[0]["text"] == "水道中继" and chinese[3]["text"] == "中继完成" \
+		and chinese[4]["text"] == "2/2" and english[0]["text"] == "CANAL RELAY" and english[4]["text"] == "0/2"
+	# 640×440 keeps the 960×660 aspect. The progress stays at least 16px in that viewport.
+	var geometry_ok := RELAY.PANEL.position.x >= 24 + 32 * 24 and RELAY.PANEL.end.x <= 960 \
+		and float(RELAY.PROGRESS_SIZE) * 640.0 / 960.0 >= 16.0 \
+		and panel_fits(ThemeDB.fallback_font, false)
+	if font != null:
+		geometry_ok = geometry_ok and panel_fits(font, true)
+	print("MIRA_CANAL_PANEL cjk=%s layout=%s" % ["host-font" if font != null else "English fallback", geometry_ok])
+	return flags and text_ok and geometry_ok
+
 func run() -> void:
+	if not verify_objective_panel():
+		fail("objective language, text or narrow panel did not fit")
+		return
 	if change_scene_to_file("res://main.tscn") != OK:
 		fail("scene could not be opened")
 		return
