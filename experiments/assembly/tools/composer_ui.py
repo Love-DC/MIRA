@@ -188,6 +188,46 @@ class ScoutNameDialog(simpledialog.Dialog):
         return True
 
 
+class ModExportIDDialog(simpledialog.Dialog):
+    """Validate using the package's own rules before opening later dialogs."""
+
+    def __init__(self, parent, title, prompt, *, support_id=None):
+        self.prompt = prompt
+        self.support_id = support_id
+        super().__init__(parent, title=title)
+
+    def body(self, master):
+        ttk.Label(master, text=self.prompt, wraplength=372, justify="left").pack(anchor="w", padx=8, pady=(0, 6))
+        self.entry = ttk.Entry(master, width=40)
+        self.entry.pack(fill="x", padx=8, pady=(0, 4))
+        self.error = tk.StringVar(master=master)
+        ttk.Label(master, textvariable=self.error, wraplength=372, justify="left").pack(anchor="w", padx=8)
+        return self.entry
+
+    def buttonbox(self):
+        buttons = ttk.Frame(self)
+        ttk.Button(buttons, text="继续", command=self.ok).pack(side="left", padx=5, pady=5)
+        ttk.Button(buttons, text="取消", command=self.cancel).pack(side="left", padx=5, pady=5)
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+        buttons.pack()
+
+    def validate(self):
+        from mods.profile import identity
+
+        self.valid_id = self.entry.get().strip()
+        if not identity(self.valid_id):
+            self.error.set("使用小写英文 ID（最多 48 字符），例如 studio.my_rules；uf.* 是保留前缀。")
+            return False
+        if self.valid_id == self.support_id:
+            self.error.set("主 MOD ID 不能和支持包相同。")
+            return False
+        return True
+
+    def apply(self):
+        self.result = self.valid_id
+
+
 class LocalModDialog(simpledialog.Dialog):
     def __init__(self, parent, choices, preview_effect, *, choose_dependency=False, receive_support=None):
         self.choices = choices
@@ -991,12 +1031,12 @@ class Composer(ttk.Frame):
                 return
             extra = (f"需要 {support.mod_id} 版本 {support.version}（不锁指纹，不代表签名）。\n"
                      "请一起发送这份原支持 ZIP；不会导入或启用它。\n")
-        mod_id = simpledialog.askstring(
-            title, f"相对打开或新建的组合，只导出：{summary}。\n"
-                   "无需先保存；地图、任务和姓名请用作品包分享。\n"
-                   + extra + "请输入 MOD ID（如 studio.my_rules）：",
-            parent=self,
-        )
+        mod_id = ModExportIDDialog(
+            self, title, f"相对打开或新建的组合，只导出：{summary}。\n"
+                         "无需先保存；地图、任务和姓名请用作品包分享。\n"
+                         + extra + "请输入 MOD ID（如 studio.my_rules）：",
+            support_id=support.mod_id if support is not None else None,
+        ).result
         if mod_id is None:
             self.status.set("已取消导出，未写入 ZIP。")
             return
