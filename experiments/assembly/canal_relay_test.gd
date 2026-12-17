@@ -77,6 +77,12 @@ func verify_objective_panel() -> bool:
 	var chinese := RELAY.panel_lines(2, true)
 	var english := RELAY.panel_lines(0, false)
 	var font: Font = RELAY.simplified_chinese_font("zh-CN")
+	var split_chinese := RELAY.panel_lines(0, true, true)
+	var split_english := RELAY.panel_lines(2, false, true)
+	var split_steps_fit: bool = split_chinese[1]["text"] == "单击选一人" and split_chinese[2]["text"] == "右键点金色区" \
+		and split_chinese[3]["text"] == "每站各留一人。" and split_english[1]["text"] == "Click one scout." \
+		and split_english[2]["text"] == "Right-click a relay." and split_english[3]["text"] == "One at each relay." \
+		and split_english[5]["text"] == "2/2"
 	var flags := RELAY.wants_simplified_chinese("zh_Hans_CN") and not RELAY.wants_simplified_chinese("zh_Hant_TW") \
 		and RELAY.simplified_chinese_font("en-US") == null
 	var text_ok: bool = chinese[0]["text"] == "水道中继" and chinese[3]["text"] == "中继完成" \
@@ -91,7 +97,7 @@ func verify_objective_panel() -> bool:
 	if split_font != null:
 		geometry_ok = geometry_ok and panel_fits(split_font, true, true)
 	print("MIRA_CANAL_PANEL cjk=%s layout=%s" % ["host-font" if font != null else "English fallback", geometry_ok])
-	return flags and text_ok and geometry_ok
+	return flags and text_ok and geometry_ok and split_steps_fit
 
 func press_key(code: Key) -> void:
 	var event := InputEventKey.new()
