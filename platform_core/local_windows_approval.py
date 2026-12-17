@@ -1,6 +1,8 @@
 """Experimental local approval options; never a source of default platform trust."""
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
@@ -9,10 +11,10 @@ import stat
 
 from .catalog import METADATA_MAX, _unique, exact, identity, schema
 from .https_transport import _private_directory
-from .version_store import CachedRelease, VersionStore
+from .version_store import CachedRelease, VersionStore, activation_identity
 from .windows_game_install import (WindowsUninstallApproval, _approved_policy, _sha256,
                                    _windows_launch_supported, launch_approved_windows_app,
-                                   rollback_approved_windows_app)
+                                   install_approved_windows_app, rollback_approved_windows_app)
 
 _SCOPE = "mira-local-windows-test"
 
@@ -112,18 +114,27 @@ def read_local_windows_approval(path: Path, *, expected_sha256: str) -> LocalWin
 
 
 @dataclass(frozen=True)
+class LocalWindowsInstallOffer:
+    expected_state: tuple[CachedRelease | None, CachedRelease | None, int]
+    sequence: int
+    sha256: str
+
+
+@dataclass(frozen=True)
 class LocalWindowsTestLaunch:
     """Explicit host configuration, never constructed from a directory listing."""
     approval: LocalWindowsApproval
     store: VersionStore
     sequence: int
+    install_sequence: int | None = None
+    open_updater: Callable[[], AbstractContextManager] | None = None
 
-    def _options(self, row) -> dict:
+    def _options(self, row, *, sequence=None) -> dict:
         if (row["app_id"], row["channel"]) != (self.approval.app_id, self.approval.channel):
             raise ValueError("selected row is not approved for this Windows test launch")
         if self.approval.app_id == "unbroken-frontier":
             raise ValueError("Unbroken Frontier is not an enabled local launch fixture")
-        return self.approval.version_options(self.store, sequence=self.sequence)
+        return self.approval.version_options(self.store, sequence=self.sequence if sequence is None else sequence)
 
     def available(self, row) -> bool:
         if not _windows_launch_supported():
@@ -162,3 +173,30 @@ class LocalWindowsTestLaunch:
         prior = self.approval.version_options(self.store, sequence=shown[1].sequence)
         await rollback_approved_windows_app(self.store, expected_state=shown, **prior)
         return replace(self, sequence=shown[1].sequence)
+
+
+    def install_candidate(self, row) -> LocalWindowsInstallOffer | None:
+        if not _windows_launch_supported() or self.open_updater is None or self.install_sequence is None:
+            return None
+        try:
+            current_options = self._options(row)
+            target = self._options(row, sequence=self.install_sequence)
+            state = activation_identity(self.store.state())
+            current, _previous, highest = state
+            if current is not None and (current.sequence, current.sha256) != (
+                    current_options["approved_sequence"], current_options["approved_sha256"]):
+                return None
+            if target["approved_sequence"] <= highest:
+                return None
+            return LocalWindowsInstallOffer(state, target["approved_sequence"], target["approved_sha256"])
+        except (OSError, ValueError):
+            return None
+
+    async def install(self, row, shown: LocalWindowsInstallOffer) -> "LocalWindowsTestLaunch":
+        if shown is None or shown != self.install_candidate(row):
+            raise ValueError("显示的安装状态或批准目标已经变更")
+        options = self._options(row, sequence=shown.sequence)
+        with self.open_updater() as updater:
+            await install_approved_windows_app(updater, self.store,
+                                               expected_state=shown.expected_state, **options)
+        return replace(self, sequence=shown.sequence)

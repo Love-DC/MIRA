@@ -1,5 +1,7 @@
 """Sign in-memory TUF roles using ephemeral keys; no network or external programs."""
 import asyncio
+from contextlib import contextmanager
+from dataclasses import replace
 import hashlib
 import io
 import json
@@ -8,9 +10,11 @@ import unittest
 from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
+from platform_core.local_windows_approval import LocalWindowsTestLaunch, read_local_windows_approval
 from platform_core.signed_release import read_signed_catalog, stage_signed_release
 from platform_core.version_store import VersionStore
 from platform_core.windows_game_install import install_approved_windows_app
@@ -54,31 +58,36 @@ class LocalFixture(FetcherInterface):
 
 @unittest.skipIf(CryptoSigner is None, "install requirements-release.txt")
 class SignedReleaseTests(unittest.TestCase):
-    def fixture(self, *, wrong_digest=False, expired=False, executable_field=False, sequence=2, windows_candidate=False):
+    def fixture(self, *, wrong_digest=False, expired=False, executable_field=False, sequence=2,
+                windows_candidate=False, app_id=APP, signing_key=None, clock=None, roles_version=1):
         buf = io.BytesIO()
         with ZipFile(buf, "w") as package:
             package.writestr("readme.txt", f"Independent fixture {sequence}; no executable.")
             if windows_candidate:
                 package.writestr("test.exe", b"test-only bytes; mock native verification")
         blob = buf.getvalue()
-        row = {"app_id": APP, "channel": CHANNEL, "manifest": MANIFEST}
-        package_path = f"artifacts/{APP}/{CHANNEL}/{sequence}/check.zip"
+        manifest = f"releases/{app_id}/{CHANNEL}.json"
+        row = {"app_id": app_id, "channel": CHANNEL, "manifest": manifest}
+        package_path = f"artifacts/{app_id}/{CHANNEL}/{sequence}/check.zip"
         artifact = {"target": package_path, "platform": "windows", "arch": "x86_64", "kind": "zip",
                     "size": len(blob), "sha256": "0" * 64 if wrong_digest else hashlib.sha256(blob).hexdigest()}
-        release = {"schema": 1, "app_id": APP, "channel": CHANNEL, "sequence": sequence,
+        release = {"schema": 1, "app_id": app_id, "channel": CHANNEL, "sequence": sequence,
                    "version": "0.2-test", "artifacts": [artifact]}
         if executable_field:
             release["command"] = "do-not-run"
-        data = {"catalog.json": encode({"schema": 1, "apps": [row]}), MANIFEST: encode(release), package_path: blob}
-        key = CryptoSigner.generate_ed25519()
-        now = datetime.now(timezone.utc).replace(microsecond=0)
+        data = {"catalog.json": encode({"schema": 1, "apps": [row]}), manifest: encode(release), package_path: blob}
+        key = signing_key or CryptoSigner.generate_ed25519()
+        now = clock or datetime.now(timezone.utc).replace(microsecond=0)
         future = now + timedelta(days=2)
         root = Root(expires=future, consistent_snapshot=False)
         for role in ("root", "targets", "timestamp", "snapshot"):
             root.add_key(key.public_key, role)
-        m_targets = Targets(expires=future, targets={n: TargetFile.from_data(n, v, ["sha256"]) for n, v in data.items()})
-        m_snapshot = Snapshot(expires=future, meta={"targets.json": MetaFile(version=1)})
-        m_timestamp = Timestamp(expires=now - timedelta(seconds=1) if expired else future, snapshot_meta=MetaFile(version=1))
+        m_targets = Targets(version=roles_version, expires=future,
+                            targets={n: TargetFile.from_data(n, v, ["sha256"]) for n, v in data.items()})
+        m_snapshot = Snapshot(version=roles_version, expires=future,
+                              meta={"targets.json": MetaFile(version=roles_version)})
+        m_timestamp = Timestamp(version=roles_version, expires=now - timedelta(seconds=1) if expired else future,
+                                snapshot_meta=MetaFile(version=roles_version))
         files = {"/targets/" + n: v for n, v in data.items()}
         for name, role in (("root", root), ("targets", m_targets), ("snapshot", m_snapshot), ("timestamp", m_timestamp)):
             md = Metadata(role)
@@ -148,6 +157,95 @@ class SignedReleaseTests(unittest.TestCase):
             self.assertEqual((current.directory / "test.exe").read_bytes(), b"test-only bytes; mock native verification")
             signer.assert_called_once()
             self.assertEqual(signer.call_args.kwargs["publisher_sha256"], pin)
+
+    def test_host_offer_installs_pinned_a_then_b_without_losing_a_on_failed_update(self):
+        app = "mira-host-install-demo"
+        row = {"app_id": app, "channel": CHANNEL}
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        store = VersionStore(home / "private", app, CHANNEL)
+        cache = self.enterContext(tempfile.TemporaryDirectory())
+        key = CryptoSigner.generate_ed25519()
+        clock = datetime.now(timezone.utc).replace(microsecond=0)
+        sources = {n: self.fixture(sequence=n, app_id=app, windows_candidate=True,
+                                   signing_key=key, clock=clock, roles_version=n)
+                   for n in (1, 2)}
+        bootstrap = sources[1][0]["/metadata/root.json"]
+        self.assertEqual(bootstrap, sources[2][0]["/metadata/root.json"])
+        version = 1
+        requested = []
+        p = home / "approval.json"
+        raw = encode({"schema": 1, "scope": "mira-local-windows-test", **row,
+                      "platform": "windows", "arch": "x86_64", "publisher_sha256": "a" * 64,
+                      "entrypoint": "test.exe", "versions": [
+                          {"sequence": n, "sha256": hashlib.sha256(blob).hexdigest(),
+                           "sidecars": {"readme.txt": hashlib.sha256(
+                               f"Independent fixture {n}; no executable.".encode()).hexdigest()}}
+                          for n, (_files, blob) in sources.items()]})
+        p.write_bytes(raw)
+        approval = read_local_windows_approval(p, expected_sha256=hashlib.sha256(raw).hexdigest())
+
+        @contextmanager
+        def open_updater():
+            transport = LocalFixture(sources[version][0])
+            requested.append(transport.requests)
+            yield Updater(cache, ORIGIN + "metadata/", target_base_url=ORIGIN + "targets/",
+                          bootstrap=bootstrap, fetcher=transport)
+
+        host = LocalWindowsTestLaunch(approval, store, 1, install_sequence=1, open_updater=open_updater)
+        with (patch("platform_core.windows_game_install.os", SimpleNamespace(name="nt")),
+              patch("platform_core.windows_game_install.verify_installer") as signer,
+              patch("platform_core.windows_game_install.subprocess.Popen") as process):
+            self.assertIsNone(host.install_candidate({"app_id": "unbroken-frontier", "channel": CHANNEL}))
+            self.assertIsNone(replace(host, open_updater=None).install_candidate(row))
+            offer = host.install_candidate(row)
+            self.assertIsNotNone(offer)
+            self.assertEqual(requested, [])
+            self.assertFalse(store.pointer.exists())
+            current = asyncio.run(host.install(row, offer))
+            self.assertTrue(current.available(row))
+            self.assertIsNone(current.install_candidate(row))
+            self.assertIn(f"/targets/artifacts/{app}/{CHANNEL}/1/check.zip", requested[-1])
+            old = store.state()["current"]
+            state_bytes = store.pointer.read_bytes()
+            installed = store.home / "installed" / old.sha256
+            self.assertTrue(installed.is_dir())
+
+            version = 2
+            update = replace(current, install_sequence=2)
+            offer_b = update.install_candidate(row)
+            self.assertIsNotNone(offer_b)
+            signer.side_effect = ValueError("fixture publisher declined")
+            with self.assertRaisesRegex(ValueError, "publisher declined"):
+                asyncio.run(update.install(row, offer_b))
+            self.assertIn(f"/targets/artifacts/{app}/{CHANNEL}/2/check.zip", requested[-1])
+            self.assertEqual(store.pointer.read_bytes(), state_bytes)
+            self.assertTrue(installed.is_dir())
+            self.assertFalse((store.home / "installed" / offer_b.sha256).exists())
+            self.assertFalse((store.blobs / offer_b.sha256).exists())
+
+            def unexpected_ledger_change(*_args, **_kwargs):
+                self.assertTrue((store.home / ".writer").is_file())
+                changed = json.loads(state_bytes)
+                changed["highest"] = 2
+                store.pointer.write_bytes(encode(changed))
+
+            signer.side_effect = unexpected_ledger_change
+            with self.assertRaisesRegex(ValueError, "安装验证期间活动版本记录发生变化"):
+                asyncio.run(update.install(row, offer_b))
+            self.assertEqual(store.state()["current"], old)
+            self.assertEqual(store.state()["highest"], 2)
+            self.assertFalse((store.home / "installed" / offer_b.sha256).exists())
+            self.assertFalse((store.blobs / offer_b.sha256).exists())
+
+            # Only the test removes its injected out-of-band mutation.
+            store.pointer.write_bytes(state_bytes)
+            signer.side_effect = None
+            updated = asyncio.run(update.install(row, offer_b))
+            self.assertTrue(updated.available(row))
+            self.assertEqual(store.state()["previous"], old)
+            self.assertEqual(store.state()["current"].sequence, 2)
+            self.assertTrue(installed.is_dir())
+            process.assert_not_called()
 
     def test_library_is_verified_without_downloading_manifest_or_artifact(self):
         files, _ = self.fixture()
