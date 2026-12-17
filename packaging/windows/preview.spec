@@ -28,7 +28,9 @@ if companion:
     # Freeze the verification data into the launcher PYZ, not an editable manifest.
     pin_dir = root / "build" / "mira-companion-pin"
     pin_dir.mkdir(parents=True, exist_ok=True)
-    (pin_dir / "mira_companion_pin.py").write_text("FILES = " + repr(pins) + "\\n", encoding="utf-8")
+    source = "FILES = " + repr(pins) + "\n"
+    compile(source, "mira_companion_pin.py", "exec")
+    (pin_dir / "mira_companion_pin.py").write_text(source, encoding="utf-8")
     search.append(str(pin_dir))
     extra.append((str(companion_root), "creator"))
 a = Analysis(
@@ -39,7 +41,7 @@ a = Analysis(
         (str(root / "fixtures/preview"), "fixtures/preview"),
         (str(fixture_directory), "fixtures/platform-check-preview"),
     ] + extra,
-    hiddenimports=collect_submodules("securesystemslib"),
+    hiddenimports=collect_submodules("securesystemslib") + (["mira_companion_pin"] if companion else []),
 )
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="FrontierHub",
