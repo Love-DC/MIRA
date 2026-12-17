@@ -51,3 +51,24 @@ python -m desktop.app --headless --feed https://127.0.0.1:PORT --feed-root /trus
 
 预览工具不保存签名私钥，生成的测试根和元数据约两天后失效。这不是面向
 互联网的部署或生产发行教程；不是跨源合并、账户联邦、安装授权或服务联盟的验收。
+
+## 独立审批方确认后的 Windows 源码测试入口
+
+以下命令仅供发布者和测试方在 Windows 的 MIRA 源码检出中使用，不是
+默认安装器功能。需要已经验证的 Windows 原生签名、按独立路径取得的 TUF 根、
+[独立审批文件](protocol.md)及通过另一可信渠道获得的该文件 SHA-256。
+预览源、制品、根和审批不能由同一下载链接互相授权。没有签名及独立批准时，
+请留在上面的只读目录预览，不会安装或启动。
+
+为该应用创建独立的私有版本仓及其空的 `blobs` 子目录，并另建私有 TUF 缓存。
+路径必须是已经存在的绝对本机路径；确认 Windows ACL 只允许本测试账户使用。
+在 MIRA 源码根目录（有 `requirements-release.txt` 的 Python 环境）运行：
+
+```powershell
+python -m tools.run_local_windows_preview --feed https://127.0.0.1:8443/ --feed-root C:/mira-test/trust/root.json --feed-cache C:/mira-test/tuf-cache --approval C:/mira-test/review/approval.json --approval-sha256 <审批文件的独立SHA-256> --version-store C:/mira-test/app-store --install-sequence 1
+```
+
+请换成你的测试 URL、绝对路径和实际摘要，不要直接保留尖括号占位符。
+配置检查不联网、不改文件；打开窗口会按原流程读取签名目录。只有在列表选择
+精确匹配独立批准的游戏，并点击「安装已批准版本」后才会请求并验证目标制品。
+不会自动启动，也不为 Unbroken Frontier 或内置 Platform Check 开启新入口。

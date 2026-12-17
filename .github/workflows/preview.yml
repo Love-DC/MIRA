@@ -117,7 +117,11 @@ jobs:
       - name: Verify the opt-in test launch button with native Windows Tk
         env:
           MIRA_TEST_TK: '1'
-        run: python -m unittest discover -s tests -p test_local_windows_launch.py -k existing_window_button -v
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p test_local_windows_launch.py -k existing_window_button -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_run_local_windows_preview.py -k uses_exact_approved -v
       - name: Build optional same-checkout Assembly Creator and player
         if: env.MIRA_PACK_CREATOR == '1'
         shell: pwsh
