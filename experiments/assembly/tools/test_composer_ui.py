@@ -94,7 +94,7 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
         self.assertEqual(json.loads(self.child.read_bytes()),
                          {**json.loads(self.original), "routes": "external", "fog": None})
-        self.assertIn("新组合已保存", ui.status.get())
+        self.assertIn("你的副本已另存", ui.status.get())
         self.assertTrue(ui.play_button.instate(["disabled"]))
         original_child = self.child.read_bytes()
         for conflict, contents in ((self.child, original_child), (self.parent, self.original)):
@@ -468,7 +468,7 @@ class ComposerTest(unittest.TestCase):
         self.assertIn("已变化", author.status.get())
         self.assertFalse(refused.exists())
         changed_attachment.write_bytes(attachment_bytes)
-        package = self.child.with_name("sent & work" + SUFFIX)
+        package = self.child.with_name(("这是一份很长的共享作品名称" * 5) + " & sent work" + SUFFIX)
         with patch("tkinter.filedialog.asksaveasfilename", return_value=str(package)):
             author.share_button.invoke()
         self.assertIn("只需分享这一个文件", author.status.get())
@@ -477,11 +477,28 @@ class ComposerTest(unittest.TestCase):
 
         reader_root, reader = self.make_window(paired_root=bundle)
         reader_root.geometry("620x460")
+
+        def check_visible_workflow():
+            reader_root.update_idletasks()
+            for widget in (reader.open_button, reader.save_button, reader.share_button,
+                           reader.play_button, reader.status_label):
+                x = widget.winfo_rootx() - reader_root.winfo_rootx()
+                y = widget.winfo_rooty() - reader_root.winfo_rooty()
+                self.assertGreaterEqual(x, 0)
+                self.assertGreaterEqual(y, 0)
+                self.assertLessEqual(x + widget.winfo_width(), reader_root.winfo_width())
+                self.assertLessEqual(y + widget.winfo_height(), reader_root.winfo_height())
+                self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width())
+                self.assertLessEqual(widget.winfo_reqheight(), widget.winfo_height())
+
         with (patch("tkinter.filedialog.askopenfilename", return_value=str(package)),
               patch("composer_ui.subprocess.Popen") as process):
             reader.open_button.invoke()
             reader_root.update()
             self.assertIn("共享作品", reader.parent_label.get())
+            self.assertIn("可直接试玩", reader.status.get())
+            self.assertIn("原包不变", reader.status.get())
+            check_visible_workflow()
             self.assertIn("下游中继站", reader.preview.get())
             self.assertIn("河风 / 砾光", reader.preview.get())
             process.assert_not_called()
@@ -496,9 +513,14 @@ class ComposerTest(unittest.TestCase):
             reader_root.update()
             self.assertTrue(reader.share_button.instate(["disabled"]))
             self.assertTrue(reader.play_button.instate(["disabled"]))
-            remix = package.with_name("new remix.json")
+            self.assertIn("另存自己的副本", reader.status.get())
+            check_visible_workflow()
+            remix = package.with_name(("我另存的作品名称" * 8) + " & new remix.json")
             with patch("tkinter.filedialog.asksaveasfilename", return_value=str(remix)):
                 reader.save_button.invoke()
+            self.assertIn(f"你的副本已另存：{remix.name}", reader.status.get())
+            check_visible_workflow()
+            self.assertIn("现在可以试玩或分享", reader.status.get())
             self.assertEqual(json.loads(remix.read_bytes())["fog"], "simple_fog")
             self.assertEqual(attachment_for(remix).read_bytes(), originals[attachment_for(self.child)])
             self.assertEqual(process.call_count, 1)

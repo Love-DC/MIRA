@@ -166,7 +166,7 @@ class Composer(ttk.Frame):
 
         ttk.Label(self, text="打开或创建组合", font="TkHeadingFont").grid(
             row=0, columnspan=2, sticky="w")
-        instructions = "不需要父文件即可新建；也可打开已有组合，改动请另存。"
+        instructions = "从零新建，或打开自己保存、别人分享的作品。"
         ttk.Label(self, text=instructions).grid(
             row=1, columnspan=2, sticky="w", pady=(4, 12))
         entry = ttk.Frame(self)
@@ -214,7 +214,7 @@ class Composer(ttk.Frame):
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
         elif self.paired_root is not None:
-            preview_help = "另存后可试玩本包配套的组装实验，无需安装 Godot。"
+            preview_help = "配套试玩不需要安装 Godot；只会在点击试玩后启动。"
         elif self.godot is not None:
             preview_help = "仅在点击试玩时启动已配置的本地 Godot。"
         else:
@@ -318,14 +318,14 @@ class Composer(ttk.Frame):
         if opened:
             self._remember_saved(path, self.parent_value, names)
             if package_name:
-                self.status.set("已打开共享作品；试玩或另存都不会修改原包。"
-                                if self.preview_configured else "已打开共享作品；另存不会修改原包。")
+                self.status.set("共享作品已打开，可直接试玩。想改就另存自己的副本，原包不变。"
+                                if self.preview_configured else "共享作品已打开。想改就另存自己的副本，原包不变。")
             elif self.preview_configured:
                 self.status.set("姓名附件无效，试玩将忽略它；原件未改。"
-                                if invalid_names else "已打开原件，可以直接试玩，或修改后另存。")
+                                if invalid_names else "原件已打开，可直接试玩。想改就另存自己的副本。")
             else:
                 self.status.set("姓名附件无效；改动后另存不会复制该附件。"
-                                if invalid_names else "已打开原件。改动后请另存，原件不会修改。")
+                                if invalid_names else "原件已打开。想改就另存自己的副本。")
         return True
 
     def _show_selection(self, selection, path, label, *, names=()):
@@ -354,7 +354,8 @@ class Composer(ttk.Frame):
             return
         self.scout_names = dialog.result
         self._preview()
-        self.status.set("姓名只改显示。保存新文件后可试玩。")
+        self.status.set("姓名只改显示。请先保存新组合。"
+                        if self.parent_path is None else "姓名只改显示。请另存自己的副本，原件不变。")
 
     def _remember_saved(self, path, selection, names):
         self.saved_preview = (path, selection)
@@ -377,7 +378,7 @@ class Composer(ttk.Frame):
         self._clear_play_selection()
         if _event is not None:
             self.status.set("改动未保存。保存为新组合。"
-                            if self.parent_path is None else "改动未保存。另存为新组合，原件不会修改。")
+                            if self.parent_path is None else "改动未保存。请另存自己的副本，原件不变。")
         has_relay = self._terrain_id() == compose.RELAY_TERRAIN
         if has_relay:
             self.site_label.grid()
@@ -441,7 +442,9 @@ class Composer(ttk.Frame):
         if error:
             self.status.set(f"未保存：{error}")
         else:
-            self.status.set(f"新组合已保存：{destination.name}。未启动游戏。")
+            message = "新组合已保存" if self.parent_path is None else "你的副本已另存"
+            action = "现在可以试玩或分享。" if self.preview_configured else "现在可以分享。"
+            self.status.set(f"{message}：{destination.name}。{action}")
             self._remember_saved(destination, next_value, self.scout_names)
 
     def _share(self):
