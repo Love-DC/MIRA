@@ -177,8 +177,9 @@ class Composer(ttk.Frame):
         self.open_button.pack(side="left")
         self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
         self.names_button.pack(side="left", padx=(5, 0))
-        ttk.Label(self, textvariable=self.parent_label, wraplength=430).grid(
-            row=2, column=1, sticky="w", padx=(10, 0))
+        self.origin_label = ttk.Label(self, textvariable=self.parent_label, wraplength=250)
+        self.origin_label.grid(row=2, column=1, sticky="ew", padx=(10, 0))
+        self.origin_label.bind("<Configure>", self._wrap_origin)
 
         self.status_label = ttk.Label(self, textvariable=self.status, wraplength=520, justify="left")
         self.status_label.grid(row=3, columnspan=2, sticky="w", pady=(4, 2))
@@ -226,6 +227,11 @@ class Composer(ttk.Frame):
             self._new()
         else:
             self._load(parent)
+
+    def _wrap_origin(self, event):
+        width = max(1, min(430, event.width - 2))
+        if width != int(self.origin_label.cget("wraplength")):
+            self.origin_label.configure(wraplength=width)
 
     def _new(self):
         self._clear_play_selection()

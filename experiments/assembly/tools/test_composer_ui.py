@@ -481,7 +481,7 @@ class ComposerTest(unittest.TestCase):
         def check_visible_workflow():
             reader_root.update_idletasks()
             for widget in (reader.open_button, reader.save_button, reader.share_button,
-                           reader.play_button, reader.status_label):
+                           reader.play_button, reader.origin_label, reader.status_label):
                 x = widget.winfo_rootx() - reader_root.winfo_rootx()
                 y = widget.winfo_rooty() - reader_root.winfo_rooty()
                 self.assertGreaterEqual(x, 0)
