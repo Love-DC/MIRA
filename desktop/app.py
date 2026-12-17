@@ -82,8 +82,24 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     root = tk.Tk()
     root.title("MIRA · 应用库")
-    root.geometry("780x440")
+    root.geometry("780x520" if open_creator is not None else "780x440")
     root.minsize(545, 400)
+    if open_creator is not None:
+        def open_local_creator():
+            try:
+                open_creator()
+            except (OSError, ValueError):
+                from tkinter import messagebox
+                messagebox.showerror("无法打开组装实验", "安装中的创作组件缺失或已改变。请重装带创作工具的预览。", parent=root)
+
+        preview = ttk.LabelFrame(root, text="先试玩", padding=(12, 7), name="preview_destination")
+        preview.pack(fill="x", padx=18, pady=(14, 0))
+        preview.columnconfigure(0, weight=1)
+        ttk.Label(preview, text="双闸水道", font=("TkDefaultFont", 14, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Label(preview, text="打开创作器后，可先试玩示例，不需要保存作品。", wraplength=300,
+                  justify="left").grid(row=1, column=0, sticky="w", padx=(0, 10))
+        ttk.Button(preview, text="打开创作器", command=open_local_creator, name="open_creator").grid(
+            row=0, column=1, rowspan=2, sticky="e")
     shell = ttk.Frame(root, padding=18)
     shell.pack(fill="both", expand=True)
     shell.columnconfigure(1, weight=1)
@@ -130,15 +146,6 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if mod_import_root is not None:
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
-    if open_creator is not None:
-        def open_local_creator():
-            try:
-                open_creator()
-            except (OSError, ValueError):
-                from tkinter import messagebox
-                messagebox.showerror("无法打开组装实验", "安装中的创作组件缺失或已改变。请重装带创作工具的预览。", parent=root)
-        ttk.Button(buttons, text="创作并试玩", command=open_local_creator,
-                   name="open_creator").pack(side="left")
     help_open = False
 
     def toggle_preview_help():
@@ -197,7 +204,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     # Measure the requested controls and five detail lines with the current
     # Tk font scaling before selecting any title from an external catalog.
     root.update_idletasks()
-    root.minsize(max(545, shell.winfo_reqwidth()), max(400, shell.winfo_reqheight()))
+    minimum = root if open_creator is not None else shell
+    root.minsize(max(545, minimum.winfo_reqwidth()), max(400, minimum.winfo_reqheight()))
 
     for row in rows:
         listing.insert("end", details(row)[0])

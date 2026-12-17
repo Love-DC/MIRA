@@ -134,11 +134,25 @@ def main():
     launcher_title = "MIRA · 应用库"
     creator_title = "MIRA · 组装实验"
     player_title = "MIRA Assembly Field"
-    root, *_ = make_window(load_catalog(repo / "fixtures/preview"),
-                           open_creator=lambda: None)
-    control = next(w for frame in root.winfo_children() for bar in frame.winfo_children()
-                   for w in bar.winfo_children() if w.winfo_name() == "open_creator")
+    rows = load_catalog(repo / "fixtures/preview")
+    standard, *_ = make_window(rows)
+    if standard.winfo_children()[0].winfo_name() == "preview_destination":
+        raise RuntimeError("Standard launcher should not have the creator destination")
+    standard.destroy()
+    hits = []
+    root, *_ = make_window(rows, open_creator=lambda: hits.append(True))
+    preview = root.nametowidget(".preview_destination")
+    control = preview.nametowidget("open_creator")
+    if preview["text"] != "先试玩" or control["text"] != "打开创作器":
+        raise RuntimeError("First-run destination not shown separately from library actions")
+    if hits:
+        raise RuntimeError("First-run destination opened without user action")
     open_offset = button_offset(root, control)
+    min_width, min_height = root.minsize()
+    root.geometry(f"{min_width}x{min_height}")
+    root.update_idletasks()
+    if control.winfo_rootx() + control.winfo_width() > root.winfo_rootx() + root.winfo_width():
+        raise RuntimeError("First-run destination is clipped in the narrow launcher")
     root.destroy()
 
     root = tk.Tk()
@@ -157,7 +171,7 @@ def main():
         main_window = wait_for(lambda: window(launcher_title), "installed launcher window")
         if process_path(main_window) != launcher or window(creator_title) or window(player_title):
             raise RuntimeError("Unexpected launcher identity or implicit launch")
-        click(main_window, open_offset, "launcher creator button")
+        click(main_window, open_offset, "launcher first-run destination button")
         composer_window = wait_for(lambda: window(creator_title), "installed Composer after launcher click")
         if process_path(composer_window) != creator or window(player_title):
             raise RuntimeError("Unexpected Composer identity or implicit game launch")
