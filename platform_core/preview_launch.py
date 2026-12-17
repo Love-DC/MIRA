@@ -51,7 +51,12 @@ def launch(binary: Path, slot: str, *, action: str = "display", state_dir: Path 
         executable.write_bytes(data)
         executable.chmod(0o700)
         env = {"SystemRoot": os.environ.get("SystemRoot", r"C:\Windows")} if system == "Windows" else {}
-        return subprocess.run([str(executable), *args], cwd=tmp, env=env, check=False).returncode
+        options = {}
+        if system == "Windows" and action == "display":
+            # The fixture has a console subsystem for diagnostics but its
+            # interactive version dialog does not need a new console.
+            options["creationflags"] = subprocess.CREATE_NO_WINDOW
+        return subprocess.run([str(executable), *args], cwd=tmp, env=env, check=False, **options).returncode
 
 
 def main(argv=None):
