@@ -144,6 +144,9 @@ class CompositionRuntimeTest(unittest.TestCase):
             ({**canal, "schema": 2, "relay_site": "../canal_relay.gd"}, "fixed relay site"),
             ({**canal, "schema": 2, "relay_site": "north_relay"}, "fixed relay site"),
             ({**self.base, "schema": 2, "relay_site": "east_relay"}, "fixed relay site"),
+            ({**canal, "schema": True, "relay_site": "east_relay"}, "schema-1 or schema-2"),
+            ({**canal, "schema": "2", "relay_site": "east_relay"}, "schema-1 or schema-2"),
+            ({**canal, "schema": [2], "relay_site": "east_relay"}, "schema-1 or schema-2"),
         ):
             with self.subTest(invalid=invalid):
                 self.selection.write_text(json.dumps(invalid), encoding="utf-8")

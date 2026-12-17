@@ -17,6 +17,10 @@ site writes a v2 file on **另存为新组合…**. The two v2 sites use separat
 checkpoints from each other and from the original v1. Use the matching preview
 build: older players reject v2 files rather than loading the default. Leaving
 Canal Crossings and saving as a new file removes the relay and returns to v1.
+A v1-only player rejects v2 relay choices.
+Open v2 using the matching bundled Composer, or pass its absolute JSON path
+to that build's player as `MIRA-Assembly.exe -- --composition "C:/path/to/choice.json"`.
+
 The Windows package requires neither a Godot editor install nor terminal commands.
 It will not search for or execute another game binary.
 

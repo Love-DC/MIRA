@@ -122,7 +122,7 @@ func _ready() -> void:
 	var catalog := _read_object("res://components.json")
 	_catalog = catalog.get("providers", {})
 	var version: Variant = _manifest.get("schema")
-	if (version != 1 and version != 2) or catalog.get("schema") != 1:
+	if not (version is float or version is int) or (version != 1 and version != 2) or catalog.get("schema") != 1:
 		_failure = "A schema-1 or schema-2 composition and schema-1 provider catalogue are required."
 		return
 	if (_custom_selection or version == 2) and not _check_custom_selection():
