@@ -1165,10 +1165,13 @@ class ComposerTest(unittest.TestCase):
                 ui.fog.set(NO_FOG)
                 ui.routes.set("external")
                 ui.routes.event_generate("<<ComboboxSelected>>")
+                root.update()
+                self.assertIn("可点「试玩草稿（不保存进度）」，无需另存", ui.status.get())
                 with patch("composer_ui.ScoutNameDialog") as names_dialog:
                     names_dialog.return_value.result = ("河风", "砾光")
                     ui.names_button.invoke()
                 root.update()
+                self.assertIn("可点「试玩草稿（不保存进度）」，无需另存", ui.status.get())
                 self.assertTrue(ui.draft_play_button.winfo_viewable())
                 self.assertLessEqual(ui.draft_play_button.winfo_rooty() - root.winfo_rooty()
                                      + ui.draft_play_button.winfo_height(), root.winfo_height())
