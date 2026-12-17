@@ -165,6 +165,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                 before = {p.name: p.read_bytes() for p in root_path.iterdir()}
                 candidate_root, candidate_listing, *_ = make_window(rows, platform_check_dir=fixture_dir)
                 try:
+                    candidate_root.update()
                     candidate_listing.selection_clear(0, "end")
                     candidate_listing.selection_set(1)
                     candidate_listing.event_generate("<<ListboxSelect>>")
