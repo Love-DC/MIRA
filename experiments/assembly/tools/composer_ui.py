@@ -915,7 +915,12 @@ class Composer(ttk.Frame):
         self._preview()
         self.mod_trial = changes, previous_save
         self.undo_mod_trial_button.grid(row=13, columnspan=2, sticky="w", pady=(6, 0))
-        self.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
+        self.status.set("已应用到草稿，尚未保存或启用 MOD。" + self._mod_draft_preview_hint())
+
+    def _mod_draft_preview_hint(self):
+        if self.preview_configured:
+            return "可点「试玩草稿（不保存进度）」，无需另存。"
+        return "此工具未配置试玩；可先另存，再用组装实验试玩。"
 
     def _matches_mod_trial(self):
         return all(widget.get() == after for widget, _previous, after in self.mod_trial[0])
@@ -941,7 +946,7 @@ class Composer(ttk.Frame):
             self._remember_saved(*saved, names)
             self.status.set("已撤销本次试用，可试玩此前已保存的组合。")
         else:
-            self.status.set("已撤销本次试用，其他草稿改动保留。要试玩请先另存。")
+            self.status.set("已撤销本次试用，其他草稿改动保留。" + self._mod_draft_preview_hint())
 
     def _save(self):
         if self.parent_value is None:
