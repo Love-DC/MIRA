@@ -61,6 +61,10 @@ jobs:
         env:
           MIRA_REQUIRE_COMPOSER_DISPLAY: '1'
         run: python -m unittest discover -s experiments/assembly/tools -p test_composer_ui.py -v
+      - name: Verify standalone MOD export panel with native Windows Tk
+        env:
+          MIRA_TEST_ASSEMBLY_MOD_TK: '1'
+        run: python -m unittest discover -s tests -p test_assembly_mod_export_panel.py -k native_tk -v
       - name: Run native Windows Platform Check A/B/A with isolated state
         shell: pwsh
         run: |
