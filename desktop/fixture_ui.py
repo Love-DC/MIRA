@@ -16,7 +16,7 @@ def _slot_label(slot, empty):
     return f"{slot['slot']}（{slot['version']}）{status}"
 
 
-def _next_action(active, previous, *, bundled, online):
+def _next_action(active, previous, *, bundled, online, failed_switch=False):
     def install_label(slot):
         if bundled:
             return f"安装 / 切换 {slot}"
@@ -36,6 +36,11 @@ def _next_action(active, previous, *, bundled, online):
         if can_rollback:
             return "点「回退上个版本」恢复可用版本。"
         return "此面板无法修复当前版本。请重新安装完整预览。"
+    if failed_switch:
+        hint = f"可继续使用 {_slot_label(active, '未安装')}。点「启动已安装版本」打开。"
+        if can_rollback:
+            hint += f"也可点「回退上个版本」返回 {previous['slot']}。"
+        return hint
     if active["slot"] == "A" and (label := install_label("B")):
         return f"想试版本切换？点「{label}」。"
     if active["slot"] == "B" and can_rollback:
@@ -67,7 +72,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     retry_uninstall = False
     busy = False
 
-    def refresh(message=""):
+    def refresh(message="", *, failed_switch=False):
         try:
             view = fixture_status(root)
             active, previous = view["current"], view["previous"]
@@ -76,7 +81,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                 previous_label = f"无；上个版本 {previous_label}"
             info = f"当前：{_slot_label(active, '未安装')}；可回退：{previous_label}"
             info += "\n" + _next_action(active, previous, bundled=fixture_dir is not None,
-                                         online=download is not None)
+                                         online=download is not None, failed_switch=failed_switch)
         except (OSError, ValueError) as error:
             active = previous = None
             info = f"无法读取安装状态：{error}"
@@ -97,14 +102,14 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     def poll():
         nonlocal retry_uninstall, busy
         try:
-            message, retry = responses.get_nowait()
+            message, retry, failed_switch = responses.get_nowait()
         except Empty:
             frame.after(100, poll)
             return
         if retry is not None:
             retry_uninstall = retry
         busy = False
-        refresh(message)
+        refresh(message, failed_switch=failed_switch)
 
     def click(action):
         nonlocal busy
@@ -127,6 +132,8 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             button.state(["disabled"])
         status.set("正在处理测试应用…")
 
+        is_switch = action in ("A", "B", "download-A", "download-B")
+
         def worker():
             try:
                 store = FixtureStore(root)
@@ -145,14 +152,14 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                     message = f"已安装测试版本 {action}。"
             except (OSError, ValueError) as error:
                 message = f"操作未完成：{error}"
-                responses.put((message, True if action == "uninstall" else None))
+                responses.put((message, True if action == "uninstall" else None, is_switch))
             else:
-                responses.put((message, False if action == "uninstall" else None))
+                responses.put((message, False if action == "uninstall" else None, False))
 
         try:
             Thread(target=worker, daemon=True).start()
         except RuntimeError:
-            responses.put(("未能启动测试任务。", None))
+            responses.put(("未能启动测试任务。", None, is_switch))
         frame.after(100, poll)
 
     buttons = []

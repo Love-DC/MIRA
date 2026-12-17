@@ -81,3 +81,19 @@ class FixtureInstallUi(unittest.TestCase):
         for current, previous, bundled, online, expected in cases:
             with self.subTest(current=current, previous=previous, bundled=bundled, online=online):
                 self.assertIn(expected, _next_action(current, previous, bundled=bundled, online=online))
+
+    def test_switch_failure_only_points_to_a_verified_current_version(self):
+        a = {"slot": "A", "version": "0.1.0", "verified": True}
+        self.assertIn("可继续使用 A（0.1.0）", _next_action(
+            a, None, bundled=True, online=False, failed_switch=True))
+        for current in (None, {**a, "verified": False}):
+            with self.subTest(current=current):
+                self.assertNotIn("可继续使用", _next_action(
+                    current, None, bundled=True, online=False, failed_switch=True))
+        self.assertNotIn("可继续使用", _next_action(a, None, bundled=True, online=False))
+        b = {"slot": "B", "version": "0.2.0", "verified": True}
+        with_previous = _next_action(b, a, bundled=False, online=True, failed_switch=True)
+        self.assertIn("可继续使用 B（0.2.0）", with_previous)
+        self.assertIn("点「回退上个版本」返回 A。", with_previous)
+        self.assertNotIn("回退上个版本", _next_action(
+            b, {**a, "verified": False}, bundled=False, online=True, failed_switch=True))

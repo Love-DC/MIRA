@@ -295,6 +295,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     bundled_b.write_bytes(b"invalid download")
                     repair.invoke()
                     wait_for("操作未完成")
+                    self.assertNotIn("可继续使用", root.getvar(status))
                     self.assertFalse((profile / "windows-B.bin").exists())
                     self.assertTrue(launch.instate(["disabled"]))
                     self.assertEqual(read_fixture_state(profile), ("B", "A"))
@@ -309,6 +310,36 @@ class PreviewDetailTkTests(unittest.TestCase):
                     self.assertEqual((profile / "windows-B.bin").read_bytes(), b"B")
                     self.assertEqual(read_fixture_state(profile), ("B", "A"))
                     self.assertEqual(saved.read_text(encoding="utf-8"), "preserve")
+
+                    # B→A, then a failed attempt to switch back to B must
+                    # recommend the usable A instead of just offering B again.
+                    rollback.invoke()
+                    wait_for("当前：A（0.1.0）；可回退：B（0.2.0）")
+                    bundled_b.write_bytes(b"invalid replacement")
+                    repair.invoke()
+                    wait_for("可继续使用 A（0.1.0）")
+                    self.assertIn("操作未完成", root.getvar(status))
+                    self.assertIn("当前：A（0.1.0）；可回退：B（0.2.0）", root.getvar(status))
+                    self.assertFalse(launch.instate(["disabled"]))
+                    self.assertEqual(read_fixture_state(profile), ("A", "B"))
+                    self.assertEqual(saved.read_text(encoding="utf-8"), "preserve")
+
+                    fresh, fresh_listing, *_ = make_window(rows, platform_check_dir=bundle)
+                    try:
+                        fresh.update()
+                        fresh_panel = fresh_listing.master.grid_slaves(row=4, column=0)[0]
+                        fresh_status = fresh_panel.nametowidget("fixture_status").cget("textvariable")
+                        self.assertIn("当前：A（0.1.0）", fresh.getvar(fresh_status))
+                        self.assertNotIn("操作未完成", fresh.getvar(fresh_status))
+                        self.assertNotIn("可继续使用", fresh.getvar(fresh_status))
+                    finally:
+                        fresh.destroy()
+
+                    bundled_b.write_bytes(b"B")
+                    repair.invoke()
+                    wait_for("已安装测试版本 B")
+                    self.assertNotIn("可继续使用", root.getvar(status))
+                    self.assertEqual(read_fixture_state(profile), ("B", "A"))
                 finally:
                     root.destroy()
 
@@ -320,6 +351,8 @@ class PreviewDetailTkTests(unittest.TestCase):
                     panel = listing.master.grid_slaves(row=4, column=0)[0]
                     status = panel.nametowidget("fixture_status").cget("textvariable")
                     self.assertIn("可回退：无；上个版本 A（0.1.0）（缺失或校验失败）", root.getvar(status))
+                    self.assertNotIn("操作未完成", root.getvar(status))
+                    self.assertNotIn("可继续使用", root.getvar(status))
                     self.assertTrue(panel.nametowidget("rollback").instate(["disabled"]))
                     self.assertFalse(panel.nametowidget("launch_installed").instate(["disabled"]))
                 finally:
