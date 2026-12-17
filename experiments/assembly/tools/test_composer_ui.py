@@ -114,7 +114,8 @@ class ComposerTest(unittest.TestCase):
         self.assertTrue(ui.play_button.instate(["disabled"]))
 
     def make_paired_player(self):
-        bundle = self.child.parent / "Package & Field"
+        # Windows TEMP may be an 8.3 alias; frozen root is already resolved.
+        bundle = self.child.parent.resolve() / "Package & Field"
         player = bundle / "assembly-player" / "MIRA-Assembly.exe"
         player.parent.mkdir(parents=True)
         player.write_bytes(b"fake fixed player for argument validation")
@@ -141,6 +142,7 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
             process.assert_not_called()
             ui.play_button.invoke()
+            process.assert_called_once()
             self.assertFalse(process.call_args.kwargs["shell"])
             self.assertEqual(process.call_args.kwargs["cwd"], player.parent)
             self.assertEqual(process.call_args.args[0],
