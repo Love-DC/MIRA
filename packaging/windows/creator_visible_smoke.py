@@ -4,8 +4,8 @@ The source Tk layout only supplies button coordinates. The actual windows and
 file dialog belong to the installed binaries. No Tk .invoke() or headless game.
 """
 import ctypes
-import json
 import os
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
@@ -120,11 +120,47 @@ def fill_save_dialog(dialog, path):
     key(0x0D, True)
 
 
+def keypress(code):
+    key(code)
+    key(code, True)
+
+
+def foreground(handle, stage):
+    user.SetForegroundWindow(handle)
+    wait_for(lambda: user.GetForegroundWindow() == handle, stage, timeout=5)
+    # Let Tk complete native dialog focus restoration before traversal (#90).
+    time.sleep(0.25)
+
+
+def tab_hops(first, target):
+    child = first
+    for hops in range(1, 10):
+        child = child.tk_focusNext()
+        if child is target:
+            return hops
+    raise RuntimeError("Expected Creator target not in the source Tab order")
+
+
+def tab_through(handle, hops):
+    for _ in range(hops):
+        keypress(0x09)
+        time.sleep(0.15)
+        if user.GetForegroundWindow() != handle:
+            raise RuntimeError("Creator lost foreground during Tab traversal")
+
+
+def space():
+    key(0x20)
+    time.sleep(0.08)
+    key(0x20, True)
+
+
 def main():
     from desktop.app import load_catalog, make_window
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
-    from composer_ui import Composer
+    from composer_ui import Composer, NO_FOG
+    from creator_work_fixture import create_source, prepare_recipient, recipient_loaded
     import tkinter as tk
 
     install, work = map(lambda name: Path(name).resolve(), sys.argv[1:3])
@@ -134,6 +170,7 @@ def main():
     launcher_title = "MIRA · 应用库"
     creator_title = "MIRA · 组装实验"
     player_title = "MIRA Assembly Field"
+    source = create_source(work)
     rows = load_catalog(repo / "fixtures/preview")
     standard, *_ = make_window(rows)
     if standard.winfo_children()[0].winfo_name() == "preview_destination":
@@ -167,17 +204,37 @@ def main():
     root.destroy()
 
     root = tk.Tk()
-    layout = Composer(root, paired_root=creator.parent / "_internal")
+    layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
     sample_offset = button_offset(root, layout.sample_button)
-    save_offset = button_offset(root, layout.save_button)
-    play_offset = button_offset(root, layout.play_button)
+    open_package_offset = button_offset(root, layout.open_button)
+    if not layout._open_package(source.package):
+        raise RuntimeError("Source Tk could not calibrate the loaded fixture")
+    before_status = layout.status.get()
+    before_offset = button_offset(root, layout.save_button)
+    layout.fog.current(len(layout.fog["values"]) - 1)
+    layout.fog.event_generate("<<ComboboxSelected>>")
+    after_offset = button_offset(root, layout.save_button)
+    if layout.fog.get() != NO_FOG or layout.status.get() == before_status \
+            or not layout.status.get().startswith("改动未保存"):
+        raise RuntimeError("Source Tk did not enter the unsaved fog-edited state")
+    open_to_fog = tab_hops(layout.open_button, layout.fog)
+    fog_to_save = tab_hops(layout.fog, layout.save_button)
+    print(f"MIRA_GUI work_source_geometry old_save={before_offset} edited_save={after_offset} "
+          f"open_to_fog={open_to_fog} fog_to_save={fog_to_save}", flush=True)
     root.destroy()
 
-    destination = work / "launcher-gui-choice.json"
+    destination = work / "B.mira-assembly.zip"
     profile = work / "creator-profile"
+    temporary = work / "creator-temp"
     profile.mkdir()
-    process = subprocess.Popen([str(launcher)], cwd=install,
-                               env={**os.environ, "APPDATA": str(profile), "LOCALAPPDATA": str(profile)})
+    temporary.mkdir()
+
+    def isolated(profile_dir, temporary_dir):
+        return {**os.environ, "APPDATA": str(profile_dir), "LOCALAPPDATA": str(profile_dir),
+                "TEMP": str(temporary_dir), "TMP": str(temporary_dir)}
+
+    process = subprocess.Popen([str(launcher)], cwd=install, env=isolated(profile, temporary))
+    recipient_process = None
     try:
         main_window = wait_for(lambda: window(launcher_title), "installed launcher window")
         if process_path(main_window) != launcher or window(creator_title) or window(player_title):
@@ -204,21 +261,86 @@ def main():
             raise RuntimeError("Try sample created a composition or profile JSON")
         print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
 
-        click(composer_window, save_offset, "Composer save button")
-        dialog = wait_for(lambda: window("另存新组合"), "native save dialog")
-        fill_save_dialog(dialog, destination)
-        wait_for(destination.is_file, "visible native save")
-        if json.loads(destination.read_text(encoding="utf-8")).get("schema") not in (1, 2):
-            raise RuntimeError("Invalid saved local composition")
-        click(composer_window, play_offset, "Composer play button")
-        game_window = wait_for(lambda: window(player_title), "installed game after Composer click")
-        if process_path(game_window) != player:
-            raise RuntimeError("Unexpected runtime executable identity")
-        print("MIRA_GUI player=installed visible_pointer_click=passed", flush=True)
+        open_title = "打开组合或作品包"
+        save_title = "另存作品包"
+
+        def dialog(title):
+            found = wait_for(lambda: window(title), "native " + title)
+            if process_path(found) != creator:
+                raise RuntimeError("Unexpected Creator dialog owner")
+            return found
+
+        def assert_unsaved(stage):
+            if (destination.exists() or window(player_title)
+                    or sha256(source.package.read_bytes()).hexdigest() != source.fingerprint):
+                raise RuntimeError("Unexpected write or launch at " + stage)
+
+        click(composer_window, open_package_offset, "open fixture source")
+        fill_save_dialog(dialog(open_title), source.package)
+        wait_for(lambda: next(temporary.glob("mira-assembly-work-*/work/composition.json"), None),
+                 "installed sender imports controlled A")
+        foreground(composer_window, "sender foreground after Open")
+        tab_through(composer_window, open_to_fog)
+        keypress(0x28)  # ttk Combobox <Down> posts its list.
+        time.sleep(0.15)
+        # A ttk popdown is a Listbox: bare End only scrolls horizontally.
+        # Ctrl+End changes the selection to the terminal 关闭迷雾 entry.
+        key(0x11)
+        try:
+            keypress(0x23)
+        finally:
+            key(0x11, True)
+        keypress(0x0D)
+        foreground(composer_window, "sender foreground after fog choice")
+        assert_unsaved("fog edit")
+        tab_through(composer_window, fog_to_save)
+        space()
+        saver = dialog(save_title)
+        print("MIRA_GUI work_package=keyboard_save_dialog", flush=True)
+
+        foreground(saver, "Save As before cancel")
+        keypress(0x1B)
+        wait_for(lambda: not window(save_title), "cancel native package Save As")
+        foreground(composer_window, "sender foreground after cancelled save")
+        assert_unsaved("cancelled save")
+        print("MIRA_GUI work_package=cancel_kept_draft_unsaved", flush=True)
+
+        space()
+        fill_save_dialog(dialog(save_title), source.package)
+        wait_for(lambda: not window(save_title), "attempt overwrite of isolated source returns")
+        foreground(composer_window, "sender foreground after attempting existing path")
+        assert_unsaved("existing source path")
+        print("MIRA_GUI work_package=existing_source_preserved", flush=True)
+
+        space()
+        fill_save_dialog(dialog(save_title), destination)
+        wait_for(destination.is_file, "explicit B package Save As")
+        wait_for(lambda: not window(save_title), "successful B save dialog closes")
+        if window(player_title):
+            raise RuntimeError("Saving a composition launched the game")
+        handoff = prepare_recipient(source, destination, work)
+        print("MIRA_GUI work_package=explicit_fog_edit_saved parent_fingerprint=passed", flush=True)
+
+        if not user.PostMessageW(composer_window, 0x0010, 0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not window(creator_title), "sender Creator closes")
+        recipient_process = subprocess.Popen([str(creator)], cwd=handoff.package.parent,
+                                             env=isolated(handoff.profile, handoff.temp))
+        cold = wait_for(lambda: window(creator_title), "cold recipient Creator")
+        if process_path(cold) != creator:
+            raise RuntimeError("Unexpected recipient executable identity")
+        click(cold, open_package_offset, "cold recipient opens single work file")
+        fill_save_dialog(dialog(open_title), handoff.package)
+        wait_for(lambda: recipient_loaded(handoff), "cold recipient imports exact B alone")
+        if window(player_title):
+            raise RuntimeError("Receiving the work unexpectedly launched the game")
+        print("MIRA_GUI work_package=cold_installed_recipient_opened_exact_B", flush=True)
     finally:
         # This is an isolated disposable runner and the PID is only ours.
-        subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        for owned in (recipient_process, process):
+            if owned is not None and owned.poll() is None:
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(owned.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
 if __name__ == "__main__":
