@@ -1,8 +1,8 @@
 extends SceneTree
 ## Real UI smoke in a rendered Godot process; diagnostic queries are read-only.
-const SAVE := "user://mira-assembly/demo.json"
 const EVIDENCE := "user://mira-assembly/verify-witness.json"
 var demo: Node
+var snapshot_path := ""
 var checks := 0
 var failures := 0
 
@@ -102,11 +102,10 @@ func shot(stage: String) -> void:
 
 func run() -> void:
 	var args := OS.get_cmdline_user_args()
-	var alternate := args.has("--alternate")
-	var restart := args == PackedStringArray(["--mira-smoke-restart"]) or args == PackedStringArray(["--mira-smoke-restart", "--alternate"])
+	var restart := args == PackedStringArray(["--mira-smoke-restart"])
 	var profile := OS.get_environment("XDG_DATA_HOME").simplify_path()
 	var data := ProjectSettings.globalize_path("user://").simplify_path()
-	if OS.get_name() != "Linux" or DisplayServer.get_name() == "headless" 			or not profile.is_absolute_path() or not profile.get_file().begins_with("mira-smoke-") 			or not data.begins_with(profile + "/") 			or (not restart and args != PackedStringArray(["--mira-smoke-play"])) 			or FileAccess.file_exists(SAVE) != restart or FileAccess.file_exists(EVIDENCE) != restart:
+	if OS.get_name() != "Linux" or DisplayServer.get_name() == "headless" 			or not profile.is_absolute_path() or not profile.get_file().begins_with("mira-smoke-") 			or not data.begins_with(profile + "/") 			or (not restart and args != PackedStringArray(["--mira-smoke-play"])) 			or FileAccess.file_exists(EVIDENCE) != restart:
 		printerr("[MIRA_SMOKE_REFUSED] isolated rendered Linux profile required")
 		quit(2)
 		return
@@ -115,14 +114,17 @@ func run() -> void:
 		return
 	await frames(8)
 	demo = current_scene
+	snapshot_path = str(demo.call("snapshot_path"))
+	if not check(not snapshot_path.is_empty() and FileAccess.file_exists(snapshot_path) == restart, "startup composition owns the expected checkpoint"):
+		done()
+		return
 	if restart:
 		var active_provider := str(demo.call("path_provider"))
 		var active_fog := bool(demo.call("fog_enabled"))
-		check((active_provider == "external" and not active_fog) if alternate
-			else (active_provider != "external" and active_fog), "fresh process uses its selected composition manifest before F9")
+		check(active_provider == "grid_astar" and active_fog, "fresh process uses its startup composition before F9")
 		var expected: Variant = JSON.parse_string(FileAccess.get_file_as_string(EVIDENCE))
 		if not check(expected is Dictionary and int(expected.get("pid", 0)) != OS.get_process_id()
-				and str(expected.get("sha", "")) == FileAccess.get_sha256(SAVE), "different process and exact save SHA"):
+				and str(expected.get("sha", "")) == FileAccess.get_sha256(snapshot_path), "different process and exact save SHA"):
 			done()
 			return
 		await key(KEY_F9)
@@ -190,10 +192,10 @@ func run() -> void:
 	await create_timer(0.6).timeout
 	await shot("02-provider-fog-off")
 	await key(KEY_F5)
-	if not check(await wait_for(func(): return FileAccess.file_exists(SAVE)), "F5 creates isolated save"):
+	if not check(await wait_for(func(): return FileAccess.file_exists(snapshot_path)), "F5 creates isolated save"):
 		done()
 		return
-	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	var saved: Variant = JSON.parse_string(FileAccess.get_file_as_string(snapshot_path))
 	if not check(saved is Dictionary, "F5 wrote JSON object"):
 		done()
 		return
@@ -202,7 +204,7 @@ func run() -> void:
 		done()
 		return
 	var expectation := observed()
-	var sha := FileAccess.get_sha256(SAVE)
+	var sha := FileAccess.get_sha256(snapshot_path)
 	witness.store_string(JSON.stringify({"pid": OS.get_process_id(), "sha": sha, "observed": expectation}))
 	witness.close()
 	var old_fog := bool(demo.call("fog_enabled"))
@@ -211,7 +213,7 @@ func run() -> void:
 	check(await wait_for(func(): return observed() != expectation), "second right-click moves units away from saved positions")
 	await key(KEY_F9)
 	check(await wait_for(func(): return observed() == expectation)
-		and FileAccess.get_sha256(SAVE) == sha, "F9 restores positions without rewriting save")
+		and FileAccess.get_sha256(snapshot_path) == sha, "F9 restores positions without rewriting save")
 	check(bool(demo.call("fog_enabled")) == old_fog and str(demo.call("path_provider")) == old_provider,
 		"F9 does not change runtime provider composition")
 	await shot("03-local-reload")

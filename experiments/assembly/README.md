@@ -5,7 +5,7 @@
 ## 操作
 - 鼠标左键按住拖框选择两个单位，右键指定目的格。中部山脊有两处缺口。
 - **F** 卸下/装回迷雾。**P** 在原生 Godot A* 和外部 GridSearch 派生的 BFS 之间交换，下一个移动命令走新提供者。
-- **F5** 保存，**F9** 读取位置。存档只写本实验的 `user://mira-assembly/demo.json`，不保存其它游戏的内容或历史探索。
+- **F5** 保存，**F9** 读取位置。存档只写本实验的 `user://mira-assembly/selection-v1-*.json`，不保存其它游戏的内容或历史探索。
 
 Windows 预览解压后运行 `MIRA-Assembly.exe`，无需安装 Godot。这个机器人的产物不是签名发行版；如果系统不允许运行，请停止并记录提示，不要关闭防护。
 
@@ -38,7 +38,7 @@ python experiments/assembly/tools/compose_demo.py derive --routes external --fog
 godot --path experiments/assembly -- --composition /tmp/my-selection.json
 ```
 
-清单仅能选择演示随附的提供者，不接受脚本或链接。清单不合法时不会回退成默认游戏。用这里的源码重新导出的版本也接受相同开关，例如 `MIRA-Assembly.exe -- --composition C:/Temp/my-selection.json`；不要与 `--alternate` 混用。它不创建新的存档槽：启动时不读旧档，只有按 F9 才尝试读本演示的快照。
+清单仅能选择演示随附的提供者，不接受脚本或链接。清单不合法时不会回退成默认游戏。用这里的源码重新导出的版本也接受相同开关，例如 `MIRA-Assembly.exe -- --composition C:/Temp/my-selection.json`；不要与 `--alternate` 混用。存档槽由启动时选中的组件组合决定，不取决于文件名称、路径、字段顺序或排版。相同的组件选择共用一个存档，不同组合互相隔离。试玩期间按 P/F 临时切换组件不会改变存档槽。启动时不自动读取快照，按 F9 才会读取；旧的共用 `demo.json` 保留但不会自动读取或迁移。
 
 引擎回归命令（可用 `GODOT_BIN` 指定可执行文件）：
 

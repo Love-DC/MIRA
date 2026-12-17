@@ -76,3 +76,33 @@ class CompositionRuntimeTest(unittest.TestCase):
         self.check_rejected(self.smoke("--composition", self.selection), "file not found")
         self.check_rejected(self.smoke("--composition"), "Use --composition once")
         self.check_rejected(self.smoke("--alternate", "--composition", self.selection), "do not combine")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Requires isolated Linux XDG paths")
+    def test_composition_snapshots_are_isolated_across_processes(self):
+        self.selection.write_text(json.dumps(self.base), encoding="utf-8")
+        other = self.scratch / "other selection.json"
+        other.write_text(json.dumps({**self.base, "fog": None}), encoding="utf-8")
+        moved = self.scratch / "moved selection.json"
+        moved.write_text(json.dumps(dict(reversed(list(self.base.items()))), indent=4), encoding="utf-8")
+        profile = self.scratch / "mira-slots-test"
+        env = {**os.environ, "XDG_DATA_HOME": str(profile)}
+        old_slot = profile / "godot/app_userdata/MIRA Assembly Field/mira-assembly/demo.json"
+        old_slot.parent.mkdir(parents=True)
+        legacy = b'{"schema":1,"positions":[[8,4],[9,6]]}'
+        old_slot.write_bytes(legacy)
+
+        def check(phase, selection):
+            result = subprocess.run(
+                [GODOT, "--headless", "--path", str(DEMO), "--script", "res://verify_slots.gd",
+                 "--", phase, "--composition", str(selection)],
+                cwd=self.scratch, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            marker = f"MIRA_SLOT phase={phase} path="
+            self.assertIn(marker, result.stdout)
+            return result.stdout.split(marker, 1)[1].splitlines()[0]
+
+        first_path = check("write", self.selection)
+        self.assertNotEqual(first_path, check("miss", other))
+        self.assertEqual(first_path, check("read", moved))
+        self.assertEqual(old_slot.read_bytes(), legacy)
