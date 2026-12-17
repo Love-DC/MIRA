@@ -270,6 +270,36 @@ class LocalModDialog(simpledialog.Dialog):
         self.copy_status.set("已复制选中条目的版本和完整 SHA-256。")
         return "break"
 
+    def _dependency_request(self):
+        index = self.selector.current()
+        if self.choose_dependency or not 0 <= index < len(self.choices):
+            return None
+        try:
+            return self.parent._mod_adapter().dependency_request(self.parent.mod_library, self.choices[index])
+        except (ImportError, OSError, ValueError, RuntimeError, KeyError):
+            return None
+
+    def _show_dependency_copy(self, _event=None):
+        if self._dependency_request() is not None:
+            self.copy_dependency_button.pack(anchor="w", padx=8, pady=(0, 5))
+        else:
+            self.copy_dependency_button.pack_forget()
+
+    def copy_dependency_reference(self, _event=None):
+        request = self._dependency_request()  # Re-read the exact main bytes at click time.
+        if request is None:
+            self.copy_status.set("无法核验所需依赖，未复制。")
+            return "break"
+        mod_id, version = request
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(f"id={mod_id}\nversion={version}")
+        except tk.TclError:
+            self.copy_status.set("找不到可用的剪贴板。")
+        else:
+            self.copy_status.set("已复制所需依赖 ID 和版本；未指定文件指纹。")
+        return "break"
+
     def buttonbox(self):
         buttons = ttk.Frame(self)
         ttk.Button(buttons, text="应用到草稿", command=self.ok).pack(side="left", padx=5, pady=5)
@@ -280,6 +310,12 @@ class LocalModDialog(simpledialog.Dialog):
         self.bind("<Return>", self.ok)
         self.bind("<Escape>", self.cancel)
         buttons.pack()
+        if not self.choose_dependency:
+            self.copy_dependency_button = ttk.Button(self, text="复制所需依赖",
+                                                     command=self.copy_dependency_reference)
+            self.copy_dependency_button.bind("<Return>", self.copy_dependency_reference)
+            self.selector.bind("<<ComboboxSelected>>", self._show_dependency_copy, add="+")
+            self._show_dependency_copy()
 
     def validate(self):
         if 0 <= self.selector.current() < len(self.choices):
