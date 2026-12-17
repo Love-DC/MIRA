@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from check_adapter import check, main
+from experiments.assembly.tools.adapter_candidate.check_adapter import check, main
 
 
 class AdapterPreflightTests(unittest.TestCase):
