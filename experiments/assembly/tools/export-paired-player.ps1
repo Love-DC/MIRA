@@ -10,6 +10,7 @@ $archive = @(
 )
 $null = New-Item -ItemType Directory $scratch
 $oldAppData = $env:APPDATA
+$exportFailed = $false
 try {
     foreach ($entry in $archive) {
         $target = Join-Path $scratch $entry.Name
@@ -41,7 +42,33 @@ try {
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         throw 'Paired Assembly Field export failed.'
     }
+} catch {
+    $exportFailed = $true
+    throw
 } finally {
     $env:APPDATA = $oldAppData
-    Remove-Item -LiteralPath $scratch -Recurse -Force
+    try {
+        # The Windows console wrapper has returned, but the exact editor image
+        # can still be held briefly. Wait only for its sharing/lock violation.
+        $image = Join-Path $scratch "editor/Godot_v${tag}_win64.exe"
+        if (Test-Path -LiteralPath $image -PathType Leaf) {
+            for ($attempt = 0; ; $attempt++) {
+                try {
+                    [IO.File]::Delete($image)
+                    break
+                } catch {
+                    $reason = $_.Exception
+                    if ($reason -isnot [IO.IOException]) { $reason = $reason.InnerException }
+                    $sharingViolation = $reason -is [IO.IOException] -and (($reason.HResult -band 0xffff) -in 32, 33)
+                    if (-not $sharingViolation -or $attempt -ge 6) { throw }
+                    if ($attempt -eq 0) { Write-Output 'MIRA_PAIRED_EDITOR_CLEANUP sharing_retry=true' }
+                    Start-Sleep -Milliseconds 250
+                }
+            }
+        }
+        Remove-Item -LiteralPath $scratch -Recurse -Force
+    } catch {
+        if (-not $exportFailed) { throw }
+        Write-Warning "Scratch cleanup also failed; preserving the original paired export error."
+    }
 }
