@@ -24,6 +24,7 @@ user.SetForegroundWindow.argtypes = (W.HWND,)
 user.GetWindowThreadProcessId.argtypes = (W.HWND, ctypes.POINTER(W.DWORD))
 user.ClientToScreen.argtypes = (W.HWND, ctypes.POINTER(W.POINT))
 user.IsWindowVisible.argtypes = (W.HWND,)
+user.PostMessageW.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
 kernel.OpenProcess.argtypes = (W.DWORD, W.BOOL, W.DWORD)
 kernel.OpenProcess.restype = W.HANDLE
 kernel.CloseHandle.argtypes = (W.HANDLE,)
@@ -142,6 +143,7 @@ def main():
 
     root = tk.Tk()
     layout = Composer(root, paired_root=creator.parent / "_internal")
+    sample_offset = button_offset(root, layout.sample_button)
     save_offset = button_offset(root, layout.save_button)
     play_offset = button_offset(root, layout.play_button)
     root.destroy()
@@ -160,6 +162,23 @@ def main():
         if process_path(composer_window) != creator or window(player_title):
             raise RuntimeError("Unexpected Composer identity or implicit game launch")
         print("MIRA_GUI creator=installed visible_pointer_click=passed", flush=True)
+        def sample_window():
+            if window("另存新组合"):
+                raise RuntimeError("Try sample opened the native Save As dialog")
+            return window(player_title)
+
+        sample_start_files = set(profile.rglob("*.json"))
+        click(composer_window, sample_offset, "Composer try-sample button")
+        sample = wait_for(sample_window, "installed sample window without a save dialog")
+        if process_path(sample) != player or destination.exists():
+            raise RuntimeError("Unexpected sample identity or composition save")
+        if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not sample_window(), "sample window closes", timeout=8)
+        if destination.exists() or set(profile.rglob("*.json")) != sample_start_files:
+            raise RuntimeError("Try sample created a composition or profile JSON")
+        print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
+
         click(composer_window, save_offset, "Composer save button")
         dialog = wait_for(lambda: window("另存新组合"), "native save dialog")
         fill_save_dialog(dialog, destination)
