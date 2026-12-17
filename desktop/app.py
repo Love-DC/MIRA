@@ -76,7 +76,7 @@ def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
 
 
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
-                fixture_download=None, bundled_unavailable=False):
+                fixture_download=None, bundled_unavailable=False, open_creator=None):
     import tkinter as tk
     from tkinter import ttk
 
@@ -130,6 +130,15 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if mod_import_root is not None:
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
+    if open_creator is not None:
+        def open_local_creator():
+            try:
+                open_creator()
+            except (OSError, ValueError):
+                from tkinter import messagebox
+                messagebox.showerror("无法打开组装实验", "安装中的创作组件缺失或已改变。请重装带创作工具的预览。", parent=root)
+        ttk.Button(buttons, text="创作并试玩", command=open_local_creator,
+                   name="open_creator").pack(side="left")
     help_open = False
 
     def toggle_preview_help():
@@ -199,7 +208,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     return root, listing, title, actions
 
 
-def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_fixture_unavailable=False):
+def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_fixture_unavailable=False,
+         open_creator=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--catalog", type=Path, help="读取本地离线预览目录")
@@ -262,6 +272,7 @@ def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_f
             fixture_dir = default_fixture_dir
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
                                platform_check_dir=fixture_dir, fixture_download=fixture_download,
+                               open_creator=open_creator,
                                bundled_unavailable=(default_fixture_unavailable and fixture_dir is None
                                                     and not trusted and args.catalog is None))
         root.mainloop()

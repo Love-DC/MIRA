@@ -28,6 +28,16 @@ def run(argv):
         print("Bundled Platform Check A/B pins verified")
         return
     options = {}
+    if frozen_root is not None:
+        from desktop.bundled_creator import creator_action
+        try:
+            from mira_companion_pin import FILES
+        except ModuleNotFoundError:
+            FILES = {}
+        if FILES:
+            action = creator_action(root, FILES)
+            if action is not None:
+                options["open_creator"] = action
     if frozen_root is not None and fixture is None:
         options["default_fixture_unavailable"] = True
     main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture, **options)

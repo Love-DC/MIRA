@@ -1,7 +1,13 @@
 name: MIRA preview builds (not published)
 on:
   workflow_dispatch:
+    inputs:
+      with_creator:
+        description: 'Build the optional preview including Assembly Creator'
+        type: boolean
+        default: false
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'docs/assembly-external-author-fixture.md'
       - 'experiments/assembly/tools/adapter_candidate/README.md'
@@ -48,6 +54,8 @@ jobs:
           if-no-files-found: error
   windows-preview:
     needs: checks
+    env:
+      MIRA_PACK_CREATOR: ${{ (inputs.with_creator || contains(github.event.pull_request.labels.*.name, 'windows-with-creator')) && '1' || '0' }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -102,6 +110,13 @@ jobs:
         env:
           MIRA_TEST_TK: '1'
         run: python -m unittest discover -s tests -p test_preview_detail_tk.py -k missing_bundle -v
+      - name: Build optional same-checkout Assembly Creator and player
+        if: env.MIRA_PACK_CREATOR == '1'
+        shell: pwsh
+        run: |
+          ./experiments/assembly/tools/export-paired-player.ps1
+          python -m PyInstaller --noconfirm --clean experiments/assembly/tools/composer.spec
+          if ($LASTEXITCODE -ne 0) { throw 'Optional Assembly Creator failed to build' }
       - name: Create offline launcher distribution
         shell: pwsh
         run: |
@@ -248,7 +263,7 @@ jobs:
             ${{ runner.temp }}/frontier-win-fixture-*/fixture-store.log
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
-        with: {name: frontier-hub-windows-preview-test-only, path: packaging/windows/output/*.exe, if-no-files-found: error}
+        with: {name: "${{ env.MIRA_PACK_CREATOR == '1' && 'mira-windows-with-creator-test-only' || 'frontier-hub-windows-preview-test-only' }}", path: packaging/windows/output/*.exe, if-no-files-found: error}
   android-preview:
     runs-on: ubuntu-latest
     steps:

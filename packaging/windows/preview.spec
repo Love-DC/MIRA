@@ -7,14 +7,38 @@ from PyInstaller.utils.hooks import collect_submodules
 
 root = Path(SPECPATH).resolve().parents[1]
 fixture_directory = Path(os.environ["MIRA_PINNED_FIXTURES"]).resolve()
+companion = os.environ.get("MIRA_PACK_CREATOR") == "1"
+companion_root = root / "dist" / "MIRA-Composer"
+extra = []
+search = [str(root)]
+if companion:
+    from hashlib import file_digest
+
+    if not (companion_root / "MIRA-Composer.exe").is_file():
+        raise ValueError("Build the same-checkout paired Composer first.")
+    pins = {}
+    for path in companion_root.rglob("*"):
+        if path.is_symlink():
+            raise ValueError("Unexpected link in companion build.")
+        if path.is_file():
+            with path.open("rb") as stream:
+                pins[path.relative_to(companion_root).as_posix()] = file_digest(stream, "sha256").hexdigest()
+    if "_internal/assembly-player/MIRA-Assembly.exe" not in pins:
+        raise ValueError("The paired Windows player is missing.")
+    # Freeze the verification data into the launcher PYZ, not an editable manifest.
+    pin_dir = root / "build" / "mira-companion-pin"
+    pin_dir.mkdir(parents=True, exist_ok=True)
+    (pin_dir / "mira_companion_pin.py").write_text("FILES = " + repr(pins) + "\\n", encoding="utf-8")
+    search.append(str(pin_dir))
+    extra.append((str(companion_root), "creator"))
 a = Analysis(
     [str(root / "packaging/windows/entrypoint.py")],
-    pathex=[str(root)],
+    pathex=search,
     binaries=[],
     datas=[
         (str(root / "fixtures/preview"), "fixtures/preview"),
         (str(fixture_directory), "fixtures/platform-check-preview"),
-    ],
+    ] + extra,
     hiddenimports=collect_submodules("securesystemslib"),
 )
 pyz = PYZ(a.pure)
