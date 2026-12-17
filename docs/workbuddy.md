@@ -5,9 +5,21 @@
 ## Windows 11 x64
 
 1. Python 3.12 x64、PyInstaller 6.12.0、Inno Setup 6。执行 `.github/workflows/preview.yml` 中 Windows 构建步骤。产出 `FrontierHub-Preview-Windows-x64.exe` 只供测试，未签署，不对外发放。
-2. 在隔离账户确认 Windows 系统对预览安装器的正常处置。安装平台，打开默认两个条目，逐条点详情并确认安装/启动禁用。使用指定空目录再打开，显示空库并正常退出。不需要装任何游戏。
+2. 在隔离账户确认 Windows 系统对预览安装器的正常处置。安装平台，打开默认两个条目，逐条点详情并确认安装/启动禁用。这一步不需要装任何游戏。
 3. 卸载平台，确认没有读写用户现有游戏目录。保留安装器、日志、版本和截图。不是游戏 Windows 发行任务。
 4. 测试应用 Windows A/B 是独立 PE，不是平台安装器。在同一隔离环境按 [A/B 步骤](windows-fixture.md) 启动并核对原标记，不能把手动回退测试应用等同于平台内回滚。
+
+### 验证空应用库
+
+「空库」指有效目录没有条目，不是裸文件夹。新建一个测试目录，保存 UTF-8 文件 `catalog.json`，内容为 `{"schema":1,"apps":[]}`。仓库已有相同的 `fixtures/catalog.json`。`--catalog` 接收目录，不接收 JSON 文件路径。
+
+- 已安装的标准版：在安装目录打开 PowerShell，运行 `& .\FrontierHub.exe --catalog 'C:\你的测试目录'`，应显示「空应用库」并能正常退出。
+- 从源码验证：在仓库根目录运行 `python -m desktop.app --catalog fixtures --headless`，应输出 `[]`。
+- 在测试目录中没有 `catalog.json` 时，应报读取目录错误；这是无效输入的负例，不是空库验收通过。
+
+### 可选创作版
+
+只有已有本次精确提交、可信构建产出的 `mira-windows-with-creator-test-only` 安装包时，才做创作版试装。从该构建的 Artifacts 获取制品，核对提交和制品摘要，再从开始菜单打开 **MIRA Preview with Creator**，确认可显式打开创作器；标准版不含创作器。没有可用制品时，记录「本次未试装创作版」，不要求访客触发 Actions，也不阻塞常规 CI。
 
 ## Android ARM64
 
