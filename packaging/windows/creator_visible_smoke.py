@@ -150,9 +150,20 @@ def main():
     open_offset = button_offset(root, control)
     min_width, min_height = root.minsize()
     root.geometry(f"{min_width}x{min_height}")
-    root.update_idletasks()
-    if control.winfo_rootx() + control.winfo_width() > root.winfo_rootx() + root.winfo_width():
-        raise RuntimeError("First-run destination is clipped in the narrow launcher")
+
+    def narrow_layout_ready():
+        root.update()
+        return (root.winfo_width() == min_width and root.winfo_height() == min_height
+                and control.winfo_rootx() + control.winfo_width() <= root.winfo_rootx() + min_width
+                and control.winfo_rooty() + control.winfo_height() <= root.winfo_rooty() + min_height)
+
+    try:
+        wait_for(narrow_layout_ready, "first-run card inside the narrow launcher", timeout=4)
+    finally:
+        print(f"MIRA_GUI source_landing window={root.winfo_width()}x{root.winfo_height()} "
+              f"button={control.winfo_width()}x{control.winfo_height()} "
+              f"at={control.winfo_rootx() - root.winfo_rootx()},"
+              f"{control.winfo_rooty() - root.winfo_rooty()}", flush=True)
     root.destroy()
 
     root = tk.Tk()
