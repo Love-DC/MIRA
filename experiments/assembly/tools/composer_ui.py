@@ -171,17 +171,36 @@ class LocalModDialog(simpledialog.Dialog):
         super().__init__(parent, title="从本地 MOD 应用到草稿")
 
     def body(self, master):
-        ttk.Label(master, text="选择已导入版本，只改变草稿，不启用或试玩。").pack(anchor="w", padx=8, pady=(4, 8))
+        ttk.Label(master, text="这里只列已导入版本，不代表已启用或使用。应用只改变草稿。").pack(
+            anchor="w", padx=8, pady=(4, 8))
         self.selector = ttk.Combobox(master, state="readonly", width=42, values=tuple(
             f"{choice.mod_id}  {choice.version}  ·  {choice.sha256[:12]}" for choice in self.choices
         ))
         self.selector.pack(fill="x", padx=8, pady=(0, 6))
         self.selector.current(0)
+        self.copy_status = tk.StringVar(master=master)
+        ttk.Label(master, textvariable=self.copy_status).pack(anchor="w", padx=8)
         return self.selector
+
+    def copy_version_reference(self):
+        index = self.selector.current()
+        if not 0 <= index < len(self.choices):
+            self.copy_status.set("请先选择一个版本。")
+            return
+        choice = self.choices[index]
+        reference = f"id={choice.mod_id}\nversion={choice.version}\nsha256={choice.sha256}"
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(reference)
+        except tk.TclError:
+            self.copy_status.set("找不到可用的剪贴板。")
+            return
+        self.copy_status.set("已复制选中条目的版本和完整 SHA-256。")
 
     def buttonbox(self):
         buttons = ttk.Frame(self)
         ttk.Button(buttons, text="应用到草稿", command=self.ok).pack(side="left", padx=5, pady=5)
+        ttk.Button(buttons, text="复制版本标识", command=self.copy_version_reference).pack(side="left", padx=5, pady=5)
         ttk.Button(buttons, text="取消", command=self.cancel).pack(side="left", padx=5, pady=5)
         self.bind("<Return>", self.ok)
         self.bind("<Escape>", self.cancel)
