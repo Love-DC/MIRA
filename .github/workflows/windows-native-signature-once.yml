@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/windows-native-signature-once.yml'
       - 'tests/test_self_update_approved.py'
+      - 'tests/test_native_stage_switch.py'
 permissions:
   contents: read
 jobs:
@@ -21,7 +22,7 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.22.12'
+          go-version: '1.27.5'
           cache: false
       - run: python -m pip install -r requirements-release.txt
       - name: Build harmless fixture locally
@@ -86,11 +87,14 @@ jobs:
               $env:MIRA_NATIVE_UNTRUSTED_SHA256 = [Convert]::ToHexString($sha.ComputeHash($cert.RawData)).ToLowerInvariant()
               python -m unittest discover -s tests -p test_self_update_approved.py -v
               if ($LASTEXITCODE -ne 0) { throw 'Native publisher and TUF tests failed' }
+              $env:MIRA_NATIVE_STAGE_FIXTURES = Join-Path $env:RUNNER_TEMP 'mira-ci-authenticode-fixture'
+              python -m unittest discover -s tests -p test_native_stage_switch.py -v
+              if ($LASTEXITCODE -ne 0) { throw 'Virtual app eligibility and health transaction failed' }
             } finally {
               $sha.Dispose()
             }
           } finally {
-            Remove-Item Env:\MIRA_NATIVE_PUBLISHER_SHA256,Env:\MIRA_NATIVE_SIGNED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_SHA256 -ErrorAction SilentlyContinue
+            Remove-Item Env:\MIRA_NATIVE_PUBLISHER_SHA256,Env:\MIRA_NATIVE_SIGNED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_FIXTURE,Env:\MIRA_NATIVE_UNTRUSTED_SHA256,Env:\MIRA_NATIVE_STAGE_FIXTURES -ErrorAction SilentlyContinue
             if ($null -ne $cert) {
               $runnerKey = 'Cert:\CurrentUser\My\' + $cert.Thumbprint
               if (Test-Path -LiteralPath $runnerKey) { Remove-Item -LiteralPath $runnerKey -DeleteKey -Force }
