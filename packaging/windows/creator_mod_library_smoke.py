@@ -24,6 +24,21 @@ def send_to(handle, vk):
     press(vk)
 
 
+def type_ascii(text):
+    for character in text:
+        user.VkKeyScanW.argtypes = (W.WCHAR,)
+        user.VkKeyScanW.restype = ctypes.c_short
+        code = user.VkKeyScanW(character)
+        if code < 0:
+            raise RuntimeError("The disposable fixture input is not typeable")
+        modifiers = [vk for i, vk in enumerate((0x10, 0x11, 0x12)) if (code >> 8) & (1 << i)]
+        for vk in modifiers:
+            key(vk)
+        press(code & 255)
+        for vk in reversed(modifiers):
+            key(vk, True)
+
+
 def enter_exact_folder(handle, path):
     user.SetForegroundWindow(handle)
     wait_for(lambda: user.GetForegroundWindow() == handle, "native folder picker foreground", timeout=4)
@@ -35,18 +50,7 @@ def enter_exact_folder(handle, path):
     key(0x11)
     press(0x41)  # Ctrl+A
     key(0x11, True)
-    for character in str(path):
-        user.VkKeyScanW.argtypes = (W.WCHAR,)
-        user.VkKeyScanW.restype = ctypes.c_short
-        code = user.VkKeyScanW(character)
-        if code < 0:
-            raise RuntimeError("Fixture folder path is not typeable")
-        modifiers = [vk for i, vk in enumerate((0x10, 0x11, 0x12)) if (code >> 8) & (1 << i)]
-        for vk in modifiers:
-            key(vk)
-        press(code & 255)
-        for vk in reversed(modifiers):
-            key(vk, True)
+    type_ascii(str(path))
     press(0x0D)
     time.sleep(0.35)  # Give the native Explorer view time to navigate.
     if not user.IsWindowVisible(handle):
@@ -98,12 +102,14 @@ def main():
     install, work = map(lambda value: Path(value).resolve(), sys.argv[1:3])
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
+    from assembly_mod_profile import apply_imported_choice, import_assembly_mod
     from composer_ui import Composer, compose
 
     fixture = work / "creator-mod-library"
     fixture.mkdir()
     (library := fixture / "library").mkdir(mode=0o700)
     (profile := fixture / "profile").mkdir()
+    exported = fixture / "fog-only.zip"
     manifest = fixture / "mod.json"
     manifest.write_text(json.dumps({
         "schema": 1, "id": "studio.fog", "version": 1, "provider": "content",
@@ -143,6 +149,9 @@ def main():
     root.update()
     applied_save_offset = button_offset(root, layout.save_button)
     layout.status.set("新组合已保存：my-edit.json。可试玩；要分享请点「分享作品…」。")
+    root.update()
+    post_apply_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
+    layout.status.set(f"已导出数据 MOD：{exported.name}。未保存组合、未启用或发布。")
     root.update()
     play_offset = button_offset(root, layout.play_button)
     print(f"MIRA_GUI source_mod_layout choice={choose_offset} initial={canceled_apply_offset} "
@@ -250,9 +259,75 @@ def main():
         wait_for(lambda: not window(choose_title), "cancel picker while retaining selected library")
         send_to(pick_mod(), 0x0D)
         wait_for(lambda: not window(mod_title), "apply the verified local data MOD")
-        expect_saved("my-edit.json", {**default, "fog": None}, applied_save_offset)
+        saved = expect_saved("my-edit.json", {**default, "fog": None}, applied_save_offset)
+        saved_bytes = saved.read_bytes()
         if pinned.read_bytes() != original or sorted(p.name for p in library.iterdir()) != [pinned.name]:
             raise RuntimeError("Composer modified or activated the private library")
+        # The fixture already applied only fog; no new app or setup is needed.
+        # Re-seed focus at the chooser as proved above, then go one action farther.
+        send_to(open_library(post_apply_choose_offset), 0x1B)
+        wait_for(lambda: not window(choose_title), "cancel folder picker before export")
+        user.SetForegroundWindow(app)
+        wait_for(lambda: not window(choose_title) and user.GetForegroundWindow() == app,
+                 "Creator foreground before export traversal", timeout=5)
+        time.sleep(0.25)
+        for action in ("apply", "import", "export"):
+            press(0x09)  # Folder chooser -> Apply -> Import -> Export.
+            time.sleep(0.15)
+            if user.GetForegroundWindow() != app:
+                raise RuntimeError(f"Creator lost foreground on Tab to {action}")
+        key(0x20)
+        time.sleep(0.08)
+        key(0x20, True)
+
+        def export_dialog(stage, prior=None, *, native=False):
+            def owned_modal():
+                # Tk can map the next owned dialog without giving it foreground.
+                handle = window("导出数据 MOD ZIP")
+                if not handle or handle in (app, prior):
+                    return None
+                if process_path(handle) != creator:
+                    raise RuntimeError("Export modal did not belong to the installed Creator")
+                if native:
+                    class_name = ctypes.create_unicode_buffer(128)
+                    user.GetClassNameW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+                    user.GetClassNameW(handle, class_name, len(class_name))
+                    if class_name.value != "#32770":
+                        return None
+                return handle
+
+            return wait_for(owned_modal, stage)
+
+        author_dialog = export_dialog("installed export MOD ID")
+        user.SetForegroundWindow(author_dialog)
+        wait_for(lambda: user.GetForegroundWindow() == author_dialog, "installed export MOD ID foreground", timeout=4)
+        type_ascii("studio.exported_fog")
+        send_to(author_dialog, 0x0D)
+        version_dialog = export_dialog("installed export version", author_dialog)
+        send_to(version_dialog, 0x0D)  # Author accepts the explicit default version 1.
+        save_zip = export_dialog("installed native MOD Save As", version_dialog, native=True)
+        print("MIRA_GUI installed_mod_export=creator_owned_dialogs", flush=True)
+        if exported.exists():
+            raise RuntimeError("MOD ZIP existed before explicit Save As")
+        fill_path(save_zip, exported)
+        wait_for(lambda: not window("导出数据 MOD ZIP") and exported.is_file(), "explicit installed MOD ZIP write")
+        received = fixture / "export-receiver"
+        received.mkdir(mode=0o700)
+        receipt = import_assembly_mod(exported, received)
+        manifest = json.loads((received / (receipt.sha256 + ".json")).read_bytes())
+        recipient = {**default, "routes": "external"}
+        applied = apply_imported_choice(received, mod_id=receipt.mod_id, version=receipt.version,
+                                        sha256=receipt.sha256, draft=recipient)
+        if ((receipt.mod_id, receipt.version) != ("studio.exported_fog", 1)
+                or manifest["assembly_selection"] != {"fog": None}
+                or applied != {**recipient, "fog": None}
+                or sorted(p.name for p in library.iterdir()) != [pinned.name]
+                or pinned.read_bytes() != original
+                or saved.read_bytes() != saved_bytes
+                or window(game_title)):
+            raise RuntimeError("Installed MOD export used the wrong diff, changed the library, or launched a game")
+        print("MIRA_GUI installed_mod_export=owned_native_save_exact_fog_roundtrip", flush=True)
+
         click(app, play_offset, "explicitly play saved local edit")
         game = wait_for(lambda: window(game_title), "manual installed player")
         if process_path(game) != player:

@@ -202,6 +202,7 @@ class Composer(ttk.Frame):
         self.mod_library = mod_library
         self.parent_path = None
         self.parent_value = None
+        self.parent_names = ()
         self._terrain_ids = ()
         self.godot = godot if preview_available else None
         self.paired_root = paired_root if preview_available else None
@@ -296,6 +297,10 @@ class Composer(ttk.Frame):
             if self.mod_library is None:
                 self.apply_mod_button.state(["disabled"])
                 self.import_mod_button.state(["disabled"])
+        if self.paired_root is not None:
+            self.export_mod_button = ttk.Button(self, text="导出数据 MOD ZIP…", name="export_data_mod",
+                                                command=self._export_mod)
+            self.export_mod_button.grid(row=12, columnspan=2, sticky="w", pady=(6, 0))
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -427,7 +432,7 @@ class Composer(ttk.Frame):
         self.active_package = self.import_origin = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
-        self.scout_names = names
+        self.scout_names = self.parent_names = names
         self.parent_label.set(label)
         self.save_button.configure(text="保存新组合…" if path is None else "另存为新组合…")
         self._terrain_ids = terrain
@@ -652,6 +657,55 @@ class Composer(ttk.Frame):
             self.status.set(f"你的作品包已另存：{destination.name}。未启动试玩。\n" + self._receipt_hint())
         else:
             self.status.set(f"作品包已另存：{destination.name}。请重新打开它。")
+
+    def _export_mod(self):
+        if self.parent_value is None:
+            return
+        try:
+            draft = self._draft_selection()
+        except ValueError as exc:
+            self.status.set(f"未导出：{exc}")
+            return
+        delta = {key: draft[key] for key in ("routes", "fog") if draft[key] != self.parent_value[key]}
+        if not delta:
+            non_mod_change = (self.scout_names != self.parent_names
+                              or draft["terrain"] != self.parent_value["terrain"]
+                              or draft.get("relay_site", "east_relay")
+                              != self.parent_value.get("relay_site", "east_relay"))
+            self.status.set("没有寻路或迷雾改动。地图、任务、姓名请用「分享作品…」。" if non_mod_change
+                            else "没有可导出的改动。请先修改寻路或迷雾。")
+            return
+        summary = "、".join(
+            ("寻路：" + value) if key == "routes" else ("迷雾：" + FOG_EFFECTS[value])
+            for key, value in delta.items()
+        )
+        title = "导出数据 MOD ZIP"
+        mod_id = simpledialog.askstring(
+            title, f"相对打开或新建的组合，只导出：{summary}。\n"
+                   "无需先保存；地图、任务和姓名请用作品包分享。\n"
+                   "请输入 MOD ID（如 studio.my_rules）：",
+            parent=self,
+        )
+        if mod_id is None:
+            return
+        version = simpledialog.askinteger(title, "请输入版本（正整数）：", initialvalue=1,
+                                          minvalue=1, parent=self)
+        if version is None:
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self, title=title, initialfile="assembly-mod.zip", defaultextension=".zip",
+            filetypes=[("MOD ZIP", "*.zip")], confirmoverwrite=False,
+        )
+        if not path:
+            return
+        try:
+            self._mod_adapter().export_assembly_mod(Path(path), mod_id.strip(), version, delta)
+        except FileExistsError:
+            self.status.set("文件已存在，未覆盖。请换一个文件名。")
+        except (OSError, ValueError) as exc:
+            self.status.set(f"未导出：{exc}")
+        else:
+            self.status.set(f"已导出数据 MOD：{Path(path).name}。未保存组合、未启用或发布。")
 
     def _share(self):
         if self.saved_preview is None:

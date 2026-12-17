@@ -25,6 +25,54 @@ class ComposerTest(unittest.TestCase):
         self.engine.touch()
         self.engine.chmod(0o700)
 
+    def test_paired_creator_exports_only_unsaved_supported_changes(self):
+        from assembly_mod_profile import import_assembly_mod
+        from zipfile import ZipFile
+        root, ui = self.make_window(paired_root=self.parent.parent)
+        root.update()
+        self.assertTrue(ui.export_mod_button.winfo_viewable())
+        _, plain = self.make_window()
+        self.assertFalse(hasattr(plain, "export_mod_button"))
+        target = self.parent.parent / "creator.zip"
+        library = self.parent.parent / "library"
+        library.mkdir(mode=0o700)
+        with patch("composer_ui.simpledialog.askstring") as mod_id, \
+                patch("composer_ui.simpledialog.askinteger", return_value=2), \
+                patch("composer_ui.filedialog.asksaveasfilename") as picker:
+            ui.export_mod_button.invoke()
+            self.assertIn("没有可导出", ui.status.get())
+            ui.scout_names = ("A", "B")
+            ui.export_mod_button.invoke()
+            self.assertIn("请用「分享作品", ui.status.get())
+            mod_id.assert_not_called()
+            ui.fog.set(NO_FOG)
+            ui._preview()
+            mod_id.return_value = None
+            ui.export_mod_button.invoke()
+            picker.assert_not_called()
+            mod_id.return_value = "studio.clear_fog"
+            picker.return_value = ""
+            ui.export_mod_button.invoke()
+            self.assertFalse(target.exists())
+            picker.return_value = str(self.parent.with_suffix(".mira-assembly.zip"))
+            ui.export_mod_button.invoke()
+            self.assertIn("不是", ui.status.get())
+            picker.return_value = str(target)
+            ui.export_mod_button.invoke()
+            self.assertIn("未保存组合", ui.status.get())
+            original = target.read_bytes()
+            ui.export_mod_button.invoke()
+            self.assertEqual(target.read_bytes(), original)
+            self.assertIn("未覆盖", ui.status.get())
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertIsNone(ui.saved_preview)
+        chosen = import_assembly_mod(target, library)
+        self.assertEqual((chosen.mod_id, chosen.version), ("studio.clear_fog", 2))
+        with ZipFile(target) as package:
+            payload = json.loads(package.read("studio.clear_fog.json"))
+            self.assertEqual(payload["assembly_selection"], {"fog": None})
+            self.assertNotIn("scout_names", payload)
+
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog, terrain = inspect(self.parent)
         self.assertEqual(value, json.loads(self.original))

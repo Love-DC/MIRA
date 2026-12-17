@@ -1,40 +1,19 @@
 """Standalone, data-only Assembly MOD exporter (Windows file association: .pyw)."""
-import json
 from pathlib import Path
 import sys
-import tempfile
 
 # Running the .pyw by double-click only puts tools/ on sys.path.
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from experiments.assembly.tools import compose_demo
-from tools import mod_creator
+from experiments.assembly.tools.assembly_mod_profile import export_assembly_mod
 
 ROUTES = {"原生 A*": "grid_astar", "外部 GridSearch": "external"}
 FOG = {"普通迷雾": "simple_fog", "遮挡迷雾": "shadow_fog", "关闭迷雾": None}
 
 
 def export_mod(destination, mod_id, version, route, fog):
-    destination = Path(destination)
-    if destination.suffix.lower() != ".zip" or destination.name.lower().endswith(".mira-assembly.zip"):
-        raise ValueError("请选择普通 .zip 文件名，不是 .mira-assembly.zip 作品包。")
-    if route not in ROUTES.values() or fog not in FOG.values():
-        raise ValueError("请从下拉列表选择 Assembly 自带的寻路和迷雾。")
-    catalog = compose_demo.DEMO / "components.json"
-    choices = {"routes": route, "fog": fog}
-    compose_demo._check(catalog.parent, compose_demo._providers(catalog),
-                        {**compose_demo.new_selection(), **choices})
-    manifest = {"schema": 1, "id": mod_id, "version": version, "provider": "content",
-                "default_enabled": False, "requires": {}, "assembly_selection": choices}
-    with tempfile.TemporaryDirectory(prefix="mira-mod-export-") as scratch:
-        source = Path(scratch) / "mod.json"
-        source.write_text(json.dumps(manifest), encoding="utf-8")
-        payload, descriptor = mod_creator.validate(source)
-    package = mod_creator.archive(payload, descriptor)
-    with destination.open("xb") as output:
-        output.write(package)
-    return descriptor
+    return export_assembly_mod(destination, mod_id, version, {"routes": route, "fog": fog})
 
 
 def main():
