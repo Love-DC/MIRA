@@ -1,5 +1,6 @@
 """Exercise the publisher CLI without trusting or executing its input."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -50,6 +51,15 @@ class WindowsReleaseTests(unittest.TestCase):
         original = manifest.read_bytes()
         self.assertEqual(self.stage().returncode, 1)
         self.assertEqual(manifest.read_bytes(), original)
+
+    def test_one_zip_is_enough_to_see_a_read_only_library_entry(self):
+        result = self.stage()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        browse = self.cli("desktop.app", "--catalog", self.output, "--headless")
+        self.assertEqual(browse.returncode, 0, browse.stderr)
+        self.assertEqual(json.loads(browse.stdout), [dict(app_id=APP, channel=CHANNEL, title=APP,
+                              installable=False, launchable=False)])
+        self.assertFalse((self.output / "metadata").exists())
 
     def test_non_zip_and_directory_only_leave_no_output_or_scratch(self):
         self.source.write_bytes(b"not a zip")

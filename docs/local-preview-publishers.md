@@ -20,13 +20,23 @@ MIRA 官方账号或服务器。
 
 ```sh
 python -m tools.stage_windows_release game.zip my-input --app-id independent-scout --channel preview --sequence 1 --version 0.1.0
+python -m desktop.app --catalog my-input
+```
+
+游戏库会显示 `independent-scout`。这里只是浏览本地目录，不能安装或启动；
+无需签名、TLS、账号或公网。没有桌面时，给第二条命令加 `--headless`，
+会输出同一条目录记录的 JSON，不打开窗口。
+
+第一条命令只复制 ZIP 并生成标准目录和发行清单，不解压、不运行，也不检查
+程序架构或 Authenticode 签名。需要继续验证签名目录时，可以从相同目录生成
+短时有效、独立签名的本地 TUF 预览源：
+
+```sh
 python -m tools.build_preview_feed my-input my-feed
 ```
 
-两个输出目录都必须尚不存在，父目录必须已存在。第一条命令复制原 ZIP，
-生成标准目录和发行清单；不解压、不执行、不检查可执行文件的架构或
-Authenticode 签名。第二条为本地预览签发独立、短时有效的 TUF 元数据。
-两条命令都不上传文件，也不会让制品获得安装许可。
+`my-input` 和 `my-feed` 都必须尚不存在、父目录已存在。这些命令不上传文件，
+也不授予安装许可。
 
 ## 用自己的本地目录重复生成
 
