@@ -72,7 +72,7 @@ def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
             return "请使用下方「Platform Check（仅测试）」面板。安装不会自动启动。"
     if row["app_id"] == "unbroken-frontier":
         return "目前没有通过 MIRA 提供的发行安装包，不可安装或启动。"
-    return "仅展示：此目录条目目前不能通过 MIRA 安装或启动。目录不会检查发行包是否可下载。"
+    return "仅展示：此目录条目在 MIRA 中目前不可安装或启动。目录不会检查发行包是否可下载。"
 
 
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
