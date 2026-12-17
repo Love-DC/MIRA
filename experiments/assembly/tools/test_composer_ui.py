@@ -641,6 +641,62 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(extra.read_bytes(), b"must not remove")
         self.assertFalse(imported.exists())
 
+    def test_imported_work_only_compares_changed_play_effects_in_compact_window(self):
+        from scout_names import write_pair
+        from share_assembly import RECIPE, SUFFIX, pack
+        from zipfile import ZipFile
+
+        bundle, _ = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        root.geometry("620x460")
+        work = self.parent.with_name("friend-source.json")
+        value = {**json.loads(self.original), "terrain": "canal_crossings",
+                 "routes": "external", "fog": "shadow_fog"}
+        write_pair(work, value, ("河风", "砾光"))
+        package = self.parent.with_name(("朋友传来的双闸作品" * 6) + SUFFIX)
+        pack(work, package)
+        before = package.read_bytes()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(package)):
+            ui.open_button.invoke()
+        self.assertNotIn("相对原作", ui.preview.get())
+
+        def select(control, label):
+            control.current(list(control["values"]).index(label))
+            control.event_generate("<<ComboboxSelected>>")
+            root.update()
+
+        select(ui.routes, "grid_astar")
+        self.assertNotIn("相对原作", ui.preview.get())
+        select(ui.routes, "external")
+        select(ui.relay_site, "分站值守")
+        select(ui.fog, NO_FOG)
+        self.assertIn("相对原作：中继 东侧单站→双站各一人；迷雾 遮挡→关闭", ui.preview.get())
+        for widget in (ui.preview_label, ui.save_button, ui.share_button, ui.play_button):
+            x = widget.winfo_rootx() - root.winfo_rootx()
+            y = widget.winfo_rooty() - root.winfo_rooty()
+            self.assertGreaterEqual(min(x, y), 0)
+            self.assertLessEqual(x + widget.winfo_width(), root.winfo_width())
+            self.assertLessEqual(y + widget.winfo_height(), root.winfo_height())
+            self.assertLessEqual(widget.winfo_reqwidth(), widget.winfo_width())
+            self.assertLessEqual(widget.winfo_reqheight(), widget.winfo_height())
+
+        select(ui.terrain, "默认山脊")
+        self.assertIn("地图 双闸水道→默认山脊；中继 东侧单站→无任务", ui.preview.get())
+        select(ui.terrain, "双闸水道")
+        select(ui.relay_site, "东侧中继站")
+        select(ui.fog, "shadow_fog")
+        self.assertNotIn("相对原作", ui.preview.get())
+        select(ui.relay_site, "分站值守")
+        select(ui.fog, NO_FOG)
+        mine = self.parent.with_name("my-copy" + SUFFIX)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(mine)):
+            ui.save_button.invoke()
+        with ZipFile(mine) as archive:
+            self.assertEqual(json.loads(archive.read(RECIPE)),
+                             {**value, "schema": 2, "fog": None, "relay_site": "split_relay"})
+        self.assertEqual(package.read_bytes(), before)
+        self.assertNotIn("相对原作", ui.preview.get())
+
     def test_same_window_switches_save_format_only_after_valid_open_or_new(self):
         from share_assembly import SUFFIX, pack
 

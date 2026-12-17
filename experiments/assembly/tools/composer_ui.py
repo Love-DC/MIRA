@@ -23,8 +23,24 @@ TERRAIN_PLAY_HINTS = {
     "canal_crossings": "两道水道各有一个闸口；把两名侦察员送到金色中继区的不同格。",
 }
 SITE_TITLES = ("东侧中继站", "下游中继站", "分站值守")
+RELAY_EFFECTS = {"east_relay": "东侧单站", "lower_relay": "下游单站", "split_relay": "双站各一人"}
+FOG_EFFECTS = {None: "关闭", "simple_fog": "基础", "shadow_fog": "遮挡"}
 CATALOG = compose.DEMO / "components.json"
 DEFAULT_PARENT = compose.DEMO / "composition.json"
+
+
+def player_changes(original, terrain, fog, relay):
+    def effects(map_id, fog_id, relay_id):
+        return (
+            TERRAIN_TITLES.get(map_id, map_id),
+            RELAY_EFFECTS.get(relay_id, relay_id) if map_id == compose.RELAY_TERRAIN else "无任务",
+            FOG_EFFECTS.get(fog_id, fog_id),
+        )
+
+    before = effects(original["terrain"], original["fog"], original.get("relay_site", "east_relay"))
+    after = effects(terrain, fog, relay)
+    return "；".join(f"{label} {left}→{right}" for label, left, right
+                    in zip(("地图", "中继", "迷雾"), before, after) if left != right)
 
 
 def inspect(parent, catalog=CATALOG):
@@ -206,8 +222,8 @@ class Composer(ttk.Frame):
         self.relay_site.grid(row=7, column=1, sticky="ew", padx=(10, 0))
         for control in (self.terrain, self.routes, self.fog, self.relay_site):
             control.bind("<<ComboboxSelected>>", self._preview)
-        ttk.Label(self, textvariable=self.preview, wraplength=552, justify="left").grid(
-            row=8, columnspan=2, sticky="w", pady=12)
+        self.preview_label = ttk.Label(self, textvariable=self.preview, wraplength=552, justify="left")
+        self.preview_label.grid(row=8, columnspan=2, sticky="w", pady=12)
         actions = ttk.Frame(self)
         actions.grid(row=9, columnspan=2, sticky="ew")
         self.save_button = ttk.Button(actions, text="另存为新组合…", command=self._save)
@@ -424,6 +440,11 @@ class Composer(ttk.Frame):
             split = has_relay and self.relay_site.get() == "分站值守"
             map_hint = ("两道水道各有一个闸口；让每站各留一人。" if split
                         else TERRAIN_PLAY_HINTS.get(self._terrain_id()))
+            changes = ""
+            site = self.relay_site.current()
+            if self.import_origin is not None and (not has_relay or site >= 0):
+                changes = player_changes(value, self._terrain_id(), None if self.fog.get() == NO_FOG else self.fog.get(),
+                                         compose.RELAY_SITES[site] if has_relay else None)
             self.preview.set(
                 f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
                 f"新组合：地图 {self.terrain.get()}、寻路 {self.routes.get()}、迷雾 {self.fog.get()}"
@@ -431,6 +452,7 @@ class Composer(ttk.Frame):
                 + (f"\n任务：{self.relay_site.get()}" if has_relay else "")
                 + ("（每站各一人）" if split else "")
                 + (f"\n姓名：{' / '.join(self.scout_names)}" if self.scout_names else "")
+                + (f"\n相对原作：{changes}" if changes else "")
             )
 
     def _save(self):
