@@ -350,6 +350,37 @@ class ComposerTest(unittest.TestCase):
         self.assertTrue(ui.winfo_viewable())
         return root, ui
 
+    def test_new_creator_explains_active_components_without_inferring_unused_sources(self):
+        root, ui = self.make_window()
+        root.geometry("481x439")
+        ui.new_button.invoke()
+        root.update()
+        self.assertIsNone(ui.parent_path)
+        self.assertIn("Godot AStarGrid2D", ui.preview.get())
+        self.assertIn("不考虑遮挡", ui.preview.get())
+        self.assertNotIn("CC0", ui.preview.get())
+        self.assertNotIn("MIT", ui.preview.get())
+        for control, selected in ((ui.terrain, "双闸水道"), (ui.routes, "external"),
+                                  (ui.fog, "shadow_fog"), (ui.fog, NO_FOG)):
+            control.current(list(control["values"]).index(selected))
+            control.event_generate("<<ComboboxSelected>>")
+            root.update()
+            preview = ui.preview.get()
+            if selected == "双闸水道":
+                self.assertIn("两道水道", preview)
+            elif selected == "external":
+                self.assertIn("四向广度优先（GridSearch · MIT）", preview)
+                self.assertNotIn("Godot AStarGrid2D", preview)
+            elif selected == "shadow_fog":
+                self.assertIn("阻挡物遮住视野（Albert Ford · CC0 1.0）", preview)
+            else:
+                self.assertIn("不加载迷雾组件", preview)
+                self.assertNotIn("CC0", preview)
+        self.assertEqual((ui._draft_selection()["terrain"], ui._draft_selection()["routes"],
+                          ui._draft_selection()["fog"]), ("canal_crossings", "external", None))
+        self.assertIsNone(ui.saved_preview)
+        self.assertEqual(self.parent.read_bytes(), self.original)
+
     def test_real_window_changes_two_choices_and_writes_separate_child(self):
         root, ui = self.make_window()
         self.assertIn("地图 默认山脊", ui.preview.get())
