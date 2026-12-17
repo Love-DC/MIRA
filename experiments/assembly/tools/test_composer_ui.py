@@ -471,8 +471,10 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual((old.read_bytes(), old_sidecar.read_bytes()), original)
 
     def test_share_one_work_open_play_and_remix_without_touching_the_package(self):
+        from hashlib import sha256
         from scout_names import attachment_for
-        from share_assembly import SUFFIX
+        from share_assembly import LINEAGE, SUFFIX
+        from zipfile import ZipFile
 
         bundle, _player = self.make_paired_player()
         author_root, author = self.make_window(paired_root=bundle)
@@ -507,6 +509,9 @@ class ComposerTest(unittest.TestCase):
         self.assertIn("只需分享这一个文件", author.status.get())
         self.assertTrue(package.is_file())
         originals = {p: p.read_bytes() for p in (self.child, attachment_for(self.child), package)}
+        source = sha256(originals[package]).hexdigest()
+        with ZipFile(package) as archive:
+            self.assertNotIn(LINEAGE, archive.namelist())
 
         reader_root, reader = self.make_window(paired_root=bundle)
         reader_root.geometry("620x460")
@@ -531,6 +536,7 @@ class ComposerTest(unittest.TestCase):
             self.assertIn("共享作品", reader.parent_label.get())
             self.assertIn("可直接试玩", reader.status.get())
             self.assertIn("原包不变", reader.status.get())
+            self.assertIn(f"本包指纹：{source[:12]} · 上游自述：未声明", reader.status.get())
             check_visible_workflow()
             self.assertIn("分站值守（每站各一人）", reader.preview.get())
             self.assertIn("河风 / 砾光", reader.preview.get())
@@ -555,6 +561,7 @@ class ComposerTest(unittest.TestCase):
             check_visible_workflow()
             self.assertIn("要分享请点「分享作品…」", reader.status.get())
             self.assertIn("单发 JSON 不含姓名", reader.status.get())
+            self.assertIn("来源只随本次分享的作品包保留", reader.status.get())
             self.assertEqual(json.loads(remix.read_bytes())["fog"], "simple_fog")
             self.assertEqual(json.loads(remix.read_bytes())["relay_site"], "split_relay")
             self.assertEqual(attachment_for(remix).read_bytes(), originals[attachment_for(self.child)])
@@ -572,6 +579,13 @@ class ComposerTest(unittest.TestCase):
             recipient.open_button.invoke()
         self.assertEqual(recipient.scout_names, ())
         self.assertNotIn("河风", recipient.preview.get())
+        self.assertIsNone(recipient.import_origin)
+        reexported_raw = self.child.with_name("reopened bare recipe" + SUFFIX)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(reexported_raw)):
+            recipient.share_button.invoke()
+        with ZipFile(reexported_raw) as archive:
+            self.assertNotIn(LINEAGE, archive.namelist())
+
         bundle_to_c = c_folder / ("named work" + SUFFIX)
         with patch("tkinter.filedialog.asksaveasfilename", return_value=str(bundle_to_c)):
             reader.share_button.invoke()
@@ -579,6 +593,13 @@ class ComposerTest(unittest.TestCase):
         with patch("tkinter.filedialog.askopenfilename", return_value=str(bundle_to_c)):
             recipient.open_button.invoke()
         self.assertEqual(recipient.scout_names, ("河风", "砾光"))
+        received = sha256(bundle_to_c.read_bytes()).hexdigest()
+        self.assertNotEqual(source, received)
+        with ZipFile(bundle_to_c) as archive:
+            self.assertEqual(json.loads(archive.read(LINEAGE)), {"upstream_sha256": source})
+        self.assertIn(f"本包指纹：{received[:12]} · 上游自述：{source[:12]}", recipient.status.get())
+        self.assertEqual(recipient.import_origin.fingerprint, received)
+        self.assertEqual(recipient.import_origin.declared_upstream, source)
         self.assertIn("分站值守（每站各一人）", recipient.preview.get())
         self.assertIn("河风 / 砾光", recipient.preview.get())
         self.assertEqual(raw.read_bytes(), remix.read_bytes())

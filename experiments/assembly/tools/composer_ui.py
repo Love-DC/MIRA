@@ -160,6 +160,8 @@ class Composer(ttk.Frame):
         self.preview_configured = self.godot is not None or self.paired_root is not None
         self.saved_preview = None
         self.saved_names = ()
+        self.saved_upstream = None
+        self.import_origin = None
         self.scout_names = ()
         self.preview_process = None
         self._preview_import_path = None
@@ -242,6 +244,7 @@ class Composer(ttk.Frame):
             self.origin_label.configure(wraplength=width)
 
     def _new(self):
+        self.import_origin = None
         self._clear_play_selection()
         try:
             selection = inspect_selection(compose.new_selection())
@@ -273,11 +276,13 @@ class Composer(ttk.Frame):
             self._load(path, opened=True)
 
     def _open_package(self, package):
+        self.import_origin = None
         self._clear_play_selection()
         folder = None
         try:
             folder = Path(tempfile.mkdtemp(prefix="mira-assembly-work-")).resolve()
-            selection = share_assembly.unpack(package, folder / "work")
+            receipt = share_assembly.open_work(package, folder / "work")
+            selection = receipt.composition
             owned = {selection: selection.lstat()}
             names = scout_names.attachment_for(selection)
             if names.is_file():
@@ -291,7 +296,7 @@ class Composer(ttk.Frame):
                     pass  # Never recursively remove files that were not ours to publish.
             self.status.set(f"未打开作品包：{exc}")
             return
-        if not self._load(selection, opened=True, package_name=package.name):
+        if not self._load(selection, opened=True, package_name=package.name, receipt=receipt):
             self._discard_import(selection)
 
     def _discard_import(self, selection):
@@ -321,7 +326,8 @@ class Composer(ttk.Frame):
                 if selection != active:
                     self._discard_import(selection)
 
-    def _load(self, path, *, opened=False, package_name=None):
+    def _load(self, path, *, opened=False, package_name=None, receipt=None):
+        self.import_origin = None
         if opened:
             self._clear_play_selection()
         try:
@@ -333,10 +339,14 @@ class Composer(ttk.Frame):
         title = f"共享作品 · {package_name}" if package_name else f"{'已有组合' if opened else '默认模板'} · {path.name}"
         self._show_selection(selection, path, title, names=names)
         if opened:
-            self._remember_saved(path, self.parent_value, names)
-            if package_name:
-                self.status.set("共享作品已打开，可直接试玩。想改就另存自己的副本，原包不变。"
-                                if self.preview_configured else "共享作品已打开。想改就另存自己的副本，原包不变。")
+            self._remember_saved(path, self.parent_value, names,
+                                 upstream=receipt.declared_upstream if receipt else None)
+            self.import_origin = receipt
+            if receipt:
+                title = "共享作品已打开，可直接试玩。" if self.preview_configured else "共享作品已打开。"
+                declared = receipt.declared_upstream[:12] if receipt.declared_upstream else "未声明"
+                self.status.set(title + "改动请另存，原包不变。"
+                                f"\n本包指纹：{receipt.fingerprint[:12]} · 上游自述：{declared}")
             elif self.preview_configured:
                 self.status.set("姓名附件无效，试玩将忽略它；原件未改。"
                                 if invalid_names else "原件已打开，可直接试玩。想改就另存自己的副本。")
@@ -374,9 +384,10 @@ class Composer(ttk.Frame):
         self.status.set("姓名只改显示。请先保存新组合。"
                         if self.parent_path is None else "姓名只改显示。请另存自己的副本，原件不变。")
 
-    def _remember_saved(self, path, selection, names):
+    def _remember_saved(self, path, selection, names, *, upstream=None):
         self.saved_preview = (path, selection)
         self.saved_names = names
+        self.saved_upstream = upstream
         self.share_button.state(["!disabled"])
         if self.preview_configured:
             self.play_button.state(["!disabled"])
@@ -384,6 +395,7 @@ class Composer(ttk.Frame):
     def _clear_play_selection(self):
         self.saved_preview = None
         self.saved_names = ()
+        self.saved_upstream = None
         self.play_button.state(["disabled"])
         self.share_button.state(["disabled"])
 
@@ -466,8 +478,11 @@ class Composer(ttk.Frame):
             action = "可试玩；要分享请点「分享作品…」。" if self.preview_configured else "要分享请点「分享作品…」。"
             if self.scout_names:
                 action += "单发 JSON 不含姓名。"
+            upstream = self.import_origin.fingerprint if self.import_origin else None
+            if upstream:
+                action += "来源只随本次分享的作品包保留。"
             self.status.set(f"{message}：{destination.name}。{action}")
-            self._remember_saved(destination, next_value, self.scout_names)
+            self._remember_saved(destination, next_value, self.scout_names, upstream=upstream)
 
     def _share(self):
         if self.saved_preview is None:
@@ -482,7 +497,8 @@ class Composer(ttk.Frame):
             return
         try:
             package = share_assembly.pack(path, Path(destination).absolute(),
-                                          expected=(expected, self.saved_names))
+                                          expected=(expected, self.saved_names),
+                                          direct_upstream=self.saved_upstream)
         except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
             self.status.set(f"未生成作品包：{exc}")
         else:

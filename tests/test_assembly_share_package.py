@@ -101,6 +101,27 @@ class AssemblySharePackageTest(unittest.TestCase):
                     share_assembly.unpack(self.package, self.dest)
                 self.assertFalse(self.dest.exists())
 
+    def test_only_bounded_digest_is_accepted_as_optional_lineage(self):
+        self.recipe.write_text(json.dumps(self.default), encoding="utf-8")
+        valid = b'{"upstream_sha256":"' + b"1" * 64 + b'"}'
+        for invalid in (
+            b"[]", b"123", b'{"upstream_sha256":1}', b'{"upstream_sha256":"file:///path"}',
+            b'{"upstream_sha256":"' + b"A" * 64 + b'"}', valid.replace(b"}", b',"path":"private"}'),
+            b'{"upstream_sha256":"' + b"1" * 64 + b'","upstream_sha256":"duplicate"}',
+            b" " * 129,
+        ):
+            with self.subTest(invalid=invalid):
+                self.package.write_bytes(share_assembly._archive({
+                    share_assembly.RECIPE: self.recipe.read_bytes(),
+                    share_assembly.LINEAGE: invalid,
+                }))
+                with self.assertRaises(ValueError):
+                    share_assembly.unpack(self.package, self.dest)
+                self.assertFalse(self.dest.exists())
+        with self.assertRaises(ValueError):
+            share_assembly.pack(self.recipe, self.package.with_name("invalid.mira-assembly.zip"),
+                                direct_upstream="private/path")
+
     def test_invalid_data_cannot_be_packed_or_imported(self):
         for invalid in (
             {**self.default, "script": "res://unknown.gd"},
