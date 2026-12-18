@@ -724,6 +724,80 @@ class ModImportUITests(unittest.TestCase):
                 root.update()
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_reopens_only_the_current_received_preset_without_a_new_picker(self):
+        import tkinter as tk
+
+        parent, library, folder, pins = self._received_pair()
+        received, saved = folder / "preset.json", parent / "保留的交接预设.json"
+        original = received.read_bytes()
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        choose_handoff = view.nametowidget("library.review_handoff")
+        reopen = view.nametowidget("library.reopen_received_preset")
+        self.assertFalse(reopen.winfo_viewable())
+
+        def current():
+            return next((w for w in view.winfo_children() if isinstance(w, tk.Toplevel)), None)
+
+        with (patch("tkinter.filedialog.askdirectory", return_value=str(folder)),
+              patch("tkinter.messagebox.askyesno", return_value=True) as confirm,
+              patch("tkinter.filedialog.askopenfilename") as ordinary_picker,
+              patch("tkinter.filedialog.asksaveasfilename", return_value=str(saved)),
+              patch("tkinter.messagebox.showerror") as error,
+              patch("subprocess.Popen") as launch):
+            choose_handoff.invoke()
+            root.update()
+            self.assertFalse(reopen.winfo_viewable())  # Merely inspecting is not a successful receipt.
+            incoming = current()
+            incoming.nametowidget("handoff_preview.import_matches").invoke()
+            incoming.nametowidget("handoff_preview.close_handoff").invoke()
+            root.update()
+            self.assertTrue(reopen.winfo_viewable())
+            self.assertIsNone(current())
+            reopen.invoke()
+            root.update()
+            preview = current()
+            self.assertIn(pins["studio.loom"]["sha256"],
+                          preview.nametowidget("preset_preview.result").get("1.0", "end"))
+            ordinary_picker.assert_not_called()
+            preview.destroy()
+
+            choose_handoff.invoke()
+            root.update()
+            self.assertFalse(reopen.winfo_viewable())  # A newly chosen receipt no longer points to the old target.
+            current().nametowidget("handoff_preview.save_received_preset").invoke()
+            root.update()
+            self.assertEqual(saved.read_bytes(), original)
+            current().destroy()
+            received.write_bytes(original + b"\n")
+            reopen.invoke()  # Only the saved copy is now the target of the explicit action.
+            root.update()
+            self.assertIsNotNone(current())
+            error.assert_not_called()
+            current().destroy()
+
+            saved.write_bytes(original + b"\n")
+            reopen.invoke()
+            error.assert_called_once()
+            self.assertIn("重新核对", error.call_args.args[1])
+            self.assertIsNone(current())
+            self.assertFalse(reopen.winfo_viewable())
+            ordinary_picker.assert_not_called()
+            ordinary_picker.return_value = str(saved)
+            view.nametowidget("library.actions.open_preset").invoke()
+            root.update()
+            self.assertEqual(ordinary_picker.call_count, 1)
+            self.assertIsNotNone(current())
+            self.assertEqual(confirm.call_count, 1)
+            launch.assert_not_called()
+        self.assertEqual({item.name for item in library.iterdir()}, {
+            pin["sha256"] + ".json" for pin in pins.values()
+        })
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_handoff_save_requires_the_same_reviewed_preset_bytes(self):
         import tkinter as tk
 
