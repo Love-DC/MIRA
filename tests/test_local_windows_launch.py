@@ -849,6 +849,60 @@ class LocalWindowsLaunchTest(TestCase):
                 finally:
                     root.destroy()
 
+    def test_approved_windows_small_window_exposes_full_lifecycle_buttons(self):
+        import tkinter as tk
+
+        gc.collect()
+        config, records = self.approved_rollback_state()
+        with TemporaryDirectory(dir=self.store.home) as scratch:
+            self.store._commit(records[2], records[1], 2, Path(scratch))
+        host = replace(config, sequence=2, install_sequence=3, open_updater=nullcontext)
+        real_tk = tk.Tk
+        for scale in (4 / 3, 2.0):
+            with self.subTest(tk_scaling=scale):
+                def scaled_tk():
+                    root = real_tk()
+                    root.tk.call("tk", "scaling", scale)
+                    return root
+
+                try:
+                    with patch("tkinter.Tk", side_effect=scaled_tk):
+                        root, _, _, actions = make_window([self.row], local_windows_test_launch=host)
+                except tk.TclError:
+                    if os.environ.get("MIRA_TEST_TK") == "1":
+                        raise
+                    self.skipTest("requires a desktop Tk display")
+                try:
+                    root.geometry("545x400")
+                    root.update()
+                    footer = actions[0].master
+                    controls = actions + [
+                        footer.nametowidget("rollback_approved_test"),
+                        footer.nametowidget("uninstall_approved_test"),
+                    ]
+                    self.assertEqual([c.cget("text") for c in controls],
+                                     ["更新已批准版本", "启动已批准测试版", "回退已批准版本", "卸载测试版"])
+                    bounds = (root.winfo_rootx(), root.winfo_rooty(), root.winfo_width(), root.winfo_height())
+                    observations = []
+                    for ctrl in controls:
+                        x = ctrl.winfo_rootx() - bounds[0]
+                        y = ctrl.winfo_rooty() - bounds[1]
+                        observations.append((ctrl.winfo_name(), x, y, ctrl.winfo_width(),
+                                             ctrl.winfo_height(), ctrl.winfo_reqwidth()))
+                        self.assertTrue(ctrl.winfo_viewable())
+                        self.assertTrue(ctrl.instate(["!disabled"]))
+                    print(f"MIRA_APPROVED_LAYOUT scaling={scale:.2f} window={bounds[2:]} controls={observations}")
+                    for name, x, y, width, height, requested in observations:
+                        with self.subTest(control=name):
+                            self.assertGreaterEqual(width, requested)
+                            self.assertGreaterEqual(x, 0)
+                            self.assertGreaterEqual(y, 0)
+                            self.assertLessEqual(x + width, bounds[2])
+                            self.assertLessEqual(y + height, bounds[3])
+                    self.assertEqual(self.store.state()["current"], records[2])
+                finally:
+                    root.destroy()
+
     def test_existing_window_button_verifies_installed_files_without_launching_or_repairing(self):
         import tkinter as tk
 
