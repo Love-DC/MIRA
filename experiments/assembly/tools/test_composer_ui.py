@@ -1465,6 +1465,56 @@ class ComposerTest(unittest.TestCase):
         self.assertFalse(self.child.exists())
         self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
 
+    def test_creator_leaves_a_verified_all_disabled_preset_inactive(self):
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+
+        library = self.parent.parent / "local disabled mods"
+        library.mkdir(mode=0o700)
+        package = self.parent.with_name("route-mod.zip")
+        export_assembly_mod(package, "maker.disabled", 2, {"routes": "external", "fog": None})
+        pin = import_assembly_mod(package, library)
+        received = self.parent.with_name("朋友的预设.json")
+        received.write_text(json.dumps({"schema": 1, "pins": {
+            pin.mod_id: {"version": pin.version, "sha256": pin.sha256, "enabled": False},
+        }}), encoding="utf-8")
+
+        root, ui = self.make_window(godot=self.engine, mod_library=library)
+        root.update()
+        start = ui._draft_selection()
+        previous = ui.saved_preview
+        before = {file: file.read_bytes() for file in (received, package, *library.iterdir())}
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(received)),
+              patch("tkinter.messagebox.askokcancel") as confirm,
+              patch("tkinter.messagebox.askyesno", return_value=False) as offer_missing,
+              patch("composer_ui.subprocess.Popen") as player):
+            ui.preset_trial_button.invoke()
+            self.assertIn("全部停用", ui.status.get())
+            self.assertIn("当前草稿未改、未保存，也未启动试玩", ui.status.get())
+            self.assertNotIn("另导出", ui.status.get())
+            self.assertNotIn(str(received), ui.status.get())
+            self.assertEqual(ui._draft_selection(), start)
+            self.assertEqual(ui.saved_preview, previous)
+            self.assertIsNone(ui.mod_trial)
+            confirm.assert_not_called()
+            offer_missing.assert_not_called()
+            player.assert_not_called()
+
+            record = library / (pin.sha256 + ".json")
+            record.unlink()  # Remove only the isolated fixture to test that validation runs first.
+            ui.preset_trial_button.invoke()
+            self.assertIn("缺少 1 个精确 MOD", ui.status.get())
+            self.assertNotIn("全部停用", ui.status.get())
+            offer_missing.assert_called_once()
+            confirm.assert_not_called()
+            player.assert_not_called()
+            self.assertEqual(ui._draft_selection(), start)
+            record.write_bytes(before[record])
+
+        self.assertTrue(ui.preset_trial_button.instate(["!disabled"]))
+        self.assertEqual({file: file.read_bytes() for file in before}, before)
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertFalse(self.child.exists())
+
     def test_creator_explains_an_exact_but_incompatible_two_selection_preset(self):
         from assembly_mod_profile import export_assembly_mod, import_assembly_mod
 

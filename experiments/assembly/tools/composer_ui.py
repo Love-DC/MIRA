@@ -1111,7 +1111,9 @@ class Composer(ttk.Frame):
                 self.status.set(f"未试用本地预设：{exc}。")
             return
         except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
-            if adapter is not None and isinstance(exc, adapter.AssemblyPresetScopeError):
+            if adapter is not None and isinstance(exc, adapter.AssemblyPresetInactiveError):
+                self.status.set("这份预设的 MOD 全部停用。保持这些停用状态，当前草稿未改、未保存，也未启动试玩。")
+            elif adapter is not None and isinstance(exc, adapter.AssemblyPresetScopeError):
                 self.status.set(f"本地 MOD 已齐，但这份预设不能用于组装实验：{exc}。"
                                 "请在 MOD 库另导出一份只选一套组装选项及其依赖的预设。当前草稿未改。")
             else:
