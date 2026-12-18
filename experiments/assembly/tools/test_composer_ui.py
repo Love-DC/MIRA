@@ -472,6 +472,33 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
         self.assertIsNone(dialog.call_args.kwargs["initialdir"])
 
+    def test_edited_standalone_copy_keeps_its_last_output_directory_until_switch(self):
+        root, ui = self.make_window(godot=self.engine)
+        output_folder = self.parent.parent / "my versions"
+        output_folder.mkdir()
+        first = output_folder / "my-first.json"
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(first)):
+            ui.save_button.invoke()
+        self.assertTrue(first.is_file())
+        before = first.read_bytes()
+        original_fog = ui.fog.get()
+        ui.fog.set(next(value for value in ui.fog["values"] if value != original_fog))
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertTrue(ui.share_button.instate(["disabled"]))
+        with patch("tkinter.filedialog.asksaveasfilename", return_value="") as dialog:
+            ui.save_button.invoke()
+        self.assertEqual(dialog.call_args.kwargs["initialdir"], str(output_folder))
+        self.assertEqual(first.read_bytes(), before)
+        self.assertEqual(list(output_folder.iterdir()), [first])
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)),
+              patch("tkinter.messagebox.askokcancel", return_value=True)):
+            ui.open_button.invoke()
+        with patch("tkinter.filedialog.asksaveasfilename", return_value="") as dialog:
+            ui.save_button.invoke()
+        self.assertEqual(dialog.call_args.kwargs["initialdir"], str(self.parent.parent))
+
     def test_received_work_can_play_and_share_again_after_reverting_draft_choices(self):
         from share_assembly import SUFFIX, pack
 
