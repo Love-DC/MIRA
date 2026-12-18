@@ -7,11 +7,12 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import time
+from unittest.mock import patch
 
 from creator_mod_library_smoke import enter_exact_folder
 from creator_visible_smoke import (
-    button_offset, click, fill_save_dialog, foreground, process_path, space, user, wait_for, window,
+    button_offset, click, fill_save_dialog, foreground, process_path, space, tab_hops, tab_through,
+    user, wait_for, window,
 )
 
 
@@ -139,8 +140,14 @@ def main():
         layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
         chooser = layout.nametowidget("local_mod_actions.choose_local_library")
         choose_offset = button_offset(root, chooser)
-        layout.status.set("已选本地 MOD 库：library。仅本次会话使用，不会启用 MOD。")
-        preset_offset = button_offset(root, layout.preset_trial_button)
+        # Only derive the same-build Tk tab order in this source calibration.
+        # The actual installed process still chooses the folder with a native dialog.
+        with patch("composer_ui.filedialog.askdirectory", return_value=str(library)):
+            layout._choose_mod_library()
+        root.update()
+        if layout.mod_library != library or layout.preset_trial_button.instate(["disabled"]):
+            raise RuntimeError("Source layout could not bind the fixture library")
+        preset_hops = tab_hops(chooser, layout.preset_trial_button)
         layout.status.set("已应用到草稿，尚未保存或启用 MOD。" + layout._mod_draft_preview_hint())
         draft_offset = button_offset(root, layout.draft_play_button)
     finally:
@@ -168,12 +175,12 @@ def main():
         foreground(app, "Creator after choosing vault")
         expected_status = "已选本地 MOD 库：library。仅本次会话使用，不会启用 MOD。"
         diagnostic("before_click", inspect_native_creator(app, expected_status))
-        click(app, preset_offset, "open the local MOD preset")
-        # A pointer first click can transfer focus without activation in Tk.
-        # Only press Space while Creator remains foreground and no dialog exists.
-        time.sleep(0.3)
-        if not owned(preset_title) and user.GetForegroundWindow() == app:
-            space()
+        # Native folder selection restores focus to the chooser. Traverse the
+        # actual window with desktop keys, as in the installed local ZIP proof.
+        tab_through(app, preset_hops)
+        diagnostic("keyboard_target", inspect_native_creator(app, expected_status))
+        foreground(app, "Creator remains foreground before opening preset")
+        space()
         try:
             dialog = wait_for(lambda: owned(preset_title), "native preset file picker")
         except RuntimeError:
