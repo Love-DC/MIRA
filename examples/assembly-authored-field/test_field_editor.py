@@ -1,3 +1,4 @@
+from hashlib import sha256
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -59,6 +60,40 @@ class FieldEditorTest(unittest.TestCase):
         self.assertEqual(tool.field.bytes(), repaired)
         self.assertIsNone(tool.saved)
         print("MIRA_AUTHORED_CONNECTIVITY sealed=1 opened=1 overlay_only=1", flush=True)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_copy_shares_only_the_saved_map_digest_and_fixed_component_choices(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        self.assertTrue(tool.copy_play_button.winfo_viewable())
+        self.assertEqual(str(tool.copy_play_button.cget("state")), "disabled")
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        saved = folder / "private-name.txt"
+        with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(saved)):
+            tool.save_button.invoke()
+        digest = sha256(read_board(saved)).hexdigest()
+        tool.copy_play_button.invoke()
+        self.assertEqual(root.clipboard_get(),
+                         f"--expect-sha256 {digest} --routes grid_astar --fog simple_fog")
+        tool.routes.set("external")
+        tool.fog.set("none")
+        tool.copy_play_button.invoke()
+        copied = root.clipboard_get()
+        self.assertEqual(copied, f"--expect-sha256 {digest} --routes external --fog none")
+        self.assertNotIn(saved.name, copied)
+        changed = saved.read_bytes().replace(b".", b"#", 1)
+        saved.write_bytes(changed)
+        tool.copy_play_button.invoke()
+        self.assertEqual(root.clipboard_get(), copied)
+        self.assertIn("无法读取同一份", tool.player_status.get())
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(folder / "Godot.exe")), \
+             patch.object(editor.subprocess, "Popen") as launch:
+            tool.play_button.invoke()
+            launch.assert_not_called()
+        self.assertEqual(saved.read_bytes(), changed)
+        print("MIRA_AUTHORED_COPY_PLAY digest=1 choices=1 no_path=1 stale_refused=1", flush=True)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_actual_failed_player_exit_exposes_a_safe_retry(self):
@@ -134,6 +169,7 @@ class FieldEditorTest(unittest.TestCase):
                 tool.play_button.invoke()
             launch.assert_called_once()
             argv = launch.call_args.args[0]
-            self.assertEqual(argv[-5:], [str(saved), "--routes", "external", "--fog", "none"])
+            self.assertEqual(argv[-7:], [str(saved), "--expect-sha256", sha256(exported).hexdigest(),
+                                         "--routes", "external", "--fog", "none"])
             self.assertFalse(launch.call_args.kwargs["shell"])
         print("MIRA_AUTHORED_EDITOR painted=1 saved=1 no_overwrite=1 play_explicit=1")
