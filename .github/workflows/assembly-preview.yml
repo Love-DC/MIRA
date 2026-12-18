@@ -75,6 +75,19 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://cancel_marquee_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Scout selection drag cancellation failed.' }
+      - name: Verify F11 on the actual Windows Player window
+        shell: pwsh
+        timeout-minutes: 2
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          $work = Join-Path $env:RUNNER_TEMP "mira-fullscreen-$([guid]::NewGuid())"
+          New-Item -ItemType Directory $work | Out-Null
+          $env:APPDATA = $work
+          & $env:GODOT --path $project --audio-driver Dummy --script res://player_window_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'F11 did not preserve the expected Windows mode and checkpoint.' }
       - name: Check visible Player recovery for a rejected composition
         shell: pwsh
         env:
