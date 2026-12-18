@@ -2266,6 +2266,61 @@ class ComposerTest(unittest.TestCase):
         self.assertNotIn("相对原作", recipient.preview.get())
         self.assertFalse(recipient.copy_changes_button.winfo_ismapped())
 
+    def test_compares_saved_remix_against_only_an_exact_local_parent_without_editing(self):
+        from hashlib import sha256
+        from share_assembly import SUFFIX, pack
+
+        original = self.parent.with_name("original" + SUFFIX)
+        remix = self.parent.with_name("received" + SUFFIX)
+        revised_recipe = self.parent.with_name("revised.json")
+        baseline = json.loads(self.original)
+        baseline["routes"] = "grid_astar"
+        revised = {**baseline, "routes": "external"}
+        self.parent.write_text(json.dumps(baseline), encoding="utf-8")
+        revised_recipe.write_text(json.dumps(revised), encoding="utf-8")
+        pack(self.parent, original)
+        pack(revised_recipe, remix, direct_upstream=sha256(original.read_bytes()).hexdigest())
+        files = {path: path.read_bytes() for path in (original, remix, self.parent, revised_recipe)}
+        bundle, _ = self.make_paired_player()
+        root, recipient = self.make_window(paired_root=bundle)
+        root.geometry("680x640")
+        button = recipient.compare_parent_button
+
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(original)):
+            recipient.open_button.invoke()
+        root.update()
+        self.assertFalse(button.winfo_ismapped())
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(remix)):
+            recipient.open_button.invoke()
+        root.update()
+        self.assertTrue(button.winfo_ismapped())
+        recipient.routes.set("grid_astar")
+        recipient.routes.event_generate("<<ComboboxSelected>>")
+        root.update()
+        before = (recipient._draft_state(), recipient.parent_value.copy(), recipient.saved_preview,
+                  recipient.import_origin, recipient.active_package, dict(recipient._imports), recipient.status.get())
+        with patch("tkinter.filedialog.askopenfilename", side_effect=["", str(remix), str(original)]), \
+             patch("tkinter.messagebox.showwarning") as refuse, \
+             patch("tkinter.messagebox.showinfo") as summary, \
+             patch("composer_ui.subprocess.Popen") as launch:
+            button.invoke()
+            refuse.assert_not_called()
+            summary.assert_not_called()
+            button.invoke()
+            refuse.assert_called_once()
+            self.assertIn("SHA-256 不匹配", refuse.call_args.args[1])
+            summary.assert_not_called()
+            button.invoke()
+            summary.assert_called_once()
+            self.assertIn("寻路 原生 A*→GridSearch", summary.call_args.args[1])
+            self.assertIn("不含当前草稿改动", summary.call_args.args[1])
+            self.assertIn("不证明作者身份或签名", summary.call_args.args[1])
+            launch.assert_not_called()
+        self.assertEqual((recipient._draft_state(), recipient.parent_value, recipient.saved_preview,
+                          recipient.import_origin, recipient.active_package, recipient._imports,
+                          recipient.status.get()), before)
+        self.assertEqual({path: path.read_bytes() for path in files}, files)
+
     def test_same_window_switches_save_format_only_after_valid_open_or_new(self):
         from share_assembly import SUFFIX, pack
 

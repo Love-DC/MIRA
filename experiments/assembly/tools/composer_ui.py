@@ -581,6 +581,9 @@ class Composer(ttk.Frame):
         self.copy_changes_button = ttk.Button(
             body, name="copy_work_changes", text="复制草稿改动摘要", command=self._copy_work_changes,
         )
+        self.compare_parent_button = ttk.Button(
+            body, name="compare_work_parent", text="与本地上游作品比较…", command=self._compare_local_parent,
+        )
         detail_labels = (self.origin_label, self.status_label, self.preview_label, help_label)
 
         def wrap_text(event):
@@ -607,13 +610,16 @@ class Composer(ttk.Frame):
             canvas.yview_scroll(direction, "pages")
             return "break"
 
-        for row, label in zip((0, 1, 2, 5), detail_labels):
+        for row, label in zip((0, 1, 2, 6), detail_labels):
             label.grid(row=row, column=0, sticky="ew", pady=(0, 3 if row < 3 else 0))
         self.copy_lineage_button.grid(row=3, column=0, sticky="w", pady=(0, 4))
         self.copy_lineage_button.grid_remove()
         self.copy_changes_button.grid(row=4, column=0, sticky="w", pady=(0, 4))
         self.copy_changes_button.grid_remove()
-        for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button, *detail_labels):
+        self.compare_parent_button.grid(row=5, column=0, sticky="w", pady=(0, 4))
+        self.compare_parent_button.grid_remove()
+        for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button,
+                       self.compare_parent_button, *detail_labels):
             widget.bind("<MouseWheel>", wheel)
             widget.bind("<Button-4>", wheel)
             widget.bind("<Button-5>", wheel)
@@ -639,6 +645,7 @@ class Composer(ttk.Frame):
             self.active_package = self.import_origin = None
             self.copy_lineage_button.grid_remove()
             self.copy_changes_button.grid_remove()
+            self.compare_parent_button.grid_remove()
             self.parent_label.set("未创建组合")
             self.save_button.state(["disabled"])
             self.status.set(f"无法新建组合：{exc}")
@@ -739,6 +746,8 @@ class Composer(ttk.Frame):
                 # The source belongs to the opened work, not to the latest action message.
                 self.parent_label.set(title + "\n" + self._receipt_hint())
                 self.copy_lineage_button.grid()
+                if receipt.declared_upstream:
+                    self.compare_parent_button.grid()
                 self.save_button.configure(text="另存作品包…")
                 title = "共享作品已打开，可直接试玩。" if self.preview_configured else "共享作品已打开。"
                 self.status.set(title + "改动请另存，原包不变。")
@@ -772,6 +781,38 @@ class Composer(ttk.Frame):
         else:
             self.status.set("已复制已打开作品的完整指纹。上游如有列出，是作品包的自述，不是签名。")
 
+    def _compare_local_parent(self):
+        receipt, saved = self.import_origin, self.parent_value
+        if receipt is None or not receipt.declared_upstream or saved is None:
+            return
+        selected = filedialog.askopenfilename(
+            parent=self, title="选择与声明指纹匹配的本地上游作品包",
+            filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
+        )
+        if not selected or self.import_origin is not receipt or self.parent_value is not saved:
+            return
+        try:
+            parent = share_assembly.read_matching_work(selected, fingerprint=receipt.declared_upstream)
+        except share_assembly.WorkFingerprintMismatch:
+            messagebox.showwarning("未比较作品", "所选文件与声明的上游 SHA-256 不匹配。当前作品和草稿未改动。",
+                                   parent=self)
+            return
+        except share_assembly.LocalWorkPathError as error:
+            messagebox.showwarning("未比较作品", f"{error}。当前作品和草稿未改动。", parent=self)
+            return
+        except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError):
+            messagebox.showwarning("未比较作品", "请选择可读取、受支持的本地 MIRA 作品包。当前作品和草稿未改动。",
+                                   parent=self)
+            return
+        effects = player_changes(parent, saved["terrain"], saved["fog"], saved.get("relay_site", "east_relay"))
+        changes = "\n".join(part for part in (route_player_change(parent["routes"], saved["routes"]), effects) if part)
+        messagebox.showinfo(
+            "已打开作品与声明的上游比较",
+            f"{changes or '所显示的玩法设置没有变化。'}\n\n"
+            "比较的是已打开的作品，不含当前草稿改动。指纹匹配不证明作者身份或签名。",
+            parent=self,
+        )
+
     def _relative_work_changes(self):
         if self.import_origin is None or self.parent_value is None:
             return ""
@@ -803,6 +844,7 @@ class Composer(ttk.Frame):
         self._forget_mod_export()
         self.active_package = self.import_origin = None
         self.copy_lineage_button.grid_remove()
+        self.compare_parent_button.grid_remove()
         self._last_saved_recipe = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value

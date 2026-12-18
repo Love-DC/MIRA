@@ -147,9 +147,7 @@ def copy_work(package, destination, *, fingerprint):
     return destination
 
 
-def open_work(package, destination):
-    """Read one package and bind its fingerprint to the exact validated bytes."""
-    raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
+def _decode_work(raw):
     members = {}
     with ZipFile(io.BytesIO(raw)) as archive:
         entries = archive.infolist()
@@ -167,13 +165,55 @@ def open_work(package, destination):
                 raise ValueError("Assembly package size mismatch")
     if RECIPE not in members or raw != _archive(members):
         raise ValueError("not a canonical Assembly work package")
-    _validate(members)
+    recipe, _ = _validate(members)
     declared_upstream = None
     if LINEAGE in members:
         record = _json(members.pop(LINEAGE))
         if not isinstance(record, dict) or set(record) != {"upstream_sha256"}:
             raise ValueError("lineage must contain only upstream_sha256")
         declared_upstream = _fingerprint(record["upstream_sha256"])
+    return members, recipe, declared_upstream
+
+
+class WorkFingerprintMismatch(ValueError):
+    """The selected local archive is not the declared upstream bytes."""
+
+
+class LocalWorkPathError(ValueError):
+    """The selected path is not a supported local, non-redirected path."""
+
+
+def read_matching_work(package, *, fingerprint):
+    """Validate an exact local work archive in memory without extracting it."""
+    package = _package_path(package)
+    if not package.is_absolute() or package.as_posix().startswith("//") or ".." in package.parts:
+        raise LocalWorkPathError("请选择本地磁盘上的完整作品包路径")
+    if os.name == "nt":
+        from ctypes import WinDLL, c_uint, c_wchar_p
+
+        drive_type = WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        drive_type.argtypes = (c_wchar_p,)
+        drive_type.restype = c_uint
+        if drive_type(package.anchor) not in (2, 3, 5, 6):
+            raise LocalWorkPathError("请选择实际的本地磁盘，不使用网络或未识别的驱动器")
+    # Compare file properties, not Windows path spellings: a short/long-name
+    # spelling may resolve differently even when no links are traversed.
+    for ancestor in reversed(package.parents):
+        attrs = ancestor.lstat()
+        if (not stat.S_ISDIR(attrs.st_mode)
+                or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise LocalWorkPathError("请选择不经链接或重定向的本地作品包")
+    raw = _read_regular(package, PACKAGE_LIMIT)
+    if sha256(raw).hexdigest() != _fingerprint(fingerprint):
+        raise WorkFingerprintMismatch("所选文件与声明的上游指纹不一致")
+    _, recipe, _ = _decode_work(raw)
+    return recipe
+
+
+def open_work(package, destination):
+    """Read one package and bind its fingerprint to the exact validated bytes."""
+    raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
+    members, _, declared_upstream = _decode_work(raw)
     destination = Path(destination)
     destination.mkdir()
     try:
