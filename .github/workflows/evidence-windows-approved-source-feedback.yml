@@ -1,0 +1,30 @@
+name: Exact Windows approved source failure evidence
+on:
+  push:
+    branches: ['evidence/windows-approved-source-feedback-b081fc8']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b081fc8547216f04abb761ec56200ba2fb438057
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-release.txt
+      - name: Check HTTPS closed errors and real Windows feedback
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne 'b081fc8547216f04abb761ec56200ba2fb438057') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_https_transport.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_local_windows_launch.py -k distinguishes_unreachable_approved_source -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_local_windows_launch.py -k failed_update_verifies_original -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
