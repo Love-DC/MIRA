@@ -63,7 +63,7 @@ class _WindowsRecord:
 
     def remove(self, handle):
         # FileDispositionInfo affects the vetted open object, not a re-resolved path.
-        delete = W.BOOL(True)
+        delete = ctypes.c_ubyte(1)  # FILE_DISPOSITION_INFO uses a one-byte BOOLEAN
         if not self.kernel.SetFileInformationByHandle(handle, 4, ctypes.byref(delete), ctypes.sizeof(delete)):
             raise ctypes.WinError(ctypes.get_last_error())
 
