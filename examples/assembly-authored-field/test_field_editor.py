@@ -44,6 +44,62 @@ class FieldEditorTest(unittest.TestCase):
                 read_play_args(supplied)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_fast_stroke_bridges_skipped_samples_without_crossing_outside_canvas(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+
+        def pointer(event, x, y):
+            tool.canvas.event_generate(event, x=x * editor.CELL + 4, y=y * editor.CELL + 4)
+            root.update()
+
+        def row(y):
+            return "".join(tool.field.rows[y])
+
+        # Reproduce the previous one-sample callback in the actual Tk canvas.
+        tool.new_blank_button.invoke()
+        tool.canvas.bind("<B1-Motion>", lambda event: tool._paint(event) if tool.tool.get() in ("#", ".") else None)
+        pointer("<ButtonPress-1>", 2, 7)
+        pointer("<B1-Motion>", 9, 7)
+        pointer("<ButtonRelease-1>", 9, 7)
+        self.assertEqual(row(7)[2:10], "#......#")
+        print("MIRA_FIELD_FAST_STROKE previous_sample_only=gap_confirmed", flush=True)
+
+        with patch.object(editor.messagebox, "askokcancel", return_value=True):
+            tool.new_blank_button.invoke()
+        tool.canvas.bind("<B1-Motion>", tool._drag)
+        pointer("<ButtonPress-1>", 2, 7)
+        pointer("<B1-Motion>", 9, 7)
+        pointer("<ButtonRelease-1>", 9, 7)
+        self.assertEqual(row(7)[2:10], "#" * 8)
+        tool.tool.set(".")
+        pointer("<ButtonPress-1>", 9, 7)
+        pointer("<B1-Motion>", 2, 7)
+        pointer("<ButtonRelease-1>", 2, 7)
+        self.assertEqual(row(7)[2:10], "." * 8)
+
+        tool.tool.set("#")
+        pointer("<ButtonPress-1>", 2, 4)
+        pointer("<B1-Motion>", 9, 4)
+        self.assertEqual(row(4)[2:10], "##A#####")
+        pointer("<B1-Motion>", -2, 4)
+        pointer("<B1-Motion>", 20, 4)
+        self.assertEqual(row(4)[10:21], "." * 10 + "#")
+        pointer("<Leave>", 32, 4)
+        pointer("<B1-Motion>", 29, 4)
+        pointer("<ButtonRelease-1>", 29, 4)
+        self.assertEqual(row(4)[21:30], "...B....#")
+
+        tool.tool.set("A")
+        pointer("<ButtonPress-1>", 2, 8)
+        pointer("<B1-Motion>", 9, 8)
+        pointer("<ButtonRelease-1>", 9, 8)
+        self.assertEqual(row(8)[2:10], "A.......")
+        self.assertEqual(row(4)[24], "B")
+        print("MIRA_FIELD_FAST_STROKE continuous=1 erase=1 scouts_safe=1 reentry_clear=1", flush=True)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_new_blank_board_cancels_then_preserves_original_and_moves_a_spawn(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
