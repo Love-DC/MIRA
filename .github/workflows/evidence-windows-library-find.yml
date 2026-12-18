@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 2800a1b3abdec3500936d983a911537b3d67666c
+          ref: 3c9b9412766a3baff343976d17805c350b605fb4
           persist-credentials: false
       - uses: actions/setup-python@v5
         with: {python-version: '3.12', architecture: x64}
@@ -22,6 +22,6 @@ jobs:
         shell: pwsh
         run: |
           $checked = git rev-parse HEAD
-          if ($checked -cne '2800a1b3abdec3500936d983a911537b3d67666c') { throw 'Unexpected checkout' }
+          if ($checked -cne '3c9b9412766a3baff343976d17805c350b605fb4') { throw 'Unexpected checkout' }
           python -m unittest discover -s tests -p test_local_windows_launch.py -k find_jumps_to_actual_row -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
