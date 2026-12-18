@@ -1,0 +1,44 @@
+name: Exact native Windows Tk fixture owner-thread cleanup
+on:
+  push:
+    branches: [evidence/native-fixture-owner-thread-cleanup]
+permissions:
+  contents: read
+jobs:
+  native-fixture-cleanup:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 87ba2ab270ceb5369b9a066eb2b93869ac04a6f1
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Install existing preview dependencies
+        run: python -m pip install -r requirements-release.txt
+      - name: Run complete historical fixture group and verify owner-cleanup regression
+        env:
+          MIRA_TEST_TK: '1'
+          PYTHONUTF8: '1'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '87ba2ab270ceb5369b9a066eb2b93869ac04a6f1' -or
+              (git hash-object tests/test_preview_detail_tk.py) -ne 'a29a1064ce32db7cf656c8cbe621e79135d4a0cd') {
+            throw 'Unexpected native fixture source'
+          }
+          $test = python -m unittest discover -s tests -p test_preview_detail_tk.py -k missing_bundle -v 2>&1
+          $code = $LASTEXITCODE
+          $test | ForEach-Object { "$_" }
+          if ($code -ne 0) { throw 'Historical fixture assertions did not pass' }
+          $named = @('test_missing_bundle_keeps_installed_versions_manageable',
+                     'test_missing_bundle_cleanup_cancels_child_owned_timers_once')
+          foreach ($case in $named) {
+            if (@($test | Where-Object { "$_" -match "^$case .* \.\.\. ok$" }).Count -ne 1) {
+              throw 'Required native fixture test did not actually pass'
+            }
+          }
+          if (@($test | Where-Object { "$_" -match 'main thread is not in main loop|can.t delete Tcl command|Tcl_AsyncDelete' }).Count -ne 0) {
+            throw 'Tk owner-thread cleanup diagnostic remains'
+          }
+          Write-Output 'MIRA_GUI fixture_owner_cleanup=passed historical=passed child_timer=passed tk_cleanup_errors=0'
