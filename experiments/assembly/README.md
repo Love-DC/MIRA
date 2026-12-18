@@ -35,7 +35,7 @@ godot --headless --path experiments/assembly --export-release "Windows x86_64" C
 
 Windows 的 [带创作器预览安装](../../docs/windows-preview.md) 使用 `with_creator` 构建选项，常规预览不包含它。安装后从应用库顶部的「先试玩」卡片点击「打开创作器」，也可使用独立配套预览包。先点「先试玩示例」可以直接进入内置双闸水道，不需要另存、不读取或写入游戏进度，也不改变当前草稿。可直接点「试玩草稿（不保存进度）」试自己的当前组合，不会读取或写入进度；要保留组合或使用通常的进度存档，请先另存，再点「试玩已保存组合」。
 
-源码模式可通过 Python/Tk 运行 `pythonw experiments/assembly/tools/composer_ui.py`（Windows）或用 `python` 启动。可用 `--godot "C:/Path To/Godot.exe"` 显式指定可信的本地 Godot，以便在另存后试玩；源码模式没有内置示例入口。所有模式都必须点击才会启动，不覆盖已有作品。
+源码模式可通过 Python/Tk 运行 `pythonw experiments/assembly/tools/composer_ui.py`（Windows）或用 `python` 启动。可用 `--godot "C:/Path To/Godot.exe"` 显式指定可信的本地 Godot，以便在另存后试玩；源码模式的普通示例不打包；明确配置本地 Godot 后，可点「试玩受审寻路示例」直接打开固定的独立样例，不保存草稿或进度。所有模式都必须点击才会启动，不覆盖已有作品。
 
 先把示例路径换成尚不存在的本地绝对路径（Windows 可用 `C:/Temp/my-selection.json`）：
 
