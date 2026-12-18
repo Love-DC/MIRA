@@ -411,6 +411,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_TAB:
+				if not _dragging and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
+					var scout: int = _orders.call("cycle_owned_scout", event.shift_pressed)
+					if scout >= 0:
+						_status = "Scout %d selected. Current orders unchanged." % (scout + 1)
+						get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
 				if _dragging:
 					_dragging = false
@@ -551,7 +557,7 @@ func _draw() -> void:
 	var x := 810.0
 	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
 	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
-		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "",
+		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "Tab: cycle scouts",
 		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")),
 		"Shift: edit selection", "Selected: %d" % selected_count()]
 	for i in range(rows.size()):
