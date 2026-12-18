@@ -1781,9 +1781,11 @@ class ComposerTest(unittest.TestCase):
                 return folder
 
             real_temp = tempfile.TemporaryDirectory
-            with (patch("tkinter.filedialog.asksaveasfilename", return_value=str(remix)),
+            with (patch("tkinter.filedialog.asksaveasfilename", return_value=str(remix)) as save_dialog,
                   patch("composer_ui.tempfile.TemporaryDirectory", side_effect=tracked_temp)):
                 reader.save_button.invoke()
+            self.assertEqual(save_dialog.call_args.kwargs["initialfile"],
+                             package.name[:-len(SUFFIX)] + "-改编" + SUFFIX)
             self.assertEqual(len(staging), 1)
             self.assertFalse(staging[0].exists())
             self.assertIn(f"你的作品包已另存：{remix.name}", reader.status.get())
