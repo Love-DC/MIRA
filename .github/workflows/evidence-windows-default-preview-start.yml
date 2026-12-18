@@ -1,0 +1,27 @@
+name: Exact Windows standard preview starting entry
+on:
+  push:
+    branches: ['evidence/windows-standard-start-platform-check-4e23703']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4e237030ebfb45c493d06cc170246279bdc2927f
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Observe actual default and nondefault Windows launch selection
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '4e237030ebfb45c493d06cc170246279bdc2927f') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k default_windows_startup_selects_bundled -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_windows_bundled_fixture.py -k explicit_catalog_does_not_expose -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
