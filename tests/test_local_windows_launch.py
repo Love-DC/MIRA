@@ -787,6 +787,87 @@ class LocalWindowsLaunchTest(TestCase):
                 finally:
                     root.destroy()
 
+    def test_existing_window_button_verifies_installed_files_without_launching_or_repairing(self):
+        import tkinter as tk
+
+        gc.collect()
+        current = self.store.state()["current"]
+        with (
+            patch.object(installer, "os", SimpleNamespace(name="nt")),
+            patch.object(installer, "verify_installer", side_effect=self.signed_fixture) as publisher_check,
+            patch.object(installer.subprocess, "Popen") as launch,
+            patch.object(LocalWindowsTestLaunch, "install") as install,
+        ):
+            try:
+                root, listing, _, actions = make_window([self.other, self.row], local_windows_test_launch=self.config)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.geometry("545x400")
+                root.update()
+                detail = listing.master.grid_slaves(row=1, column=1)[0]
+                body = detail.nametowidget("description")
+                button = detail.nametowidget("verify_approved_installed_files")
+                self.assertFalse(button.winfo_ismapped())
+                button.invoke()
+                publisher_check.assert_not_called()
+
+                listing.selection_clear(0, "end")
+                listing.selection_set(1)
+                listing.event_generate("<<ListboxSelect>>")
+                root.update()
+                self.assertTrue(button.winfo_viewable())
+                publisher_check.assert_not_called()
+
+                def click_and_read(text):
+                    self.assertTrue(button.instate(["!disabled"]))
+                    x, y = button.winfo_width() // 2, button.winfo_height() // 2
+                    button.event_generate("<Enter>", x=x, y=y)
+                    button.event_generate("<ButtonPress-1>", x=x, y=y)
+                    root.update()
+                    button.event_generate("<ButtonRelease-1>", x=x, y=y)
+                    root.update()
+                    deadline = monotonic() + 3
+                    while monotonic() < deadline:
+                        root.update()
+                        label = body.get("1.0", "end")
+                        if text in label and button.instate(["!disabled"]):
+                            return label
+                        sleep(0.01)
+                    self.fail(text)
+
+                click_and_read("已安装版本 1.0 校验通过。没有启动应用。")
+                publisher_check.assert_called_once_with(
+                    self.tree / "game.exe", expected_sha256=digest(self.contents["game.exe"]),
+                    publisher_sha256=self.pin,
+                )
+
+                for member in ("game.exe", "data/rules"):
+                    with self.subTest(member=member):
+                        damaged = self.tree / member
+                        damaged.write_bytes(b"damaged without consent")
+                        try:
+                            label = click_and_read("已安装文件未通过校验。")
+                            self.assertIn("未启动或修复", label)
+                            self.assertNotIn(str(self.tree), label)
+                            self.assertNotIn(self.pin, label)
+                            self.assertEqual(damaged.read_bytes(), b"damaged without consent")
+                            self.assertEqual(publisher_check.call_count, 1)
+                        finally:
+                            damaged.write_bytes(self.contents[member])
+
+                self.assertEqual(self.store.state()["current"], current)
+                self.assertEqual(self.save.read_text(), "preserve")
+                install.assert_not_called()
+                launch.assert_not_called()
+                self.assertTrue(actions[1].instate(["!disabled"]))
+            finally:
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
     def test_existing_window_button_checks_approved_install_free_space_without_downloading(self):
         import tkinter as tk
         from shutil import disk_usage

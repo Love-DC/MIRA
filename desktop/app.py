@@ -260,6 +260,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
     storage_button = None
+    verify_install_button = None
     rollback_button = None
     uninstall_button = None
     rollback_shown = None
@@ -272,6 +273,10 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         storage_button = ttk.Button(detail, text="查看安装盘空间", state="disabled", name="approved_install_space")
         storage_button.grid(row=2, column=0, sticky="w", pady=(4, 0))
         storage_button.grid_remove()
+        verify_install_button = ttk.Button(detail, text="校验已安装文件", state="disabled",
+                                           name="verify_approved_installed_files")
+        verify_install_button.grid(row=2, column=0, sticky="e", pady=(4, 0))
+        verify_install_button.grid_remove()
         rollback_button = ttk.Button(buttons, text="回退已批准版本", state="disabled",
                                      name="rollback_approved_test")
         rollback_button.pack(side="left")
@@ -289,6 +294,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         if storage_button is not None:
             storage_button.state(["disabled"])
             storage_button.grid_remove()
+        if verify_install_button is not None:
+            verify_install_button.state(["disabled"])
+            verify_install_button.grid_remove()
         title.set("预览说明")
         if windows_library:
             root.title(f"MIRA · 预览说明 · 构建 {build_label}")
@@ -428,6 +436,23 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                           progress="正在查询安装盘可用空间。",
                           failed="无法读取安装盘可用空间。未开始下载或安装。")
 
+    def check_selected_installation():
+        picked = listing.curselection()
+        if help_open or pending_operation is not None or not picked or local_windows_test_launch is None:
+            return
+        host = local_windows_test_launch
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+        if not host.available(row):
+            return
+
+        def verify():
+            version = host.verify_installation(row)
+            return None, f"已安装版本 {version} 校验通过。没有启动应用。"
+
+        do_test_operation(row, verify,
+                          progress="正在校验已安装文件；不会启动应用。",
+                          failed="已安装文件未通过校验。未启动或修复，请核对当前版本或可用更新。")
+
     def uninstall_selected_test():
         picked = listing.curselection()
         if pending_operation is not None or uninstall_shown is None or not picked:
@@ -525,7 +550,14 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             enabled = bool(selected) and not busy_here and local_windows_test_launch.available(selected)
             actions[1].configure(text="启动已批准测试版" if enabled else "启动",
                                  command=launch_selected_test, state="normal" if enabled else "disabled")
-            folder_button.state(["!disabled"] if enabled and not globally_busy and not help_open else ["disabled"])
+            show_verify = enabled and not globally_busy and not help_open
+            folder_button.state(["!disabled"] if show_verify else ["disabled"])
+            verify_install_button.configure(command=check_selected_installation,
+                                           state="normal" if show_verify else "disabled")
+            if show_verify:
+                verify_install_button.grid()
+            elif not busy_here or help_open:
+                verify_install_button.grid_remove()
             rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not globally_busy else None
             rollback_button.configure(command=rollback_selected_test,
                                       state="normal" if rollback_shown is not None else "disabled")
