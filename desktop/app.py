@@ -290,8 +290,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     test_panel = platform_check_dir is not None or fixture_download is not None
     fixture_panel = None
-    has_fixture_entry = any(row["app_id"] == "platform-check" and row["channel"] == "preview"
-                            for row in rows)
+    fixture_index = next((i for i, row in enumerate(rows)
+                          if (row["app_id"], row["channel"]) == ("platform-check", "preview")), None)
     if test_panel or bundled_unavailable:
         from desktop.fixture_ui import add_fixture_panel
         fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
@@ -299,6 +299,21 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     if windows_library:
         add_steam_shortcuts_button(shell, root).grid(row=5, column=0, sticky="w", pady=(6, 0))
+
+    fixture_shortcut = None
+    if windows_library and open_creator is None and test_panel and not bundled_unavailable and fixture_index is not None:
+        def show_fixture_entry():
+            listing.selection_clear(0, "end")
+            listing.selection_set(fixture_index)
+            listing.activate(fixture_index)
+            listing.see(fixture_index)
+            refresh()
+            listing.focus_set()
+
+        fixture_shortcut = ttk.Button(shell, name="show_fixture_entry", text="查看 Platform Check 测试应用",
+                                      command=show_fixture_entry)
+        fixture_shortcut.grid(row=5, column=1, sticky="w", pady=(6, 0))
+        fixture_shortcut.grid_remove()
 
     def poll_test_operation():
         nonlocal pending_operation, local_windows_test_launch
@@ -466,10 +481,15 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         if support_button is not None:
             support_button.state(["!disabled"] if picked else ["disabled"])
         clipboard_notice.set("")
+        if fixture_shortcut is not None:
+            if picked and picked[0] != fixture_index:
+                fixture_shortcut.grid()
+            else:
+                fixture_shortcut.grid_remove()
         if picked:
             row = rows[picked[0]]
-            if fixture_panel is not None and has_fixture_entry:
-                if row["app_id"] == "platform-check" and row["channel"] == "preview":
+            if fixture_panel is not None and fixture_index is not None:
+                if picked[0] == fixture_index:
                     fixture_panel.grid()
                 else:
                     fixture_panel.grid_remove()
