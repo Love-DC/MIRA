@@ -325,6 +325,11 @@ jobs:
           if ($LASTEXITCODE -ne 2) { throw 'An unknown route provider was accepted.' }
           Write-Host 'MIRA_AUTHORED_VARIANTS same_map=1 different_fog=1 moved=1 unknown_refused=1'
           exit 0
+      - name: Paint and save an authored field in the Windows source editor
+        shell: pwsh
+        run: |
+          python -m unittest discover -s examples/assembly-authored-field -p test_field_editor.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Authored field editor actions did not pass.' }
       - name: Verify JSON-only composition handoff to a separate workspace
         shell: pwsh
         env:
