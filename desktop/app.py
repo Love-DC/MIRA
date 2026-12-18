@@ -152,12 +152,16 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         picked = listing.curselection()
         if help_open or pending_operation is not None or not picked:
             return
-        try:
-            local_windows_test_launch.open_install_folder(rows[picked[0]])
-        except (OSError, RuntimeError, ValueError):
-            from tkinter import messagebox
-            messagebox.showerror("无法打开安装目录", "当前安装版本未获批准、正在变更或未通过校验。", parent=root)
-            refresh()
+        host = local_windows_test_launch
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+
+        def open_folder():
+            host.open_install_folder(row)
+            return None, "已请求打开安装目录。"
+
+        do_test_operation(row, open_folder,
+                          progress="正在核验安装目录。",
+                          failed="无法打开安装目录：当前安装版本未获批准、正在变更或未通过校验。")
 
     if local_windows_test_launch is not None:
         folder_button = ttk.Button(identity_actions, text="打开安装目录", command=open_selected_install_folder,
