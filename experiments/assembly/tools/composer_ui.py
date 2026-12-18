@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -146,6 +147,19 @@ def save_new_selection(destination, value, catalog=CATALOG, *, names=()):
         return f"output already exists: {exc.filename or destination}; choose a new file"
     except (OSError, ValueError) as exc:
         return str(exc)
+    return None
+
+
+def _reviewed_source_runner(godot, paired_root):
+    if godot is None or paired_root is not None or getattr(sys, "frozen", False):
+        return None
+    runner = (Path(__file__).resolve().parents[3] / "examples" /
+              "assembly-reviewed-route" / "run_reviewed_route.py")
+    try:
+        if runner.resolve(strict=True) == runner and runner.is_file():
+            return runner
+    except (OSError, RuntimeError):
+        pass
     return None
 
 
@@ -512,6 +526,11 @@ class Composer(ttk.Frame):
         if self.preview_configured:
             self.draft_play_button = ttk.Button(self, text="试玩草稿（不保存进度）", command=self._play_draft)
             self.draft_play_button.grid(row=10, columnspan=2, sticky="w", pady=(6, 0))
+        if _reviewed_source_runner(self.godot, self.paired_root) is not None:
+            self.reviewed_sample_button = ttk.Button(
+                self, text="试玩受审寻路示例", command=self._play_reviewed_sample, name="play_reviewed_sample",
+            )
+            self.reviewed_sample_button.grid(row=10, column=1, sticky="e", pady=(6, 0))
         if not preview_available:
             preview_help = "此独立工具仅保存组合；试玩请使用单独发布的组装实验。"
         elif self.paired_root is not None:
@@ -1536,6 +1555,18 @@ class Composer(ttk.Frame):
             self.status.set(f"未启动草稿试玩：{error}")
         else:
             self.status.set("已启动临时试玩。不读写原进度，不会保存或修改草稿。")
+
+    def _play_reviewed_sample(self):
+        runner = _reviewed_source_runner(self.godot, self.paired_root)
+        if runner is None or self._preview_running():
+            return
+        try:
+            engine = _preview_engine(self.godot, None)
+            self._start_preview([sys.executable, str(runner), "--godot", str(engine), "--play"])
+        except (OSError, ValueError):
+            self.status.set("未启动受审示例。请检查源码示例与已配置的本地 Godot。")
+        else:
+            self.status.set("已请求独立试玩受审寻路示例。不会保存进度或修改当前组合。")
 
     def _play_sample(self):
         if self.paired_root is None or self._preview_running():

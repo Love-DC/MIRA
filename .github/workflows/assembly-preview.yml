@@ -135,6 +135,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The default reviewed-route contract verification failed.' }
           python -m unittest discover -s examples/assembly-reviewed-route -p test_reviewed_route_player.py -v
           if ($LASTEXITCODE -ne 0) { throw 'The explicit reviewed-route Player window did not open and close.' }
+      - name: Click the reviewed-route example in the Windows source Creator
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
+          python -m unittest discover -s examples/assembly-reviewed-route -p test_reviewed_route_creator.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Source Creator click did not open and close its own reviewed sample.' }
       - name: Verify interchangeable adapter behavior
         shell: pwsh
         env:
