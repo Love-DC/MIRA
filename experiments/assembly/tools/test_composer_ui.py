@@ -779,6 +779,43 @@ class ComposerTest(unittest.TestCase):
         player.chmod(0o700)
         return bundle, player
 
+    def test_paired_authored_map_uses_fixed_player_and_never_changes_draft(self):
+        bundle, player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        ui.routes.set("external")
+        ui.fog.set(NO_FOG)
+        before = ui._draft_state()
+        board = "A...##" + "." * 761 + "B"
+        raw = ("\r\n".join(board[i:i + 32] for i in range(0, len(board), 32)) + "\r\n").encode("ascii")
+        field = bundle.parent / "authored map.txt"
+        field.write_bytes(raw)
+        bad = bundle.parent / "invalid map.txt"
+        bad.write_bytes(raw.replace(b"B", b"A"))
+        self.assertTrue(ui.authored_map_button.winfo_viewable())
+        with patch("composer_ui.filedialog.askopenfilename", side_effect=["", str(bad), str(field)]), \
+                patch("composer_ui.subprocess.Popen") as launch:
+            ui.authored_map_button.invoke()
+            ui.authored_map_button.invoke()
+            launch.assert_not_called()
+            self.assertIn("未试玩", ui.status.get())
+            ui.authored_map_button.invoke()
+            launch.assert_called_once()
+            args = launch.call_args.args[0]
+            self.assertEqual(args[:3], [str(player), "--", "--composition"])
+            self.assertEqual(args[4:], ["--draft-preview", "--authored-board", board])
+            self.assertNotIn(str(field), args)
+            selection = Path(args[3])
+            self.assertEqual(json.loads(selection.read_bytes())["routes"], "external")
+            self.assertIsNone(json.loads(selection.read_bytes())["fog"])
+            self.assertFalse(launch.call_args.kwargs["shell"])
+            self.assertEqual(ui._draft_state(), before)
+            self.assertEqual(field.read_bytes(), raw)
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            launch.return_value.poll.return_value = 0
+            ui._collect_draft_session(*ui._draft_session)
+            self.assertFalse(selection.parent.parent.exists())
+        root.update()
+
     def test_paired_preview_uses_fixed_player_without_editor_or_path_search(self):
         bundle, player = self.make_paired_player()
         self.child.write_bytes(self.original)
