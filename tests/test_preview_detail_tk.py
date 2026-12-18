@@ -243,6 +243,87 @@ class PreviewDetailTkTests(unittest.TestCase):
         help_button.invoke()
         self.assertIn("未加载应用目录", detail.get("1.0", "end"))
 
+    @unittest.skipUnless(os.name == "nt", "requires the Windows folder-open action")
+    def test_missing_bundle_installed_fixture_folder_opens_only_explicitly_after_recheck(self):
+        from hashlib import sha256
+        from time import monotonic, sleep
+        from platform_core.fixture_install import FixtureStore, read_fixture_state
+
+        rows = [{"app_id": "platform-check", "channel": "preview"}]
+        with TemporaryDirectory() as home:
+            home = Path(home).resolve()
+            store_path = home / "platform-check"
+            for slot in ("A", "B"):
+                (home / slot).write_bytes(slot.encode())
+            pins = {slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}
+            with (
+                patch("platform_core.fixture_install.PINS", {"Windows": pins}),
+                patch("desktop.fixture_ui.default_store", return_value=store_path),
+                patch("platform_core.fixture_install.os.startfile") as explorer,
+                patch("platform_core.fixture_install.launch") as process,
+            ):
+                root, listing, _, _ = make_window(rows, bundled_unavailable=True)
+                try:
+                    root.update()
+                    panel = listing.master.grid_slaves(row=4, column=0)[0]
+                    folder = panel.nametowidget("open_fixture_folder")
+                    self.assertTrue(folder.instate(["disabled"]))
+                    folder.invoke()
+                    explorer.assert_not_called()
+                    self.assertFalse(store_path.exists())
+                finally:
+                    self._close_window(root)
+
+                store = FixtureStore(store_path)
+                store.install("A", home / "A")
+                root, listing, _, _ = make_window(rows, bundled_unavailable=True)
+                try:
+                    root.update()
+                    panel = listing.master.grid_slaves(row=4, column=0)[0]
+                    folder = panel.nametowidget("open_fixture_folder")
+                    status = panel.nametowidget("fixture_status").cget("textvariable")
+
+                    def click_folder():
+                        self.assertTrue(folder.winfo_viewable())
+                        self.assertTrue(folder.instate(["!disabled"]))
+                        x, y = folder.winfo_width() // 2, folder.winfo_height() // 2
+                        folder.event_generate("<Enter>", x=x, y=y)
+                        folder.event_generate("<ButtonPress-1>", x=x, y=y)
+                        root.update()
+                        folder.event_generate("<ButtonRelease-1>", x=x, y=y)
+                        root.update()
+
+                    def wait_for(text):
+                        deadline = monotonic() + 3
+                        while monotonic() < deadline:
+                            root.update()
+                            line = root.getvar(status)
+                            if text in line:
+                                return line
+                            sleep(0.01)
+                        self.fail(text)
+
+                    explorer.assert_not_called()
+                    click_folder()
+                    self.assertNotIn(str(store_path), wait_for("已请求打开测试应用安装文件夹"))
+                    explorer.assert_called_once_with(str(store_path), "open")
+                    self.assertEqual(read_fixture_state(store_path), ("A", None))
+
+                    store.install("B", home / "B")  # stale visible offer still pointed at A
+                    click_folder()
+                    self.assertNotIn(str(store_path), wait_for("无法打开测试应用安装文件夹"))
+                    explorer.assert_called_once()
+                    self.assertIn("当前：B", root.getvar(status))
+                    (store_path / "windows-B.bin").write_bytes(b"damaged")
+                    click_folder()
+                    self.assertIn("校验失败", wait_for("无法打开测试应用安装文件夹"))
+                    self.assertTrue(folder.instate(["disabled"]))
+                    explorer.assert_called_once()
+                    process.assert_not_called()
+                    self.assertEqual(read_fixture_state(store_path), ("B", "A"))
+                finally:
+                    self._close_window(root)
+
     def test_missing_bundle_keeps_installed_versions_manageable(self):
         from hashlib import sha256
         from time import monotonic, sleep
@@ -329,7 +410,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     self.assertTrue(all(button.instate(["disabled"]) for button in actions))
                     panel = shell.grid_slaves(row=4, column=0)[0]
                     self.assertEqual(set(panel.children) - {"fixture_status"},
-                                     {"launch_installed", "rollback", "uninstall"})
+                                     {"launch_installed", "rollback", "uninstall", "open_fixture_folder"})
                     launch = panel.nametowidget("launch_installed")
                     self.assertFalse(launch.instate(["disabled"]))
                     status = panel.nametowidget("fixture_status").cget("textvariable")
