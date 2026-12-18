@@ -367,6 +367,26 @@ class ModImportUITests(unittest.TestCase):
             io.assert_not_called()
             drive.assert_not_called()
 
+    def test_library_preset_version_replacement_rejects_windows_streams_and_devices_before_io(self):
+        from desktop.mod_preset_local_variant_ui import checked_local_json
+
+        candidates = (
+            "C:/safe/ordinary:stream.json",
+            "C:/safe/ordinary.json:alternate.json",
+            "C:/ordinary:stream/another/preset.json",
+            "C:/safe/CON.json",
+            "C:/safe/com¹.backup.json",
+            "C:/NUL/preset.json",
+            "C:/safe/LPT1.extra/other/preset.json",
+        )
+        with (patch.object(Path, "lstat") as io, patch("desktop.mod_preset_local_variant_ui._local_windows_volume") as drive):
+            for path in candidates:
+                for existing in (False, True):
+                    with self.subTest(path=path, existing=existing), self.assertRaises(ValueError):
+                        checked_local_json(path, existing=existing)
+            io.assert_not_called()
+            drive.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "requires a native Windows path parser")
     def test_library_preset_version_replacement_rejects_mapped_network_drive_before_io(self):
         from desktop.mod_preset_local_variant_ui import checked_local_json

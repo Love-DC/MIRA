@@ -21,10 +21,15 @@ def _local_windows_volume(anchor):
 def checked_local_json(value, *, existing):
     """Reject UNC/device aliases before filesystem I/O, then avoid redirected paths."""
     raw = os.fspath(value)
-    win_drive = PureWindowsPath(raw).drive
+    windows_path = PureWindowsPath(raw)
+    win_drive = windows_path.drive
     profile.need(not raw.startswith((chr(92), "//"))
                  and (not win_drive or (len(win_drive) == 2 and win_drive[0] in ascii_letters
                                         and win_drive[1] == ":")), "请选择本机文件")
+    if win_drive or os.name == "nt":
+        for part in windows_path.parts[1 if windows_path.anchor else 0:]:
+            profile.need(":" not in part and not PureWindowsPath(part).is_reserved(),
+                         "不接受备用数据流或设备名称")
     path = Path(raw)
     profile.need(path.is_absolute() and path.suffix.lower() == ".json" and ".." not in path.parts,
                  "需要本机 JSON 文件的完整路径")
