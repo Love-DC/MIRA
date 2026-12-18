@@ -515,9 +515,21 @@ class LocalWindowsLaunchTest(TestCase):
 
             select(1)
             self.assertFalse(rollback.instate(["disabled"]))
-            rollback.invoke()
+            with patch("tkinter.messagebox.askyesno", side_effect=[False, True]) as confirm:
+                rollback.invoke()
+                self.assertFalse(started.is_set())
+                self.assertEqual(self.store.state()["current"], records[3])
+                self.assertNotIn("正在验证并回退", detail())
+                self.assertFalse(rollback.instate(["disabled"]))
+                request = confirm.call_args
+                self.assertIn(f"当前版本：{records[3].version}（发行序号 {records[3].sequence}）", request.args[1])
+                self.assertIn(f"回退目标：{records[1].version}（发行序号 {records[1].sequence}）", request.args[1])
+                self.assertIn("测试渠道", request.args[1])
+                self.assertEqual(request.kwargs, {"parent": root, "default": "no"})
+                rollback.invoke()
+                self.assertEqual(confirm.call_count, 2)
             self.assertTrue(started.wait(1))
-            self.assertIn("正在验证并回退", detail())
+            self.assertIn(f"正在验证并回退到获批版本 {records[1].version}", detail())
             self.assertTrue(rollback.instate(["disabled"]))
             self.assertEqual(self.store.state()["current"], records[3])
             select(0)
@@ -531,7 +543,7 @@ class LocalWindowsLaunchTest(TestCase):
                 if "已回退到获批版本，未启动" in detail():
                     break
                 sleep(0.01)
-            self.assertIn("已回退到获批版本，未启动", detail())
+            self.assertIn(f"已回退到获批版本，未启动。当前版本：{records[1].version}", detail())
             self.assertEqual(self.store.state()["current"], records[1])
             self.assertFalse(actions[1].instate(["disabled"]))
             start.assert_not_called()
