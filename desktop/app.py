@@ -91,7 +91,8 @@ def _format_disk_space(free_bytes):
 
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
                 fixture_download=None, bundled_unavailable=False, open_creator=None,
-                local_windows_test_launch=None, prepare_private_mod_parent=None, build_revision=None):
+                local_windows_test_launch=None, prepare_private_mod_parent=None, build_revision=None,
+                prefer_bundled_preview_fixture=False):
     import tkinter as tk
     from tkinter import ttk
     from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
@@ -867,8 +868,15 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         listing.bind("<Return>", keyboard_show_selected_detail)
         listing.bind("<KP_Enter>", keyboard_show_selected_detail)
         body.bind("<Escape>", keyboard_return_to_library)
-    if rows:
-        listing.selection_set(0)
+    if rows and not listing.curselection():
+        # Initial selection only; catalogue ordering and later selections stay intact.
+        show_fixture = (prefer_bundled_preview_fixture and windows_library and open_creator is None
+                        and local_windows_test_launch is None and platform_check_dir is not None
+                        and not bundled_unavailable and fixture_index is not None)
+        initial = fixture_index if show_fixture else 0
+        listing.selection_set(initial)
+        listing.activate(initial)
+        listing.see(initial)
         refresh()
     return root, listing, title, actions
 
@@ -933,12 +941,15 @@ def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_f
             fixture_download = partial(download_fixture_into_store, feed=args.feed,
                                        root=args.feed_root, cache=args.feed_cache)
         fixture_dir = args.platform_check_dir
-        if fixture_dir is None and not trusted and args.catalog is None:
+        using_bundled_fixture = (fixture_dir is None and not trusted and args.catalog is None
+                                 and default_fixture_dir is not None)
+        if using_bundled_fixture:
             fixture_dir = default_fixture_dir
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
                                platform_check_dir=fixture_dir, fixture_download=fixture_download,
                                open_creator=open_creator, local_windows_test_launch=local_windows_test_launch,
                                prepare_private_mod_parent=prepare_private_mod_parent, build_revision=build_revision,
+                               prefer_bundled_preview_fixture=(using_bundled_fixture and args.mod_import_root is None),
                                bundled_unavailable=(default_fixture_unavailable and fixture_dir is None
                                                     and not trusted and args.catalog is None))
         root.mainloop()
