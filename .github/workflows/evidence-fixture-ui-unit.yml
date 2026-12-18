@@ -1,0 +1,22 @@
+name: Fixture UI unit regression evidence
+on:
+  push:
+    branches: [evidence/fixture-ui-mock-37cf127]
+permissions:
+  contents: read
+jobs:
+  fixture-ui-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 37cf12703016ad6d443a0a3788b1e5326f535792
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install -r requirements-release.txt
+      - name: Exercise the display-free fixture install and UI test groups
+        run: |
+          test "$(git rev-parse HEAD)" = '37cf12703016ad6d443a0a3788b1e5326f535792'
+          python -m unittest discover -s tests -p 'test_fixture_install*.py' -v
