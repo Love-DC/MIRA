@@ -44,6 +44,68 @@ class FieldEditorTest(unittest.TestCase):
                 read_play_args(supplied)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_undo_groups_strokes_and_never_touches_saved_map(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        tool.new_blank_button.invoke()
+        initial = tool.field.bytes()
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        target = folder / "saved.txt"
+        with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(target)):
+            tool.save_button.invoke()
+        self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+
+        def pointer(event, x, y):
+            tool.canvas.event_generate(event, x=x * editor.CELL + 4, y=y * editor.CELL + 4)
+            root.update()
+
+        with patch.object(editor.subprocess, "Popen") as launcher:
+            pointer("<ButtonPress-1>", 2, 7)
+            pointer("<B1-Motion>", 6, 7)
+            pointer("<B1-Motion>", 9, 7)
+            pointer("<ButtonRelease-1>", 9, 7)
+            painted = tool.field.bytes()
+            self.assertEqual("".join(tool.field.rows[7][2:10]), "#" * 8)
+
+            tool.tool.set(".")
+            pointer("<ButtonPress-1>", 9, 7)
+            pointer("<B1-Motion>", 5, 7)
+            pointer("<B1-Motion>", 2, 7)
+            pointer("<ButtonRelease-1>", 2, 7)
+            self.assertEqual(tool.field.bytes(), initial)
+            tool.tool.set("A")
+            pointer("<ButtonPress-1>", 2, 8)
+            pointer("<ButtonRelease-1>", 2, 8)
+            self.assertEqual(tool.field.rows[8][2], "A")
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), initial)
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), painted)
+            self.assertEqual(str(tool.play_button.cget("state")), "disabled")
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), initial)
+            self.assertEqual(str(tool.play_button.cget("state")), "normal")
+            self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+            self.assertEqual(target.read_bytes(), initial)
+
+            pointer("<ButtonPress-1>", 2, 8)
+            pointer("<ButtonRelease-1>", 2, 8)
+            with patch.object(editor.messagebox, "askokcancel", return_value=True), \
+                 patch.object(editor.filedialog, "askopenfilename", return_value=str(target)):
+                tool.open_board()
+            self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+            pointer("<ButtonPress-1>", 2, 8)
+            pointer("<ButtonRelease-1>", 2, 8)
+            with patch.object(editor.messagebox, "askokcancel", return_value=True):
+                tool.new_blank_button.invoke()
+            self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+            self.assertEqual(list(folder.iterdir()), [target])
+            self.assertEqual(target.read_bytes(), initial)
+            launcher.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_fast_stroke_bridges_skipped_samples_without_crossing_outside_canvas(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)

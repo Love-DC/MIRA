@@ -1,4 +1,5 @@
 """Source-mode graphical editor for the data-only authored Assembly field."""
+from collections import deque
 from hashlib import sha256
 from pathlib import Path
 import subprocess
@@ -69,6 +70,8 @@ class FieldEditor(ttk.Frame):
         self._player_watch = None
         self._tiles = {}
         self._stroke = None
+        self._stroke_recorded = False
+        self._undo = deque(maxlen=20)
         self.show_connections = tk.BooleanVar(master=root, value=False)
         root.title("Assembly · 自制地图")
         root.protocol("WM_DELETE_WINDOW", self._close_window)
@@ -77,6 +80,8 @@ class FieldEditor(ttk.Frame):
         self.tool = tk.StringVar(master=root, value="#")
         for label, mark in (("墙", "#"), ("空地", "."), ("侦察员 A", "A"), ("侦察员 B", "B")):
             ttk.Radiobutton(bar, text=label, variable=self.tool, value=mark).pack(side="left", padx=(0, 8))
+        self.undo_button = ttk.Button(bar, text="撤销上一笔", command=self.undo_stroke)
+        self.undo_button.pack(side="left", padx=(8, 0))
         self.canvas = tk.Canvas(self, width=32 * CELL, height=24 * CELL, highlightthickness=0, borderwidth=0)
         self.canvas.pack(pady=8)
         self.canvas.bind("<ButtonPress-1>", self._paint)
@@ -136,6 +141,7 @@ class FieldEditor(ttk.Frame):
         if self.show_connections.get():
             self._draw_connectivity()
         ready = "normal" if self.saved is not None and self.field.bytes() == self.baseline else "disabled"
+        self.undo_button.configure(state="normal" if self._undo else "disabled")
         self.play_button.configure(state=ready)
         self.copy_play_button.configure(state=ready)
         self.paste_play_button.configure(state=ready)
@@ -163,6 +169,7 @@ class FieldEditor(ttk.Frame):
         self._stroke = None
 
     def _paint_cells(self, cells, mark):
+        previous = None if self._stroke_recorded else self.field.bytes()
         changed = False
         blocked = None
         for x, y in cells:
@@ -171,12 +178,16 @@ class FieldEditor(ttk.Frame):
             except ValueError as error:
                 blocked = str(error)
         if changed:
+            if previous is not None:
+                self._undo.append(previous)
+                self._stroke_recorded = True
             self.status.set("地图已修改；先另存再试玩。")
             self._draw()
         elif blocked:
             self.status.set(blocked)
 
     def _paint(self, event):
+        self._stroke_recorded = False
         cell, mark = self._cell(event), self.tool.get()
         self._stroke = (cell, mark) if cell is not None and mark in ("#", ".") else None
         if cell is not None:
@@ -189,6 +200,23 @@ class FieldEditor(ttk.Frame):
         if self._stroke is not None:
             cells = stroke_cells(before[0], cell) if before is not None and before[1] == mark else (cell,)
             self._paint_cells(cells, mark)
+
+    def _forget_strokes(self):
+        self._undo.clear()
+        self._stroke = None
+        self._stroke_recorded = False
+
+    def undo_stroke(self):
+        if not self._undo:
+            return
+        self.field = FieldGrid(self._undo.pop())
+        self._stroke = None
+        self._stroke_recorded = False
+        if self.saved is not None and self.field.bytes() == self.baseline:
+            self.status.set("已撤销上一笔，当前地图与已保存文件一致。")
+        else:
+            self.status.set("已撤销上一笔；没有写入文件。")
+        self._draw()
 
     def _close_window(self):
         if self.field.bytes() != self.baseline and not messagebox.askokcancel(
@@ -203,6 +231,7 @@ class FieldEditor(ttk.Frame):
         rows = [list("." * 32) for _ in range(24)]
         rows[4][4], rows[4][24] = "A", "B"
         blank = ("\n".join("".join(row) for row in rows) + "\n").encode("ascii")
+        self._forget_strokes()
         self.field = FieldGrid(blank)
         self.saved, self.baseline = None, blank
         self.status.set("已新建空白地图。可画墙或移动出生点；尚未保存，也未启动试玩。")
@@ -220,6 +249,7 @@ class FieldEditor(ttk.Frame):
         if self.field.bytes() != self.baseline and not messagebox.askokcancel(
                 "丢弃草稿？", "打开此地图会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
             return
+        self._forget_strokes()
         self.field = FieldGrid(incoming)
         self.saved, self.baseline = Path(source), incoming
         self.status.set("地图已打开。原文件不会被覆盖。")
