@@ -463,10 +463,10 @@ class LocalWindowsLaunchTest(TestCase):
                                 dialog.cancel()
                         alarm = root.after(1000, close_unhandled)
                         if button.winfo_viewable():
-                            x, y = button.winfo_width() // 2, button.winfo_height() // 2
-                            button.event_generate("<Enter>", x=x, y=y, when="tail")
-                            button.event_generate("<ButtonPress-1>", x=x, y=y, when="tail")
-                            button.event_generate("<ButtonRelease-1>", x=x, y=y, when="tail")
+                            # Invoke the actual mapped standard widget. Synthetic
+                            # mouse/key events inside the Windows nested grab
+                            # do not reliably reach this Tk dialog's buttons.
+                            button.invoke()
                     elif monotonic() < deadline:
                         alarm = root.after(20, respond)
                     elif dialog is not None:
