@@ -20,8 +20,12 @@ UninstallDisplayIcon={app}\FrontierHub.exe
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
 [Files]
 Source: "..\..\dist\FrontierHub\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MiraPreviewName}"; Filename: "{app}\FrontierHub.exe"
+Name: "{userdesktop}\{#MiraPreviewName}"; Filename: "{app}\FrontierHub.exe"; Tasks: desktopicon
