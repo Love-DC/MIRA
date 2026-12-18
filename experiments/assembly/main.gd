@@ -428,6 +428,17 @@ func _unhandled_input(event: InputEvent) -> void:
 						_route_preview.clear()
 						_status = "Scout %d selected. Current orders unchanged." % (scout + 1)
 						get_viewport().set_input_as_handled()
+			KEY_S:
+				if not _dragging and not event.shift_pressed and not event.ctrl_pressed \
+						and not event.alt_pressed and not event.meta_pressed:
+					var stopped: int = _orders.call("stop_selected")
+					if stopped > 0:
+						_route_preview.clear()
+						_target = Vector2i(-1, -1)
+						_status = "%d scout(s) stopped. Other orders unchanged." % stopped
+					else:
+						_status = "No selected scout has orders to stop."
+					get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
 				if _dragging:
 					_dragging = false
@@ -602,7 +613,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
 	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
 		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "Tab: cycle scouts",
-		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")),
+		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "S: stop selected", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")),
 		"Shift: edit selection", "Selected: %d" % selected_count()]
 	for i in range(rows.size()):
 		draw_string(font, Vector2(x, 125 + 24 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))

@@ -65,6 +65,15 @@ func order(goal: Vector2i, route: Callable, walkable: Callable, queued := false)
 			break
 	return count
 
+func stop_selected() -> int:
+	var stopped := 0
+	for i in selected:
+		var pending: Array = queues.get(i, [])
+		if not pending.is_empty():
+			queues.erase(i)
+			stopped += 1
+	return stopped
+
 func step() -> bool:
 	var moved := false
 	for i in queues.keys():
