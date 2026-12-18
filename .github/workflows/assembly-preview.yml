@@ -330,6 +330,11 @@ jobs:
         run: |
           python -m unittest discover -s examples/assembly-authored-field -p test_field_editor.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Authored field editor actions did not pass.' }
+      - name: Check the recipient's exact terrain identity before ordinary Player launch
+        shell: pwsh
+        run: |
+          python -m unittest discover -s examples/assembly-authored-field -p test_authored_exact_play.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'A map hash mismatch did not block isolated Player startup.' }
       - name: Launch the real Windows Player from a freshly painted source-editor map
         shell: pwsh
         env:
