@@ -7,7 +7,7 @@ from zipfile import BadZipFile
 from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library_selection, review_library_preset
-from mods.preset_handoff import export_original_packages
+from mods.preset_handoff import export_original_packages, inspect_received_handoff
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -170,11 +170,12 @@ def show_library(root, parent):
     ttk.Button(actions, text="打开 MOD 预设", name="open_preset",
                command=lambda: choose_preset_preview(window, parent)).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+    ttk.Button(body, text="检查收到的交接文件夹…", name="review_handoff",
+               command=lambda: choose_received_handoff(window, parent)).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
 def choose_preset_preview(root, parent):
-    import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
     selected = filedialog.askopenfilename(parent=root, title="打开 MOD 预设（只读）",
@@ -203,9 +204,22 @@ def choose_preset_preview(root, parent):
         if plan["disabled"]:
             rows.append("未加入预览顺序：" + "、".join(plan["disabled"]))
 
+    window, panel = _read_only_preview(root, "MOD 预设（只读预览）", "preset_preview", heading, rows)
+    actions = ttk.Frame(panel, name="actions")
+    actions.grid(row=2, columnspan=2, sticky="ew")
+    if not missing and review["plan"]["ordered"]:
+        ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
+                   command=lambda: choose_handoff(window, library, selected)).pack(side="left")
+    ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+
+
+def _read_only_preview(root, title, panel_name, heading, rows):
+    import tkinter as tk
+    from tkinter import ttk
+
     window = tk.Toplevel(root)
-    window.title("MOD 预设（只读预览）")
-    panel = ttk.Frame(window, name="preset_preview", padding=12)
+    window.title(title)
+    panel = ttk.Frame(window, name=panel_name, padding=12)
     panel.pack(fill="both", expand=True)
     panel.columnconfigure(0, weight=1)
     panel.rowconfigure(1, weight=1)
@@ -217,12 +231,44 @@ def choose_preset_preview(root, parent):
     result.configure(yscrollcommand=scroll.set)
     result.grid(row=1, column=0, sticky="nsew", pady=8)
     scroll.grid(row=1, column=1, sticky="ns", pady=8)
-    actions = ttk.Frame(panel, name="actions")
-    actions.grid(row=2, columnspan=2, sticky="ew")
-    if not missing and review["plan"]["ordered"]:
-        ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
-                   command=lambda: choose_handoff(window, library, selected)).pack(side="left")
-    ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+    return window, panel
+
+
+def choose_received_handoff(root, parent):
+    from tkinter import filedialog, messagebox, ttk
+
+    folder = filedialog.askdirectory(parent=root, title="选择收到的 MOD 交接文件夹", mustexist=True)
+    if not folder:
+        return
+    try:
+        report = inspect_received_handoff(folder, _private_parent(parent) / LIBRARY_NAME)
+    except (OSError, ValueError, RecursionError):
+        messagebox.showerror("无法检查交接文件夹",
+                             "请选择带有有效 preset.json 的交接文件夹；没有导入任何文件。", parent=root)
+        return
+    valid = not report["issues"] and all(len(items) == 1 for items in report["matches"].values())
+    heading = "交接 ZIP 齐全。" if valid else "有交接文件需要核对。"
+    local = report["local"]
+    if local is None:
+        heading += "本地库或预设依赖未通过校验。"
+    elif local["missing"]:
+        heading += f"本地库仍缺 {len(local['missing'])} 个精确条目。"
+    else:
+        heading += "本地库已具备精确条目，预览顺序校验通过。"
+    rows = []
+    for name, pin in sorted(report["pins"].items()):
+        packages = report["matches"][name]
+        if not packages:
+            result = "交接缺少原始 ZIP"
+        elif len(packages) == 1:
+            result = f"匹配：{packages[0]}"
+        else:
+            result = "重复的精确 ZIP（请只保留一份）：" + "、".join(packages)
+        rows.append(f"{name} · 版本 {pin['version']} · {result}\n清单 SHA-256：{pin['sha256']}")
+    rows.extend(f"{kind}：{filename}" for kind, filename in report["issues"])
+    window, panel = _read_only_preview(root, "MOD 交接文件夹", "handoff_preview",
+                                       heading + " 未导入、未启用。", rows)
+    ttk.Button(panel, text="关闭", command=window.destroy).grid(row=2, columnspan=2, sticky="e")
 
 
 def choose_handoff(window, library, preset):
