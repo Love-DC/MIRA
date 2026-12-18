@@ -87,7 +87,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 local_windows_test_launch=None, prepare_private_mod_parent=None):
     import tkinter as tk
     from tkinter import ttk
+    from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
 
+    windows_library = is_windows()
     root = tk.Tk()
     root.title("MIRA · 应用库")
     root.geometry("780x520" if open_creator is not None else "780x440")
@@ -133,20 +135,31 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     scroll.grid(row=0, column=1, sticky="ns")
 
     clipboard_notice = tk.StringVar(value="")
+    support_snapshot = None
     identity_actions = ttk.Frame(detail)
     identity_actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
-    def copy_app_id():
-        picked = listing.curselection()
-        if not picked or help_open:
-            return
+    def copy_text(value):
         try:
             root.clipboard_clear()
-            root.clipboard_append(rows[picked[0]]["app_id"])
+            root.clipboard_append(value)
         except tk.TclError:
             clipboard_notice.set("无法复制。")
         else:
             clipboard_notice.set("已复制。")
+
+    def copy_app_id():
+        picked = listing.curselection()
+        if picked and not help_open:
+            copy_text(rows[picked[0]]["app_id"])
+
+    def copy_app_status():
+        picked = listing.curselection()
+        if not picked or help_open or support_snapshot is None:
+            return
+        row = rows[picked[0]]
+        if support_snapshot[0] == (row["app_id"], row["channel"]):
+            copy_text(support_snapshot[1])
 
     copy_id_button = ttk.Button(identity_actions, text="复制应用 ID", command=copy_app_id,
                                 state="disabled", name="copy_app_id")
@@ -172,6 +185,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         folder_button = ttk.Button(identity_actions, text="打开安装目录", command=open_selected_install_folder,
                                    state="disabled", name="open_approved_install_folder")
         folder_button.pack(side="left", padx=(6, 0))
+    support_button = None
+    if windows_library:
+        support_button = ttk.Button(identity_actions, text="复制状态", command=copy_app_status,
+                                    state="disabled", name="copy_app_status")
+        support_button.pack(side="left", padx=(6, 0))
     ttk.Label(identity_actions, textvariable=clipboard_notice).pack(side="left", padx=(6, 0))
 
     def show_detail(message):
@@ -249,6 +267,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         help_button.configure(text="返回")
         title.set("预览说明")
         copy_id_button.state(["disabled"])
+        if support_button is not None:
+            support_button.state(["disabled"])
         if folder_button is not None:
             folder_button.state(["disabled"])
         clipboard_notice.set("")
@@ -276,8 +296,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
-    from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
-    if is_windows():
+    if windows_library:
         add_steam_shortcuts_button(shell, root).grid(row=5, column=0, sticky="w", pady=(6, 0))
 
     def poll_test_operation():
@@ -413,7 +432,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                           failed="此次回退未确认完成：版本可能已变更、正在使用或未通过校验。未自动启动。")
 
     def refresh(_=None, *, preserve_help=False):
-        nonlocal help_open, rollback_shown, install_shown, uninstall_shown
+        nonlocal help_open, rollback_shown, install_shown, uninstall_shown, support_snapshot
         if not preserve_help or not help_open:
             help_open = False
             help_button.configure(text="预览说明")
@@ -442,6 +461,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         if preserve_help and help_open:
             return
         copy_id_button.state(["!disabled"] if picked else ["disabled"])
+        support_snapshot = None
+        if support_button is not None:
+            support_button.state(["!disabled"] if picked else ["disabled"])
         clipboard_notice.set("")
         if picked:
             row = rows[picked[0]]
@@ -487,6 +509,25 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                     hint += "\n另一个版本操作正在进行，完成后可继续。"
                 if identity in operation_notices:
                     hint = f"{operation_notices[identity]}\n{hint}"
+            if support_button is not None:
+                status = ("通过内置测试面板管理" if test_panel and (row["app_id"], row["channel"]) ==
+                          ("platform-check", "preview") else "仅展示，未开放安装或启动")
+                current = None
+                if local_windows_test_launch is not None:
+                    if globally_busy:
+                        status = "版本操作进行中"
+                    elif install_shown is not None:
+                        current = install_shown.expected_state[0]
+                        action = "可更新到" if update_shown else "可安装"
+                        status = f"{action}获批发行序号 {install_shown.sequence}"
+                    elif enabled:
+                        status = "可启动；当前无可用获批更新"
+                        current = uninstall_shown[0] if uninstall_shown is not None else None
+                summary = [f"应用：{name}", f"应用 ID：{row['app_id']}", f"渠道：{channel}"]
+                if current is not None:
+                    summary.append(f"当前版本：{current.version}（发行序号 {current.sequence}）")
+                summary.append(f"状态：{status}")
+                support_snapshot = ((row["app_id"], row["channel"]), "\n".join(summary))
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
         else:
             title.set("空应用库")
