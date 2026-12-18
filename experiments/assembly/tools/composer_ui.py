@@ -1293,7 +1293,18 @@ class Composer(ttk.Frame):
         except (OSError, ValueError) as exc:
             self.status.set(f"未启动试玩：{exc}")
         else:
-            self.status.set("已请求启动组装实验。")
+            pending = "已请求启动组装实验。"
+            self.status.set(pending)
+            self.after(750, self._check_saved_preview_start, self.preview_process, pending)
+
+    def _check_saved_preview_start(self, process, pending):
+        # Do not overwrite an unrelated toast or report a superseded child.
+        if process is not self.preview_process or self.status.get() != pending:
+            return
+        code = process.poll()
+        if isinstance(code, int) and code != 0:
+            self.status.set(f"试玩播放器提前退出（退出码 {code}）。"
+                            "作品和当前草稿未改动。请重试；若仍失败，请检查配套播放器是否完整。")
 
 
 def main():

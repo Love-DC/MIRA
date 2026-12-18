@@ -326,6 +326,48 @@ class ComposerTest(unittest.TestCase):
                     self.assertEqual(source.read_bytes(), original[source])
             confirm.assert_not_called()
 
+    def test_saved_play_reports_only_the_current_childs_early_nonzero_exit(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        status = SimpleNamespace(value="")
+        status.get = lambda: status.value
+        status.set = lambda message: setattr(status, "value", message)
+        child = Mock()
+        ui = SimpleNamespace(preview_configured=True, saved_preview=(self.parent, {}),
+                             saved_names=(), godot=self.engine, paired_root=None,
+                             preview_process=None, status=status, after=Mock(),
+                             _preview_running=lambda: False)
+        ui._start_preview = lambda *_: setattr(ui, "preview_process", child)
+        ui._check_saved_preview_start = lambda *args: Composer._check_saved_preview_start(ui, *args)
+
+        with patch("composer_ui.load_display_names", return_value=((), False)), \
+                patch("composer_ui.preview_args", return_value=[str(self.engine)]):
+            Composer._play(ui)
+        delay, callback, process, pending = ui.after.call_args.args
+        self.assertGreater(delay, 0)
+        self.assertIs(process, child)
+        self.assertEqual(status.get(), pending)
+
+        for exit_code in (None, 0):
+            child.poll.return_value = exit_code
+            callback(process, pending)
+            self.assertEqual(status.get(), pending)
+        child.poll.return_value = 1
+        ui.preview_process = Mock()
+        callback(process, pending)
+        self.assertEqual(status.get(), pending)
+        ui.preview_process = child
+        status.set("改动未保存。")
+        callback(process, pending)
+        self.assertEqual(status.get(), "改动未保存。")
+        status.set(pending)
+        callback(process, pending)
+        self.assertIn("试玩播放器提前退出（退出码 1）", status.get())
+        self.assertIn("作品和当前草稿未改动", status.get())
+        self.assertIn("请检查配套播放器是否完整", status.get())
+        self.assertEqual(self.parent.read_bytes(), self.original)
+
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog, terrain = inspect(self.parent)
         self.assertEqual(value, json.loads(self.original))
