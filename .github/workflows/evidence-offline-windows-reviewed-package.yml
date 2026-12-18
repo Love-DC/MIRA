@@ -1,0 +1,25 @@
+name: Exact offline reviewed Windows file consistency
+on:
+  push:
+    branches: ['evidence/windows-reviewed-package-byte-check-2ec9783']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2ec9783896727db4c050ea5174faf806afe53417
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-release.txt
+      - name: Verify offline bytes with only generic inert fixtures
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '2ec9783896727db4c050ea5174faf806afe53417') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          python -m unittest discover -s tests -p test_check_reviewed_windows_package.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
