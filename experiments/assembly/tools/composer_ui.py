@@ -562,6 +562,9 @@ class Composer(ttk.Frame):
         self.status_label = ttk.Label(body, textvariable=self.status, justify="left")
         self.preview_label = ttk.Label(body, textvariable=self.preview, justify="left")
         help_label = ttk.Label(body, text=preview_help, justify="left")
+        self.copy_lineage_button = ttk.Button(
+            body, name="copy_work_lineage", text="复制作品来源指纹", command=self._copy_lineage,
+        )
         detail_labels = (self.origin_label, self.status_label, self.preview_label, help_label)
 
         def wrap_text(event):
@@ -588,9 +591,11 @@ class Composer(ttk.Frame):
             canvas.yview_scroll(direction, "pages")
             return "break"
 
-        for row, label in enumerate(detail_labels):
+        for row, label in zip((0, 1, 2, 4), detail_labels):
             label.grid(row=row, column=0, sticky="ew", pady=(0, 3 if row < 3 else 0))
-        for widget in (canvas, body, *detail_labels):
+        self.copy_lineage_button.grid(row=3, column=0, sticky="w", pady=(0, 4))
+        self.copy_lineage_button.grid_remove()
+        for widget in (canvas, body, self.copy_lineage_button, *detail_labels):
             widget.bind("<MouseWheel>", wheel)
             widget.bind("<Button-4>", wheel)
             widget.bind("<Button-5>", wheel)
@@ -614,6 +619,7 @@ class Composer(ttk.Frame):
         except (OSError, ValueError) as exc:
             self.parent_path = self.parent_value = None
             self.active_package = self.import_origin = None
+            self.copy_lineage_button.grid_remove()
             self.parent_label.set("未创建组合")
             self.save_button.state(["disabled"])
             self.status.set(f"无法新建组合：{exc}")
@@ -713,6 +719,7 @@ class Composer(ttk.Frame):
             if receipt:
                 # The source belongs to the opened work, not to the latest action message.
                 self.parent_label.set(title + "\n" + self._receipt_hint())
+                self.copy_lineage_button.grid()
                 self.save_button.configure(text="另存作品包…")
                 title = "共享作品已打开，可直接试玩。" if self.preview_configured else "共享作品已打开。"
                 self.status.set(title + "改动请另存，原包不变。")
@@ -729,11 +736,29 @@ class Composer(ttk.Frame):
         declared = receipt.declared_upstream[:12] if receipt.declared_upstream else "未声明"
         return f"本包指纹：{receipt.fingerprint[:12]} · 上游自述：{declared}"
 
+    def _copy_lineage(self):
+        receipt = self.import_origin
+        if receipt is None:
+            return
+        # Only the receipt already computed at open; no paths, account names,
+        # lookups or implication that the declared upstream claimed authorship.
+        lines = [f"work_sha256={receipt.fingerprint}"]
+        if receipt.declared_upstream:
+            lines.append(f"declared_parent_sha256={receipt.declared_upstream}")
+        try:
+            self.clipboard_clear()
+            self.clipboard_append("\n".join(lines))
+        except tk.TclError:
+            self.status.set("无法复制作品来源指纹。")
+        else:
+            self.status.set("已复制已打开作品的完整指纹。上游如有列出，是作品包的自述，不是签名。")
+
     def _show_selection(self, selection, path, label, *, names=()):
         # Switch save format only after a new selection has been validated.
         self._forget_mod_trial()
         self._forget_mod_export()
         self.active_package = self.import_origin = None
+        self.copy_lineage_button.grid_remove()
         self._last_saved_recipe = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
