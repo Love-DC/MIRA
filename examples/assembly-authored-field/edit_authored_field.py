@@ -1,0 +1,190 @@
+"""Source-mode graphical editor for the data-only authored Assembly field."""
+from pathlib import Path
+import subprocess
+import sys
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from run_authored_field import EXAMPLE, FIXTURE, FOGS, ROUTES, check_board, read_board
+
+CELL = 18
+COLORS = {".": "#263b44", "#": "#a98760", "A": "#f3c27c", "B": "#92d9e4"}
+
+
+class FieldGrid:
+    def __init__(self, data):
+        self.rows = [list(row) for row in check_board(data).decode("ascii").splitlines()]
+
+    def paint(self, x, y, mark):
+        if mark not in COLORS or not (0 <= x < 32 and 0 <= y < 24):
+            return False
+        old = self.rows[y][x]
+        if old == mark:
+            return False
+        if old in "AB":
+            raise ValueError("先移动占用这一格的侦察员。两名侦察员不能共用一格。")
+        if mark in "AB":
+            for row in self.rows:
+                if mark in row:
+                    row[row.index(mark)] = "."
+                    break
+        self.rows[y][x] = mark
+        return True
+
+    def bytes(self):
+        return check_board(("\n".join("".join(row) for row in self.rows) + "\n").encode("ascii"))
+
+
+class FieldEditor(ttk.Frame):
+    def __init__(self, root):
+        super().__init__(root, padding=12)
+        self.pack(fill="both", expand=True)
+        self.field = FieldGrid(read_board(FIXTURE))
+        self.saved = None
+        self.baseline = self.field.bytes()
+        self.player = None
+        self._tiles = {}
+        root.title("Assembly · 自制地图")
+        root.protocol("WM_DELETE_WINDOW", self._close_window)
+        bar = ttk.Frame(self)
+        bar.pack(fill="x")
+        self.tool = tk.StringVar(master=root, value="#")
+        for label, mark in (("墙", "#"), ("空地", "."), ("侦察员 A", "A"), ("侦察员 B", "B")):
+            ttk.Radiobutton(bar, text=label, variable=self.tool, value=mark).pack(side="left", padx=(0, 8))
+        self.canvas = tk.Canvas(self, width=32 * CELL, height=24 * CELL, highlightthickness=0, borderwidth=0)
+        self.canvas.pack(pady=8)
+        self.canvas.bind("<ButtonPress-1>", self._paint)
+        self.canvas.bind("<B1-Motion>", self._drag)
+        options = ttk.Frame(self)
+        options.pack(fill="x")
+        self.routes = tk.StringVar(master=root, value="grid_astar")
+        self.fog = tk.StringVar(master=root, value="simple_fog")
+        for label, var, choices in (("寻路", self.routes, ROUTES), ("迷雾", self.fog, FOGS)):
+            ttk.Label(options, text=label).pack(side="left")
+            ttk.Combobox(options, textvariable=var, values=choices, state="readonly",
+                         width=13).pack(side="left", padx=(4, 12))
+        actions = ttk.Frame(self)
+        actions.pack(fill="x", pady=(7, 0))
+        ttk.Button(actions, text="打开文本地图…", command=self.open_board).pack(side="left")
+        self.save_button = ttk.Button(actions, text="另存地图…", command=self.save_board)
+        self.save_button.pack(side="left", padx=6)
+        self.play_button = ttk.Button(actions, text="试玩已保存地图…", command=self.play_board)
+        self.play_button.pack(side="left")
+        self.status = tk.StringVar(master=root, value="点选工具后画地图；保存为可分享的普通 .txt。")
+        ttk.Label(self, textvariable=self.status, wraplength=32 * CELL, justify="left").pack(
+            anchor="w", pady=(8, 0))
+        self._draw()
+
+    def _draw(self):
+        for y, row in enumerate(self.field.rows):
+            for x, mark in enumerate(row):
+                prior = self._tiles.get((x, y))
+                if prior is not None:
+                    before, tile, label = prior
+                    if before == mark:
+                        continue
+                    self.canvas.itemconfigure(tile, fill=COLORS[mark])
+                    self.canvas.itemconfigure(label, text=mark if mark in "AB" else "")
+                else:
+                    left, top = x * CELL, y * CELL
+                    tile = self.canvas.create_rectangle(
+                        left, top, left + CELL, top + CELL, fill=COLORS[mark], outline="#314b55")
+                    label = self.canvas.create_text(left + CELL / 2, top + CELL / 2,
+                                                    text=mark if mark in "AB" else "", fill="#15212b")
+                self._tiles[x, y] = (mark, tile, label)
+        self.play_button.configure(state="normal" if self.saved is not None
+                                   and self.field.bytes() == self.baseline else "disabled")
+
+    def _paint(self, event):
+        try:
+            changed = self.field.paint(event.x // CELL, event.y // CELL, self.tool.get())
+        except ValueError as error:
+            self.status.set(str(error))
+            return
+        if changed:
+            self.status.set("地图已修改；先另存再试玩。")
+            self._draw()
+
+    def _drag(self, event):
+        if self.tool.get() in ("#", "."):
+            self._paint(event)
+
+    def _close_window(self):
+        if self.field.bytes() != self.baseline and not messagebox.askokcancel(
+                "丢弃草稿？", "地图还有未保存的改动。", parent=self, default=messagebox.CANCEL):
+            return
+        self.winfo_toplevel().destroy()
+
+    def open_board(self):
+        source = filedialog.askopenfilename(parent=self, title="打开纯文本地图", filetypes=[("文本地图", "*.txt")])
+        if not source:
+            return
+        try:
+            incoming = read_board(Path(source))
+        except (OSError, ValueError) as error:
+            self.status.set(f"地图未打开：{error}")
+            return
+        if self.field.bytes() != self.baseline and not messagebox.askokcancel(
+                "丢弃草稿？", "打开此地图会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
+            return
+        self.field = FieldGrid(incoming)
+        self.saved, self.baseline = Path(source), incoming
+        self.status.set("地图已打开。原文件不会被覆盖。")
+        self._draw()
+
+    def save_board(self):
+        target = filedialog.asksaveasfilename(parent=self, title="另存纯文本地图", initialfile="my-field.txt",
+                                              defaultextension=".txt", confirmoverwrite=False,
+                                              filetypes=[("文本地图", "*.txt")])
+        if not target:
+            return
+        target = Path(target)
+        if target.suffix.lower() != ".txt":
+            self.status.set("请选择 .txt 文件名。")
+            return
+        data = self.field.bytes()
+        try:
+            with target.open("xb") as output:
+                output.write(data)
+        except FileExistsError:
+            self.status.set("文件已存在，未覆盖；请另选新文件名。")
+            return
+        except OSError:
+            self.status.set("未保存地图。请检查目标文件夹权限。")
+            return
+        self.saved, self.baseline = target, data
+        self.status.set(f"已另存 {target.name}。可分享这个文本文件，或显式试玩。")
+        self._draw()
+
+    def play_board(self):
+        if self.saved is None or self.field.bytes() != self.baseline:
+            return
+        if self.player is not None and self.player.poll() is None:
+            self.status.set("试玩仍在运行，先关闭那个窗口。")
+            return
+        executable = filedialog.askopenfilename(parent=self, title="选择可信的本地 Godot 4 可执行文件",
+                                                filetypes=[("Godot 可执行文件", "*.exe"), ("所有文件", "*")])
+        if not executable:
+            return
+        try:
+            if read_board(self.saved) != self.baseline:
+                raise ValueError("地图文件已变，重新打开或另存后再试玩。")
+            self.player = subprocess.Popen(
+                [sys.executable, str(EXAMPLE / "run_authored_field.py"), "--godot", executable,
+                 str(self.saved), "--routes", self.routes.get(), "--fog", self.fog.get()],
+                shell=False, stdin=subprocess.DEVNULL,
+            )
+        except (OSError, ValueError) as error:
+            self.status.set(f"未启动试玩：{error}")
+            return
+        self.status.set("已请求独立试玩；不读取或写入游戏进度。")
+
+
+def main():
+    root = tk.Tk()
+    FieldEditor(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
