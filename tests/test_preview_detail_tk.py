@@ -39,22 +39,42 @@ class PreviewDetailTkTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows standard startup selection")
     def test_default_windows_startup_selects_bundled_preview_only_when_available(self):
+        from hashlib import sha256
+        from importlib.util import module_from_spec, spec_from_file_location
         from tkinter import Tk
         from unittest.mock import Mock
 
         from desktop import app
 
-        catalog = Path(__file__).resolve().parents[1] / "fixtures" / "preview"
+        repo = Path(__file__).resolve().parents[1]
+        catalog = repo / "fixtures" / "preview"
+        spec = spec_from_file_location("mira_preview_fixture_entry", repo / "packaging/windows/entrypoint.py")
+        entry = module_from_spec(spec)
+        spec.loader.exec_module(entry)
         with TemporaryDirectory() as work:
             profile = Path(work) / "isolated-fixture-store"
-            bundle = Path(work) / "trusted-packaged-fixture-location"
+            fixture_files = Path(work) / "fixtures/platform-check-preview"
+            pins = {}
+            for slot in ("A", "B"):
+                payload = fixture_files / slot / "platform-check.exe"
+                payload.parent.mkdir(parents=True)
+                payload.write_bytes(slot.encode())
+                pins[slot] = sha256(slot.encode()).hexdigest()
+            with patch("platform_core.fixture_install.PINS", {"Windows": pins}):
+                bundle = entry.bundled_fixture(Path(work))
+                self.assertEqual(bundle, fixture_files)
+                (bundle / "B" / "platform-check.exe").write_bytes(b"changed")
+                invalid = entry.bundled_fixture(Path(work))
+                self.assertIsNone(invalid)
+                (bundle / "B" / "platform-check.exe").write_bytes(b"B")
             cases = (
                 ("packaged-default", [], {"default_fixture_dir": bundle}, "Platform Check"),
                 ("explicit-catalog", ["--catalog", str(catalog)], {"default_fixture_dir": bundle},
                  "Unbroken Frontier"),
                 ("manual-fixture", ["--platform-check-dir", str(bundle)], {"default_fixture_dir": bundle},
                  "Unbroken Frontier"),
-                ("missing-bundle", [], {"default_fixture_unavailable": True}, "Unbroken Frontier"),
+                ("missing-bundle", [], {"default_fixture_dir": invalid, "default_fixture_unavailable": True},
+                 "Unbroken Frontier"),
                 ("creator-edition", [], {"default_fixture_dir": bundle, "open_creator": Mock()},
                  "Unbroken Frontier"),
             )
@@ -84,6 +104,11 @@ class PreviewDetailTkTests(unittest.TestCase):
                             self.assertTrue(panel.winfo_viewable())
                             self.assertTrue(panel.nametowidget("install_a").instate(["!disabled"]))
                             self.assertTrue(panel.nametowidget("launch_installed").instate(["disabled"]))
+                            listing.selection_clear(0, "end")
+                            listing.selection_set(0)
+                            listing.event_generate("<<ListboxSelect>>")
+                            root.update()
+                            self.assertEqual(title.get(), "Unbroken Frontier")
                         self.assertFalse(profile.exists())
                         prepare.assert_not_called()
                     finally:
