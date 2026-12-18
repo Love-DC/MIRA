@@ -350,8 +350,10 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             globally_busy = pending_operation is not None
             busy_here = globally_busy and pending_operation[0] == identity
             install_shown = local_windows_test_launch.install_candidate(selected) if selected and not globally_busy else None
-            actions[0].configure(text="安装已批准版本" if install_shown is not None else "安装",
-                                 command=install_selected_test,
+            update_shown = install_shown is not None and install_shown.expected_state[0] is not None
+            install_label = ("更新已批准版本" if update_shown else
+                             "安装已批准版本" if install_shown is not None else "安装")
+            actions[0].configure(text=install_label, command=install_selected_test,
                                  state="normal" if install_shown is not None else "disabled")
             enabled = bool(selected) and not busy_here and local_windows_test_launch.available(selected)
             actions[1].configure(text="启动已批准测试版" if enabled else "启动",
@@ -384,7 +386,14 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                     hint += f"\n当前：{current.version}；上个获批：{previous.version}。回退不会自动启动。"
             if local_windows_test_launch is not None:
                 if install_shown is not None:
-                    hint = f"发行序号 {install_shown.sequence} 已获本地批准。点击安装才会核验并下载，不会自动启动。"
+                    if update_shown:
+                        current = install_shown.expected_state[0]
+                        hint = (f"当前：{current.version}。发行序号 {install_shown.sequence} 已获本地批准，可更新。"
+                                "点击更新才会核验并下载，不会自动启动。")
+                        if rollback_shown is not None:
+                            hint += f"\n上个获批：{rollback_shown[1].version}。回退不会自动启动。"
+                    else:
+                        hint = f"发行序号 {install_shown.sequence} 已获本地批准。点击安装才会核验并下载，不会自动启动。"
                     if enabled:
                         hint += "\n当前安装版本仍可单独启动。"
                 if busy_here:
