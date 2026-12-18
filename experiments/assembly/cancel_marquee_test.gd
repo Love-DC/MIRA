@@ -67,7 +67,8 @@ func run() -> void:
 	print("MIRA_FIELD_INPUT sidebar_left=%d field_order=%d sidebar_right=%d" %
 		[int(left_kept_squad), int(map_order), int(right_kept_order)])
 	var retarget_safe := verify_declined_retarget()
-	quit(0 if ok and left_kept_squad and map_order and right_kept_order and retarget_safe else 1)
+	var routes_safe := preload("res://path_grid_cache_test.gd").verify()
+	quit(0 if ok and left_kept_squad and map_order and right_kept_order and retarget_safe and routes_safe else 1)
 
 func verify_declined_retarget() -> bool:
 	var units: RefCounted = preload("res://unit_orders.gd").new()
