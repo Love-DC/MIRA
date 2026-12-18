@@ -225,7 +225,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     body.bind("<Shift-Tab>", lambda event: move_detail_focus(event, backward=True))
     empty_detail = "未加载应用目录。Windows 用户可从开始菜单打开「MIRA Preview」，查看随预览版提供的应用目录。"
     show_detail(empty_detail)
+    preview_toolbar = None
     if prepare_private_mod_parent is not None and mod_import_root is None:
+        preview_toolbar = ttk.Frame(shell, name="preview_toolbar")
+        preview_toolbar.grid(row=2, column=0, sticky="w")
+
         def open_installed_mod_library():
             from tkinter import messagebox
             from desktop.mod_import_ui import show_library
@@ -249,7 +253,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             show_library(root, parent)
 
         ttk.Button(shell, text="本地 MOD 库…", name="open_installed_mod_library",
-                   command=open_installed_mod_library).grid(row=2, column=0, sticky="w", padx=(0, 8))
+                   command=open_installed_mod_library).grid(
+                       in_=preview_toolbar, row=0, column=0, sticky="w", padx=(0, 8))
     buttons = ttk.Frame(shell)
     buttons.grid(row=2, column=1, sticky="w")
     actions = [ttk.Button(buttons, text=t, state="disabled", name=n)
@@ -343,7 +348,10 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if windows_library:
         root.bind("<F1>", keyboard_preview_help)
     help_button = ttk.Button(shell, text="预览说明", command=toggle_preview_help, name="preview_help")
-    help_button.grid(row=2, column=0, sticky="w")
+    if preview_toolbar is None:
+        help_button.grid(row=2, column=0, sticky="w")
+    else:
+        help_button.grid(in_=preview_toolbar, row=0, column=1, sticky="w")
     ttk.Label(shell, text=("签名目录已验证 · 仅测试面板允许安装已知制品" if trusted else
                            "离线目录预览 · 还未接入可信安装源")).grid(row=3, column=0, columnspan=2, sticky="w", pady=(16, 0))
 

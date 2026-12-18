@@ -37,6 +37,56 @@ class PreviewDetailTkTests(unittest.TestCase):
             root.tk.call("after", "cancel", callback)
         root.destroy()
 
+    @unittest.skipUnless(os.name == "nt", "Windows preview startup wiring")
+    def test_standard_windows_footer_has_independent_help_and_mod_hit_areas(self):
+        from unittest.mock import Mock
+
+        prepare = Mock(side_effect=AssertionError("cancelling the prompt must not create a MOD directory"))
+        rows = [{"app_id": "unbroken-frontier", "channel": "preview"}]
+        root, listing, title, _ = make_window(rows, prepare_private_mod_parent=prepare)
+        try:
+            root.geometry("545x400")
+            root.update()
+            shell = listing.master
+            mod = shell.nametowidget("open_installed_mod_library")
+            help_button = shell.nametowidget("preview_help")
+
+            def bounds(widget):
+                x, y = widget.winfo_rootx(), widget.winfo_rooty()
+                return x, y, x + widget.winfo_width(), y + widget.winfo_height()
+
+            def hit(widget):
+                x, y, right, bottom = bounds(widget)
+                return root.winfo_containing((x + right) // 2, (y + bottom) // 2)
+
+            def click(widget):
+                x, y = widget.winfo_width() // 2, widget.winfo_height() // 2
+                widget.event_generate("<Enter>", x=x, y=y)
+                widget.event_generate("<ButtonPress-1>", x=x, y=y)
+                root.update()
+                widget.event_generate("<ButtonRelease-1>", x=x, y=y)
+                root.update()
+
+            a, b = bounds(mod), bounds(help_button)
+            print(f"MIRA_STANDARD_FOOTER mod={a} help={b} mod_hit={hit(mod)} help_hit={hit(help_button)}")
+            self.assertTrue(mod.winfo_viewable() and help_button.winfo_viewable())
+            self.assertTrue(a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1])
+            self.assertIs(hit(mod), mod)
+            self.assertIs(hit(help_button), help_button)
+            with patch("tkinter.messagebox.askokcancel", return_value=False) as confirm:
+                click(mod)
+                confirm.assert_called_once()
+                self.assertIn("MOD", confirm.call_args.args[0])
+                self.assertEqual(title.get(), "Unbroken Frontier")
+                click(help_button)
+                self.assertEqual(title.get(), "预览说明")
+                confirm.assert_called_once()
+                click(help_button)
+                self.assertEqual(title.get(), "Unbroken Frontier")
+            prepare.assert_not_called()
+        finally:
+            self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 
