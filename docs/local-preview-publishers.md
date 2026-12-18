@@ -82,3 +82,16 @@ python -m tools.run_local_windows_preview --feed https://127.0.0.1:8443/ --feed-
 配置检查不联网、不改文件；打开窗口会按原流程读取签名目录。只有在列表选择
 精确匹配独立批准的游戏，并点击「安装已批准版本」后才会请求并验证目标制品。
 不会自动启动，也不为 Unbroken Frontier 或内置 Platform Check 开启新入口。
+
+### 离线核对已送审的最终 Windows 文件
+
+在上传私有候选或运行上述测试入口前，可先比较本地最终 ZIP、发行清单和已经
+从独立渠道取得并固定摘要的审批文件。它不读取信任根、不联网、不解包、不运行制品；
+通过只表示这些本地字节与审核输入一致，不表示证书/TUF 已验或准予安装。
+
+```powershell
+python -m tools.check_reviewed_windows_package --archive $finalZip --release $releaseJson --approval $reviewJson --approval-sha256 $independentReviewSha256 --sequence 1
+```
+
+三个文件均使用已有的本机绝对路径，序号明确选用本次审核的版本。独立批准与
+它自己的可信摘要不可由候选 ZIP、库存列表或待验证的下载源生成。本检查不能启用 UF。

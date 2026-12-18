@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+from typing import BinaryIO
 from zipfile import BadZipFile, ZipFile
 
 from .desktop_bundle import _MAX_FILES, _parts, _plan, prepare_desktop_candidate
@@ -108,7 +109,7 @@ def _entry_digest(directory: Path, entrypoint: str, files: dict[str, str], *,
     return _digest(directory / entrypoint)
 
 
-def _cached_entry_digest(archive: Path, entrypoint: str, files: dict[str, str]) -> str:
+def _cached_entry_digest(archive: Path | BinaryIO, entrypoint: str, files: dict[str, str]) -> str:
     """Hash approved contents from the verified cache without extracting it."""
     with ZipFile(archive) as bundle:
         members = {"/".join(parts): item for item, parts, directory
