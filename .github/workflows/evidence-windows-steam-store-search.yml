@@ -1,0 +1,27 @@
+name: Windows fixed official Steam store search evidence
+on:
+  push:
+    branches: [evidence/windows-steam-known-store-search-e842a9c]
+permissions:
+  contents: read
+jobs:
+  windows-steam-store-search:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e842a9c685979d686665e746092dd1b21e43938e
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - run: python -m pip install -r requirements-release.txt
+      - name: Exercise actual Windows Tk search, Steam link import and explicit run
+        env:
+          MIRA_TEST_TK: '1'
+        shell: pwsh
+        run: |
+          $checked = git rev-parse HEAD
+          if ($checked -cne 'e842a9c685979d686665e746092dd1b21e43938e') { throw 'Unexpected checkout' }
+          python -m unittest discover -s tests -p test_steam_shortcuts.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
