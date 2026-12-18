@@ -753,18 +753,32 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         notice.grid(row=0, column=3, sticky="w", padx=(4, 0))
         labels = [label.casefold() for label in listing.get(0, "end")]
         app_ids = [row["app_id"].casefold() for row in rows]
+        available_only = tk.BooleanVar(master=root, value=False)
+
+        def has_lifecycle_entry(index):
+            if index == fixture_index and fixture_panel is not None:
+                if test_panel and not bundled_unavailable:
+                    return True
+                return fixture_panel.nametowidget("launch_installed").instate(["!disabled"])
+            host = local_windows_test_launch
+            return host is not None and (host.available(rows[index])
+                                        or host.install_candidate(rows[index]) is not None)
 
         def run_lookup(_event=None):
             query.focus_set()
             needle = query.get().strip().casefold()
-            if not needle:
+            only_available = available_only.get()
+            if not needle and not only_available:
                 notice.configure(text="输入名称或 ID")
                 return "break"
-            matches = [i for i, app_id in enumerate(app_ids) if needle == app_id]
+            hits = ([i for i, app_id in enumerate(app_ids) if needle in app_id or needle in labels[i]]
+                    if needle else range(len(rows)))
+            if only_available:
+                hits = [i for i in hits if has_lifecycle_entry(i)]
+            exact = [i for i in hits if needle and needle == app_ids[i]]
+            matches = exact or hits
             if not matches:
-                matches = [i for i, app_id in enumerate(app_ids) if needle in app_id or needle in labels[i]]
-            if not matches:
-                notice.configure(text="未找到")
+                notice.configure(text="未找到可安装或启动的条目" if only_available else "未找到")
                 return "break"
             current = listing.curselection()
             at = current[0] if current else -1
@@ -797,7 +811,10 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         find_button.grid(row=0, column=1, padx=4)
         close_button = ttk.Button(lookup, text="关闭", width=5, command=close_lookup, name="close_lookup")
         close_button.grid(row=0, column=2)
-        for control in (query, find_button, close_button):
+        only = ttk.Checkbutton(lookup, text="只找可安装或启动", name="only_managed_entries",
+                               variable=available_only, command=lambda: notice.configure(text=""))
+        only.grid(row=1, column=0, columnspan=4, sticky="w")
+        for control in (query, find_button, close_button, only):
             control.bind("<Escape>", close_lookup)
         query.bind("<Return>", run_lookup)
         query.bind("<KP_Enter>", run_lookup)
