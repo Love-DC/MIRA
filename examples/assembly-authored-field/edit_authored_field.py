@@ -60,9 +60,11 @@ class FieldGrid:
 
 
 class FieldEditor(ttk.Frame):
-    def __init__(self, root):
+    def __init__(self, root, *, play_verified_board=None):
         super().__init__(root, padding=12)
         self.pack(fill="both", expand=True)
+        # The host may offer an already trusted player, not an executable path.
+        self.play_verified_board = play_verified_board
         self.field = FieldGrid(read_board(FIXTURE))
         self.saved = None
         self.baseline = self.field.bytes()
@@ -296,7 +298,7 @@ class FieldEditor(ttk.Frame):
             self.player_status.set(f"试玩未能正常结束（退出码 {result}）。请确认本机 Godot 4 能单独运行，"
                                    "再点击试玩重新选择。地图未改动。")
 
-    def _verified_play_args(self):
+    def _verified_play_data(self):
         if self.saved is None or self.field.bytes() != self.baseline:
             return None
         routes, fog = self.routes.get(), self.fog.get()
@@ -310,6 +312,13 @@ class FieldEditor(ttk.Frame):
         if saved_bytes != self.baseline:
             self.player_status.set("无法读取同一份已保存地图。请重新打开地图，或另存后再试玩。")
             return None
+        return saved_bytes, routes, fog
+
+    def _verified_play_args(self):
+        verified = self._verified_play_data()
+        if verified is None:
+            return None
+        saved_bytes, routes, fog = verified
         return ["--expect-sha256", sha256(saved_bytes).hexdigest(), "--routes", routes, "--fog", fog]
 
     def copy_play_args(self):
@@ -345,6 +354,17 @@ class FieldEditor(ttk.Frame):
             return
         if self.player is not None and self.player.poll() is None:
             self.player_status.set("上一次试玩进程仍在运行。若试玩窗口已打开，请先关闭它。")
+            return
+        if self.play_verified_board is not None:
+            verified = self._verified_play_data()
+            if verified is None:
+                return
+            try:
+                self.play_verified_board(*verified)
+            except (OSError, ValueError, RuntimeError):
+                self.player_status.set("未能启动配套试玩。地图未改动。")
+            else:
+                self.player_status.set("已请求配套试玩；地图未改动。")
             return
         executable = filedialog.askopenfilename(parent=self, title="选择可信的本地 Godot 4 可执行文件",
                                                 filetypes=[("Godot 可执行文件", "*.exe"), ("所有文件", "*")])
