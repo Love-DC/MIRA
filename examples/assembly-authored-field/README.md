@@ -8,7 +8,9 @@ python examples/assembly-authored-field/edit_authored_field.py
 
 Walls and empty tiles can be drawn by dragging; click to move scout A or B. Keep one scout per tile, save a new text file, then explicitly select your local Godot 4 executable to try the saved map with the chosen bundled route/fog options.
 
-Copy `field.txt`, then edit 24 lines of 32 characters: `.` is space, `#` is a wall, and `A` and `B` are each scout's one starting square. Open an existing gap in the wall or make a new one, save the text, and try it:
+Turn on **显示 A 的可达区域** while painting to see where scout A can walk by cardinal terrain alone; an isolated B gets a different outline and explicit text. The overlay neither modifies the map nor blocks saving. It does not evaluate fog, unit collisions or the selected route provider; use actual Play or verification for that.
+
+Alternatively, copy `field.txt`, then edit 24 lines of 32 characters: `.` is space, `#` is a wall, and `A` and `B` are each scout's one starting square. Open an existing gap in the wall or make a new one, save the text, and try it:
 
 ```powershell
 python examples/assembly-authored-field/run_authored_field.py --godot "C:/Godot/Godot.exe" "C:/Temp/my-field.txt"

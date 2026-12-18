@@ -5,9 +5,13 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from field_connectivity import connected_field
 from run_authored_field import EXAMPLE, FIXTURE, FOGS, ROUTES, check_board, read_board
 
 CELL = 18
+CELL_BORDER = "#314b55"
+REACHABLE_BORDER = "#78dba8"
+ISOLATED_SPAWN_BORDER = "#ed977c"
 COLORS = {".": "#263b44", "#": "#a98760", "A": "#f3c27c", "B": "#92d9e4"}
 
 
@@ -44,6 +48,7 @@ class FieldEditor(ttk.Frame):
         self.baseline = self.field.bytes()
         self.player = None
         self._tiles = {}
+        self.show_connections = tk.BooleanVar(master=root, value=False)
         root.title("Assembly · 自制地图")
         root.protocol("WM_DELETE_WINDOW", self._close_window)
         bar = ttk.Frame(self)
@@ -70,6 +75,11 @@ class FieldEditor(ttk.Frame):
         self.save_button.pack(side="left", padx=6)
         self.play_button = ttk.Button(actions, text="试玩已保存地图…", command=self.play_board)
         self.play_button.pack(side="left")
+        self.connectivity_button = ttk.Checkbutton(
+            actions, text="显示 A 的可达区域", variable=self.show_connections, command=self._draw_connectivity)
+        self.connectivity_button.pack(side="left", padx=6)
+        self.connectivity_status = tk.StringVar(master=root)
+        ttk.Label(self, textvariable=self.connectivity_status).pack(anchor="w", pady=(7, 0))
         self.status = tk.StringVar(master=root, value="点选工具后画地图；保存为可分享的普通 .txt。")
         ttk.Label(self, textvariable=self.status, wraplength=32 * CELL, justify="left").pack(
             anchor="w", pady=(8, 0))
@@ -88,12 +98,28 @@ class FieldEditor(ttk.Frame):
                 else:
                     left, top = x * CELL, y * CELL
                     tile = self.canvas.create_rectangle(
-                        left, top, left + CELL, top + CELL, fill=COLORS[mark], outline="#314b55")
+                        left, top, left + CELL, top + CELL, fill=COLORS[mark], outline=CELL_BORDER)
                     label = self.canvas.create_text(left + CELL / 2, top + CELL / 2,
                                                     text=mark if mark in "AB" else "", fill="#15212b")
                 self._tiles[x, y] = (mark, tile, label)
+        if self.show_connections.get():
+            self._draw_connectivity()
         self.play_button.configure(state="normal" if self.saved is not None
                                    and self.field.bytes() == self.baseline else "disabled")
+
+    def _draw_connectivity(self):
+        visible = self.show_connections.get()
+        if visible:
+            reachable, other_spawn = connected_field(self.field.rows)
+            summary = "A 与 B 连通" if other_spawn in reachable else "A 与 B 不连通"
+            self.connectivity_status.set(f"{summary}（四向地形预览，不保证实际玩法）")
+        else:
+            reachable, other_spawn = set(), None
+            self.connectivity_status.set("")
+        for cell, (_, rectangle, _) in self._tiles.items():
+            outline = (REACHABLE_BORDER if cell in reachable else
+                       ISOLATED_SPAWN_BORDER if cell == other_spawn else CELL_BORDER)
+            self.canvas.itemconfigure(rectangle, outline=outline)
 
     def _paint(self, event):
         try:
