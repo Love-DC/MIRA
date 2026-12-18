@@ -5,7 +5,7 @@ import platform
 import re
 import stat
 from tempfile import NamedTemporaryFile
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from desktop.fixture_ui import default_store
 
@@ -52,6 +52,17 @@ def _title(value):
     if type(value) is not str or not 1 <= len(value) <= 60 or not value.isprintable() or not value.strip(" "):
         raise ValueError("请输入 1–60 个可见字符作为显示名称。")
     return value.strip(" ")
+
+
+def _store_search_url(value):
+    # The player supplies search text, never a host, path or shell command.
+    return "https://store.steampowered.com/search/?" + urlencode({"term": _title(value)})
+
+
+def _open_store_search(value):
+    if not is_windows():
+        raise ValueError("此快捷方式仅支持 Windows。")
+    os.startfile(_store_search_url(value), "open")
 
 
 def _settings():
@@ -127,8 +138,8 @@ def _show_panel(root, path):
     panel.pack(fill="both", expand=True)
     panel.columnconfigure(1, weight=1)
     panel.rowconfigure(3, weight=1)
-    ttk.Label(panel, text="只保存快捷方式。登录、拥有资格、安装和更新由 Steam 处理。").grid(
-        row=0, columnspan=3, sticky="w", pady=(0, 8))
+    ttk.Label(panel, text="只保存快捷方式，安装与更新仍由 Steam 负责。可先用名称在浏览器搜索，再把官方商店链接粘贴回来。",
+              wraplength=440).grid(row=0, columnspan=3, sticky="w", pady=(0, 8))
     ttk.Label(panel, text="显示名称").grid(row=1, column=0, sticky="w")
     title = ttk.Entry(panel, name="game_title", width=32)
     title.grid(row=1, column=1, sticky="ew")
@@ -171,6 +182,17 @@ def _show_panel(root, path):
             listing.activate(index)
             listing.see(index)
         refresh_buttons()
+
+    def search_store():
+        try:
+            _open_store_search(title.get())
+        except ValueError as error:
+            status.configure(text=str(error))
+            return
+        except OSError:
+            status.configure(text="无法打开默认浏览器；快捷方式未改变。")
+            return
+        status.configure(text="已请求打开 Steam 官方商店搜索。选中游戏后可将页面链接粘贴回来。")
 
     def add():
         nonlocal entries
@@ -248,6 +270,8 @@ def _show_panel(root, path):
         refresh_rows()
         status.configure(text="已移除快捷方式，未卸载游戏或修改存档。")
 
+    ttk.Button(panel, name="search_steam_store", text="在浏览器搜索 Steam", command=search_store).grid(
+        row=1, column=2, padx=(6, 0))
     ttk.Button(panel, name="add_steam_game", text="添加快捷方式", command=add).grid(row=2, column=2, padx=(6, 0))
     rename_button = ttk.Button(panel, name="rename_steam_game", text="保存名称", command=rename_selected)
     rename_button.grid(row=4, column=2, sticky="e", padx=(6, 0))
