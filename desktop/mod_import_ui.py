@@ -6,7 +6,7 @@ from zipfile import BadZipFile
 
 from mods import profile
 from mods.import_package import import_package
-from mods.library_profiles import plan_library_selection
+from mods.library_profiles import plan_library_selection, review_library_preset
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -166,8 +166,57 @@ def show_library(root, parent):
     export_button = ttk.Button(actions, text="导出 MOD 预设", name="export_preset",
                                command=export_preset, state="disabled")
     export_button.pack(side="left", padx=(6, 0))
+    ttk.Button(actions, text="打开 MOD 预设", name="open_preset",
+               command=lambda: choose_preset_preview(window, parent)).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
     listing.bind("<<ListboxSelect>>", refresh_selection)
+
+
+def choose_preset_preview(root, parent):
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    selected = filedialog.askopenfilename(parent=root, title="打开 MOD 预设（只读）",
+                                          filetypes=[("MOD 预设 JSON", "*.json")])
+    if not selected:
+        return
+    try:
+        library = _private_parent(parent) / LIBRARY_NAME
+        review = review_library_preset(library, selected)
+    except (OSError, ValueError, RecursionError):
+        messagebox.showerror("无法预览 MOD 预设", "预设或本地记录未通过校验。请核对文件、版本和依赖。", parent=root)
+        return
+
+    missing = review["missing"]
+    if missing:
+        heading = "本地库缺少以下精确版本。请向发布者取得相同的 MOD 包；同名或同版本的不同内容不能替代。"
+        rows = [f"{item['id']} · 版本 {item['version']}\n清单 SHA-256：{item['sha256']}"
+                for item in missing]
+    else:
+        plan = review["plan"]
+        heading = "本地预设校验通过。以下为预览加载顺序，未启用任何 MOD。"
+        rows = [f"{index}. {item['id']} · 版本 {item['version']}\n清单 SHA-256：{item['sha256']}"
+                for index, item in enumerate(plan["ordered"], 1)]
+        if not rows:
+            rows.append("预设中没有加入预览顺序的 MOD。")
+        if plan["disabled"]:
+            rows.append("未加入预览顺序：" + "、".join(plan["disabled"]))
+
+    window = tk.Toplevel(root)
+    window.title("MOD 预设（只读预览）")
+    panel = ttk.Frame(window, name="preset_preview", padding=12)
+    panel.pack(fill="both", expand=True)
+    panel.columnconfigure(0, weight=1)
+    panel.rowconfigure(1, weight=1)
+    ttk.Label(panel, name="heading", text=heading, wraplength=460).grid(row=0, columnspan=2, sticky="w")
+    result = tk.Text(panel, name="result", width=66, height=11, wrap="char")
+    result.insert("1.0", "\n\n".join(rows))
+    result.configure(state="disabled")
+    scroll = ttk.Scrollbar(panel, command=result.yview)
+    result.configure(yscrollcommand=scroll.set)
+    result.grid(row=1, column=0, sticky="nsew", pady=8)
+    scroll.grid(row=1, column=1, sticky="ns", pady=8)
+    ttk.Button(panel, text="关闭", command=window.destroy).grid(row=2, columnspan=2, sticky="e")
 
 
 def choose_and_import(root, parent):
