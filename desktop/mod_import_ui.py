@@ -7,7 +7,7 @@ from zipfile import BadZipFile
 from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library_selection, review_library_preset
-from mods.preset_handoff import export_original_packages, inspect_received_handoff
+from mods.preset_handoff import export_original_packages, import_received_handoff, inspect_received_handoff
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -89,7 +89,8 @@ def show_library(root, parent):
     summary = f"已验证 {len(records)} 项；无法验证 {damaged} 项（未列入）。"
     if limited:
         summary += " 目录较大，只检查了前 512 条。"
-    ttk.Label(body, text=summary, wraplength=380).grid(row=2, columnspan=2, sticky="w")
+    summary_label = ttk.Label(body, text=summary, wraplength=380)
+    summary_label.grid(row=2, columnspan=2, sticky="w")
     digest_detail = ttk.Label(body, name="digest", wraplength=380)
     digest_detail.grid(row=3, columnspan=2, sticky="w", pady=(6, 0))
     status = ttk.Label(body, name="status", wraplength=380)
@@ -170,8 +171,20 @@ def show_library(root, parent):
     ttk.Button(actions, text="打开 MOD 预设", name="open_preset",
                command=lambda: choose_preset_preview(window, parent)).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+    def refresh_library():
+        fresh, rejected, truncated = read_library(parent)
+        records[:] = fresh
+        listing.delete(0, "end")
+        for mod_id, version, digest in records:
+            listing.insert("end", f"{digest[:12]} · {mod_id} · 版本 {version} · 已导入")
+        message = f"已验证 {len(records)} 项；无法验证 {rejected} 项（未列入）。"
+        if truncated:
+            message += " 目录较大，只检查了前 512 条。"
+        summary_label.configure(text=message)
+        refresh_selection()
+
     ttk.Button(body, text="检查收到的交接文件夹…", name="review_handoff",
-               command=lambda: choose_received_handoff(window, parent)).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
+               command=lambda: choose_received_handoff(window, parent, refresh_library)).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
@@ -234,14 +247,15 @@ def _read_only_preview(root, title, panel_name, heading, rows):
     return window, panel
 
 
-def choose_received_handoff(root, parent):
+def choose_received_handoff(root, parent, on_import=None):
     from tkinter import filedialog, messagebox, ttk
 
     folder = filedialog.askdirectory(parent=root, title="选择收到的 MOD 交接文件夹", mustexist=True)
     if not folder:
         return
     try:
-        report = inspect_received_handoff(folder, _private_parent(parent) / LIBRARY_NAME)
+        library = _private_parent(parent) / LIBRARY_NAME
+        report = inspect_received_handoff(folder, library)
     except (OSError, ValueError, RecursionError):
         messagebox.showerror("无法检查交接文件夹",
                              "请选择带有有效 preset.json 的交接文件夹；没有导入任何文件。", parent=root)
@@ -269,6 +283,26 @@ def choose_received_handoff(root, parent):
     window, panel = _read_only_preview(root, "MOD 交接文件夹", "handoff_preview",
                                        heading + " 未导入、未启用。", rows)
     ttk.Button(panel, text="关闭", command=window.destroy).grid(row=2, columnspan=2, sticky="e")
+    if valid and local and local["missing"] and library.is_dir():
+        def confirm_import():
+            if not messagebox.askyesno("导入匹配的 MOD",
+                                       f"将 {len(local['missing'])} 个精确条目导入当前本地 MOD 库？"
+                                       "不会启用任何 MOD，也不会修改游戏。", parent=window):
+                return
+            try:
+                imported = import_received_handoff(folder, library, report, confirmed=True)
+            except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError):
+                messagebox.showerror("无法导入交接",
+                                     "请重新检查交接 ZIP、依赖和本地库。", parent=window)
+                return
+            action.configure(state="disabled")
+            panel.nametowidget("heading").configure(
+                text=f"已导入 {imported} 项，本地预设可供预览。未启用任何 MOD。")
+            if on_import is not None:
+                on_import()
+
+        action = ttk.Button(panel, name="import_matches", text="导入匹配项…", command=confirm_import)
+        action.grid(row=2, column=0, sticky="w")
 
 
 def choose_handoff(window, library, preset):

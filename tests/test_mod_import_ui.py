@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,6 +8,7 @@ from unittest.mock import patch
 from desktop.mod_import_ui import LIBRARY_NAME, choose_and_import, show_library
 from mods.import_package import import_package
 from mods.library_profiles import plan_library, review_library_preset
+from mods.preset_handoff import import_received_handoff, inspect_received_handoff
 from tools.mod_creator import archive, validate
 
 
@@ -392,3 +394,77 @@ class ModImportUITests(unittest.TestCase):
         self.assertNotIn("outside.zip", text)
         self.assertEqual({file.name: file.read_bytes() for file in folder.iterdir()}, files)
         self.assertEqual(list(library.iterdir()), [])
+
+
+    def _received_pair(self):
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        folder = parent / "received"
+        folder.mkdir()
+        pins = {}
+        for index, name in enumerate(("studio.loom", "studio.flax")):
+            source = parent / "fixture.json"
+            source.write_text(json.dumps({"schema": 1, "id": name, "version": 1,
+                                          "default_enabled": False, "provider": "content"}))
+            payload, record = validate(source)
+            (folder / f"{index}.zip").write_bytes(archive(payload, record))
+            pins[name] = {"version": 1, "sha256": record["sha256"], "enabled": index == 0}
+        (folder / "preset.json").write_text(json.dumps({"schema": 1, "pins": pins}))
+        return parent, library, folder, pins
+
+    def test_received_handoff_rechecks_preview_before_any_write(self):
+        _, library, folder, pins = self._received_pair()
+        reviewed = inspect_received_handoff(folder, library)
+        with self.assertRaises(ValueError):
+            import_received_handoff(folder, library, reviewed)
+        (folder / "1.zip").write_bytes(b"changed after preview")
+        with self.assertRaises(ValueError):
+            import_received_handoff(folder, library, reviewed, confirmed=True)
+        self.assertEqual(list(library.iterdir()), [])
+
+    def test_received_handoff_preserves_existing_records_and_source_bytes(self):
+        _, library, folder, pins = self._received_pair()
+        import_package(folder / "0.zip", library)
+        existing = library / (pins["studio.loom"]["sha256"] + ".json")
+        inode = existing.stat().st_ino
+        contents = {file.name: file.read_bytes() for file in folder.iterdir()}
+        reviewed = inspect_received_handoff(folder, library)
+        self.assertEqual(import_received_handoff(folder, library, reviewed, confirmed=True), 1)
+        self.assertEqual(existing.stat().st_ino, inode)
+        self.assertEqual(set(file.name for file in library.iterdir()),
+                         {pin["sha256"] + ".json" for pin in pins.values()})
+        self.assertEqual({file.name: file.read_bytes() for file in folder.iterdir()}, contents)
+        plan = review_library_preset(library, folder / "preset.json")["plan"]
+        self.assertEqual([item["id"] for item in plan["ordered"]], ["studio.loom"])
+        self.assertEqual(plan["disabled"], ["studio.flax"])
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_explicitly_imports_received_matches_without_enabling(self):
+        import tkinter as tk
+
+        parent, library, folder, pins = self._received_pair()
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        with patch("tkinter.filedialog.askdirectory", return_value=str(folder)):
+            view.nametowidget("library.review_handoff").invoke()
+        window = next(child for child in view.winfo_children() if isinstance(child, tk.Toplevel))
+        panel = window.nametowidget("handoff_preview")
+        action = panel.nametowidget("import_matches")
+        self.assertEqual(list(library.iterdir()), [])
+        with patch("tkinter.messagebox.askyesno", return_value=False):
+            action.invoke()
+        self.assertEqual(list(library.iterdir()), [])
+        with patch("tkinter.messagebox.askyesno", return_value=True), \
+             patch("tkinter.messagebox.showerror") as error:
+            action.invoke()
+        error.assert_not_called()
+        self.assertIn("已导入 2 项", panel.nametowidget("heading").cget("text"))
+        self.assertIn("未启用", panel.nametowidget("heading").cget("text"))
+        self.assertEqual(str(action.cget("state")), "disabled")
+        self.assertEqual(view.nametowidget("library.records").size(), 2)
+        self.assertEqual(set(file.name for file in library.iterdir()),
+                         {pin["sha256"] + ".json" for pin in pins.values()})
