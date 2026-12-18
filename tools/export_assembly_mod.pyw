@@ -7,6 +7,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from experiments.assembly.tools.assembly_mod_profile import export_assembly_mod
+from mods import profile
 
 ROUTES = {"原生 A*": "grid_astar", "外部 GridSearch": "external"}
 FOG = {"普通迷雾": "simple_fog", "遮挡迷雾": "shadow_fog", "关闭迷雾": None}
@@ -14,6 +15,21 @@ FOG = {"普通迷雾": "simple_fog", "遮挡迷雾": "shadow_fog", "关闭迷雾
 
 def export_mod(destination, mod_id, version, route, fog):
     return export_assembly_mod(destination, mod_id, version, {"routes": route, "fog": fog})
+
+
+def export_fields(mod_id, version, route_label, fog_label):
+    mod_id = mod_id.strip()
+    if not profile.identity(mod_id):
+        raise ValueError("请填写有效 MOD ID（例如 studio.clear_route）；uf. 前缀为游戏保留。")
+    try:
+        version = int(version)
+    except ValueError:
+        raise ValueError("请填写 1–2147483647 之间的整数版本。") from None
+    if not profile.version(version):
+        raise ValueError("请填写 1–2147483647 之间的整数版本。")
+    if route_label not in ROUTES or fog_label not in FOG:
+        raise ValueError("请从列表选择寻路和迷雾。")
+    return mod_id, version, ROUTES[route_label], FOG[fog_label]
 
 
 def main():
@@ -38,13 +54,20 @@ def main():
     status = tk.StringVar(value="只导出数据 MOD ZIP，不是作品包。不运行游戏，不联网。")
 
     def save():
-        mod_id, version, route, fog = (field[1].get() for field in fields)
-        path = filedialog.asksaveasfilename(parent=root, title="导出 MOD ZIP", defaultextension=".zip",
-                                            initialfile="assembly-mod.zip", filetypes=[("MOD ZIP", "*.zip")])
+        try:
+            mod_id, version, route, fog = export_fields(*(field[1].get() for field in fields))
+        except ValueError as error:
+            status.set(str(error))
+            return
+        path = filedialog.asksaveasfilename(
+            parent=root, title="导出 MOD ZIP", defaultextension=".zip",
+            initialfile=f"assembly-{mod_id}-v{version}.zip",
+            filetypes=[("MOD ZIP", "*.zip")], confirmoverwrite=False,
+        )
         if not path:
             return
         try:
-            export_mod(path, mod_id.strip(), int(version), ROUTES[route], FOG[fog])
+            export_mod(path, mod_id, version, route, fog)
         except FileExistsError:
             status.set("文件已存在，未覆盖。请换一个文件名。")
         except (OSError, ValueError, KeyError) as error:
