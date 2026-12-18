@@ -21,9 +21,16 @@ kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 user.FindWindowW.argtypes = (W.LPCWSTR, W.LPCWSTR)
 user.FindWindowW.restype = W.HWND
 user.GetForegroundWindow.restype = W.HWND
+user.GetLastActivePopup.argtypes = (W.HWND,)
+user.GetLastActivePopup.restype = W.HWND
+user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
 user.SetForegroundWindow.argtypes = (W.HWND,)
 user.GetWindowThreadProcessId.argtypes = (W.HWND, ctypes.POINTER(W.DWORD))
 user.ClientToScreen.argtypes = (W.HWND, ctypes.POINTER(W.POINT))
+user.ScreenToClient.argtypes = (W.HWND, ctypes.POINTER(W.POINT))
+user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
+user.GetDlgItem.restype = W.HWND
+user.GetWindowRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
 user.IsWindowVisible.argtypes = (W.HWND,)
 user.PostMessageW.argtypes = (W.HWND, W.UINT, W.WPARAM, W.LPARAM)
 kernel.OpenProcess.argtypes = (W.DWORD, W.BOOL, W.DWORD)
@@ -85,6 +92,58 @@ def click(handle, offset, stage):
         raise RuntimeError("Windows desktop pointer unavailable at " + stage)
     user.mouse_event(0x0002, 0, 0, 0, 0)
     user.mouse_event(0x0004, 0, 0, 0, 0)
+
+
+def click_dialog_ok(dialog):
+    button = user.GetDlgItem(dialog, 1)  # Native IDOK, regardless of the display language.
+    box = W.RECT()
+    if not button or not user.IsWindowVisible(button) or not user.GetWindowRect(button, ctypes.byref(box)):
+        raise RuntimeError("Creator discard confirmation did not expose a visible OK button")
+    center = W.POINT((box.left + box.right) // 2, (box.top + box.bottom) // 2)
+    if not user.ScreenToClient(dialog, ctypes.byref(center)):
+        raise RuntimeError("Could not locate the native confirmation button")
+    click(dialog, (center.x, center.y), "Creator discard confirmation")
+
+
+def report_sample_timeout(creator_window, target, player):
+    """Classify the disposable runner state without revealing paths or titles."""
+    active = user.GetForegroundWindow()
+    popup = user.GetLastActivePopup(creator_window)
+    owned_modal = bool(popup and popup != creator_window and user.IsWindowVisible(popup))
+    foreground_state = ("creator" if active == creator_window else
+                        "owned_modal" if owned_modal and active == popup else "other")
+    box = W.RECT()
+    inside = bool(user.GetClientRect(creator_window, ctypes.byref(box))
+                  and box.left <= target[0] < box.right and box.top <= target[1] < box.bottom)
+    owner = W.DWORD()
+    user.GetWindowThreadProcessId(creator_window, ctypes.byref(owner))
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$matches = @(Get-CimInstance Win32_Process -Filter "Name='MIRA-Assembly.exe'" |
+  Where-Object { $_.ExecutablePath -eq $env:MIRA_DIAG_PLAYER })
+if ($matches | Where-Object { $_.ParentProcessId -eq [int]$env:MIRA_DIAG_CREATOR_PID }) {
+  'direct_child'
+} elseif ($matches.Count -gt 0) {
+  'paired_process_other_parent'
+} else {
+  'paired_process_absent'
+}
+"""
+    player_state = "unavailable"
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                capture_output=True, text=True, timeout=6, check=False, env={
+                                    **os.environ, "MIRA_DIAG_PLAYER": str(player),
+                                    "MIRA_DIAG_CREATOR_PID": str(owner.value),
+                                })
+        state = result.stdout.strip()
+        if result.returncode == 0 and state in {"direct_child", "paired_process_other_parent", "paired_process_absent"}:
+            player_state = state
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print(f"MIRA_GUI sample_timeout foreground={foreground_state} "
+          f"creator_popup={int(owned_modal)} point_inside_client={int(inside)} player={player_state}",
+          flush=True)
 
 
 def key(value, up=False):
@@ -302,11 +361,13 @@ def main():
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     draft_offset = button_offset(root, layout.draft_play_button)
-    layout._new()
+    # The calibration draft is intentionally dirty. Use the test fixture's
+    # internal loader, not the real New action that now asks for confirmation.
     if not layout._open_package(source.package):
         raise RuntimeError("Source Tk could not calibrate the loaded fixture")
     before_status = layout.status.get()
     before_offset = button_offset(root, layout.save_button)
+    open_to_play = tab_hops(layout.open_button, layout.play_button)
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     after_offset = button_offset(root, layout.save_button)
@@ -347,7 +408,11 @@ def main():
 
         sample_start_files = set(profile.rglob("*.json"))
         click(composer_window, sample_offset, "Composer try-sample button")
-        sample = wait_for(sample_window, "installed sample window without a save dialog")
+        try:
+            sample = wait_for(sample_window, "installed sample window without a save dialog")
+        except RuntimeError:
+            report_sample_timeout(composer_window, sample_offset, player)
+            raise
         if process_path(sample) != player or destination.exists():
             raise RuntimeError("Unexpected sample identity or composition save")
         if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
@@ -376,6 +441,10 @@ def main():
 
         click(composer_window, open_package_offset, "open fixture source")
         fill_save_dialog(dialog(open_title), source.package)
+        confirm_title = "放弃未保存的改动？"
+        click_dialog_ok(dialog(confirm_title))
+        wait_for(lambda: not window(confirm_title), "confirm replacing prior test draft")
+        print("MIRA_GUI work_package=confirmed_replace_dirty_draft", flush=True)
         wait_for(lambda: next(temporary.glob("mira-assembly-work-*/work/composition.json"), None),
                  "installed sender imports controlled A")
         foreground(composer_window, "sender foreground after Open")
@@ -425,6 +494,16 @@ def main():
         if window(player_title):
             raise RuntimeError("Receiving the work unexpectedly launched the game")
         print("MIRA_GUI work_package=cold_installed_recipient_opened_exact_B", flush=True)
+        foreground(cold, "recipient foreground after opening B")
+        tab_through(cold, open_to_play)
+        space()
+        cold_player = wait_for(lambda: window(player_title), "recipient chooses Play on received B")
+        if process_path(cold_player) != player or not recipient_loaded(handoff):
+            raise RuntimeError("Cold recipient did not open the paired Player for unchanged B")
+        print("MIRA_GUI work_package=cold_installed_recipient_played_B", flush=True)
+        if not user.PostMessageW(cold_player, 0x0010, 0, 0):  # WM_CLOSE
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not window(player_title), "cold recipient Player closes")
     finally:
         # This is an isolated disposable runner and the PID is only ours.
         for owned in (recipient_process, process):

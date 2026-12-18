@@ -145,7 +145,7 @@ def main():
     layout.status.set("新组合已保存：unchanged.json。可试玩；要分享请点「分享作品…」。")
     root.update()
     saved_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
-    layout.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
+    layout.status.set("已应用到草稿，尚未保存或启用 MOD。" + layout._mod_draft_preview_hint())
     root.update()
     applied_save_offset = button_offset(root, layout.save_button)
     layout.status.set("新组合已保存：my-edit.json。可试玩；要分享请点「分享作品…」。")
@@ -168,8 +168,29 @@ def main():
             raise RuntimeError("Unexpected installed Creator process or implicit action")
 
         def open_library(offset=choose_offset):
+            def owned_picker():
+                picker = window(choose_title)
+                if picker and process_path(picker) != creator:
+                    raise RuntimeError("Wrong process opened the local MOD library picker")
+                return picker
+
             click(app, offset, "choose a local MOD library")
-            return wait_for(lambda: window(choose_title), "native library picker")
+            # A fresh installed window can give the chooser pointer focus
+            # without invoking it. Use the button's ordinary Space key as the
+            # fallback only with the Creator still in the foreground.
+            try:
+                return wait_for(owned_picker, "library picker after pointer", timeout=1.5)
+            except RuntimeError as exc:
+                if str(exc) != "Windows GUI proof stopped at library picker after pointer":
+                    raise
+            if (picker := owned_picker()) is not None:
+                return picker
+            if user.GetForegroundWindow() != app:
+                raise RuntimeError("Creator lost foreground before opening library picker")
+            input_proof.space()
+            picker = wait_for(owned_picker, "native library picker after Space")
+            print("MIRA_GUI installed_mod_library=owned_picker_after_pointer_focus_space", flush=True)
+            return picker
 
         send_to(open_library(), 0x1B)
         wait_for(lambda: not window(choose_title), "cancel native library picker")
