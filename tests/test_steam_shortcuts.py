@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from desktop.app import make_window
 from desktop import steam_shortcuts as steam
@@ -54,6 +55,16 @@ class SteamShortcutTests(unittest.TestCase):
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 steam._shortcut_app_id(value)
+
+    def test_store_search_uses_only_a_fixed_official_origin_and_encoded_text(self):
+        query = "星露谷 &app=2#fragment=https://else.invalid"
+        url = urlsplit(steam._store_search_url(query))
+        self.assertEqual((url.scheme, url.netloc, url.path, url.fragment),
+                         ("https", "store.steampowered.com", "/search/", ""))
+        self.assertEqual(parse_qs(url.query, strict_parsing=True), {"term": [query]})
+        for invalid in ("", "  ", "first\nsecond", "a" * 61):
+            with self.subTest(value=invalid), self.assertRaises(ValueError):
+                steam._store_search_url(invalid)
 
     def test_catalog_does_not_authorize_and_other_platform_cannot_open(self):
         with self.assertRaises(ValueError):
@@ -116,7 +127,32 @@ class SteamShortcutTests(unittest.TestCase):
         click(library.master.nametowidget("steam_shortcuts"))
         view = panel(root)
         self.assertFalse(prefs.exists())
-        view.nametowidget("game_title").insert(0, "我的试玩")
+        title = view.nametowidget("game_title")
+        search = view.nametowidget("search_steam_store")
+        status = view.nametowidget("steam_status")
+        with patch.object(steam, "is_windows", return_value=True):
+            click(search)
+            dispatch.assert_not_called()
+            self.assertIn("请输入", status.cget("text"))
+            title.insert(0, "我的试玩 &title=other")
+            click(search)
+            url, verb = dispatch.call_args.args
+            self.assertEqual(verb, "open")
+            parsed = urlsplit(url)
+            self.assertEqual((parsed.scheme, parsed.netloc, parsed.path),
+                             ("https", "store.steampowered.com", "/search/"))
+            self.assertEqual(parse_qs(parsed.query), {"term": ["我的试玩 &title=other"]})
+            self.assertIn("链接粘贴回来", status.cget("text"))
+            self.assertFalse(prefs.exists())
+            dispatch.assert_called_once()
+            dispatch.reset_mock()
+            dispatch.side_effect = OSError("unavailable default browser")
+            click(search)
+            self.assertIn("无法打开默认浏览器", status.cget("text"))
+            self.assertFalse(prefs.exists())
+            dispatch.reset_mock(side_effect=True)
+        title.delete(0, "end")
+        title.insert(0, "我的试玩")
         app = view.nametowidget("steam_app_id")
         app.insert(0, "123//--arg")
         click(view.nametowidget("add_steam_game"))
