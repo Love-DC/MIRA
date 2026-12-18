@@ -515,6 +515,33 @@ jobs:
             }
             Write-Host "Verified extracted Windows sample: $expected"
           }
+          $authored = Join-Path $env:RUNNER_TEMP 'mira authored draft.json'
+          $choice.terrain = 'chunk_map'
+          $choice.fog = $null
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $authored -Encoding utf8
+          $board = 'A' + ('.' * 3) + ('#' * 8) + ('.' * 754) + 'B.'
+          foreach ($mode in @('valid', 'invalid')) {
+            $log = Join-Path $env:RUNNER_TEMP "mira-authored-preview-$mode.log"
+            $payload = if ($mode -eq 'valid') { $board } else { $board.Replace('B', 'A') }
+            $arguments = @('--headless', '--log-file', ('"' + $log + '"'), '--', '--smoke',
+              '--composition', ('"' + $authored + '"'), '--draft-preview', '--authored-board', $payload)
+            $process = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $dist -PassThru
+            if (-not $process.WaitForExit(30000)) {
+              Stop-Process -Id $process.Id -Force
+              throw "Exported authored draft did not exit ($mode)."
+            }
+            $process.Refresh()
+            $expectedExit = if ($mode -eq 'valid') { 0 } else { 1 }
+            $marker = if ($mode -eq 'valid') {
+              'MIRA_ASSEMBLY_AUTHORED_DRAFT geometry=exact route=external fog=false save=disabled load=disabled'
+            } else {
+              'Invalid authored map: expected 24 x 32 cells and exactly one A and B.'
+            }
+            if ($process.ExitCode -ne $expectedExit -or -not (Select-String -LiteralPath $log -Pattern $marker -SimpleMatch -Quiet)) {
+              throw "Unexpected outcome of exported authored draft ($mode)."
+            }
+            Write-Host "Authored draft ($mode): $marker"
+          }
           Copy-Item (Join-Path $project 'README.md') $dist
           Copy-Item (Join-Path $project 'upstream') $dist -Recurse
           "$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant())  MIRA-Assembly.exe" |
