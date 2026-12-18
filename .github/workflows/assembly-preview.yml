@@ -75,6 +75,22 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://cancel_marquee_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Scout selection drag cancellation failed.' }
+      - name: Check visible Player recovery for a rejected composition
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          $work = Join-Path $env:RUNNER_TEMP "mira-startup-failure-$([guid]::NewGuid())"
+          New-Item -ItemType Directory $work | Out-Null
+          $env:APPDATA = $work
+          $invalid = Join-Path $work 'invalid.json'
+          '{"schema":1,"unexpected":true}' | Set-Content -LiteralPath $invalid -Encoding utf8
+          & $env:GODOT --headless --path $project --script res://startup_failure_test.gd -- --composition $invalid
+          if ($LASTEXITCODE -ne 0) { throw 'Rejected composition did not explain how to recover safely.' }
+          & $env:GODOT --headless --path $project --script res://startup_failure_test.gd -- --expect-normal
+          if ($LASTEXITCODE -ne 0) { throw 'Normal composition displayed a false startup failure.' }
       - name: Verify composition-specific saves across fresh processes
         shell: pwsh
         timeout-minutes: 3

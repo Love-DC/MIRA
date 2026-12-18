@@ -135,6 +135,8 @@ func _check_custom_selection() -> bool:
 
 func _ready() -> void:
 	var arguments := OS.get_cmdline_user_args()
+	# All early startup-validation exits share the same recoverable screen.
+	call_deferred("_show_startup_failure")
 	if "--smoke" in arguments:
 		call_deferred("_export_smoke")
 	if not _choose_manifest(arguments):
@@ -187,6 +189,35 @@ func _ready() -> void:
 	_update_vision()
 	_load_scout_names()
 	queue_redraw()
+
+func _show_startup_failure() -> void:
+	if _failure.is_empty():
+		return
+	var panel := PanelContainer.new()
+	panel.name = "StartupFailure"
+	panel.position = Vector2(24, 76)
+	panel.size = Vector2(912, 0)
+	var margin := MarginContainer.new()
+	for side in ["left", "top", "right", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 16)
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 12)
+	panel.add_child(margin)
+	margin.add_child(rows)
+	add_child(panel)
+	_add_failure_line(rows, "Title", "This work did not open", 24)
+	_add_failure_line(rows, "Reason", _failure, 18)
+	_add_failure_line(rows, "Recovery",
+		"Close this window (Esc), then reopen the work in Creator. Try the bundled sample if you need a known working example.", 18)
+	_add_failure_line(rows, "Safety", "No fallback map was opened and no progress was loaded or changed.", 16)
+
+func _add_failure_line(rows: VBoxContainer, label_name: String, text: String, font_size: int) -> void:
+	var label := Label.new()
+	label.name = label_name
+	label.text = text
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size", font_size)
+	rows.add_child(label)
 
 func _load_scout_names() -> void:
 	var appearance := SCOUT_NAMES.from_selection(_selection_path)
@@ -308,7 +339,12 @@ func _process(delta: float) -> void:
 			queue_redraw()
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _failure.is_empty() or _orders == null:
+	if not _failure.is_empty():
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()
+			get_tree().quit()
+		return
+	if _orders == null:
 		return
 	if event is InputEventMouseMotion and _dragging:
 		_drag_end = event.position
@@ -448,7 +484,6 @@ func _draw() -> void:
 	draw_string(font, Vector2(24, 33), "MIRA / ASSEMBLY FIELD", HORIZONTAL_ALIGNMENT_LEFT, -1, 25, Color("#e8f7fa"))
 	draw_string(font, Vector2(470, 32), "Independent component composition", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#79abb5"))
 	if not _failure.is_empty():
-		draw_string(font, Vector2(24, 96), _failure, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("#ffd194"))
 		return
 	if _terrain == null or _orders == null:
 		return
