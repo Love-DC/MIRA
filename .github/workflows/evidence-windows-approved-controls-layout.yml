@@ -1,0 +1,26 @@
+name: Exact Windows approved controls layout
+on:
+  push:
+    branches: ['evidence/windows-approved-controls-layout-baseline-71ea6aa']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 46b74227764486d3ce7c0ba1b80dfe29e47d9e37
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-release.txt
+      - name: Measure all enabled lifecycle buttons against Window bounds
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '46b74227764486d3ce7c0ba1b80dfe29e47d9e37') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_local_windows_launch.py -k approved_windows_small_window -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
