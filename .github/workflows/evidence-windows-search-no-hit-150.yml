@@ -1,0 +1,87 @@
+name: One narrow Windows search hit-area measurement
+on:
+  push:
+    branches: ['evidence/windows-150-search-no-hit-99b3d20c']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 99b3d20c84a51ac4e59540bcacac12b931d2f1e9
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Measure one smallest standard window at 150 percent Tk scale
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '99b3d20c84a51ac4e59540bcacac12b931d2f1e9') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:PYTHONIOENCODING = 'utf-8'
+          @'
+          from tkinter import Tk, font
+          from unittest.mock import Mock, patch
+          from desktop.app import make_window
+
+          def scaled():
+              r = Tk()
+              r.tk.call("tk", "scaling", 2.0)
+              return r
+
+          rows = [{"app_id": f"catalog-{i:02d}", "channel": "preview"} for i in range(30)]
+          prepare = Mock()
+          with patch("tkinter.Tk", side_effect=scaled):
+              root, listing, title, _ = make_window(rows, prepare_private_mod_parent=prepare)
+          try:
+              root.geometry("545x400")
+              root.update()
+              root.x = root.winfo_rootx()
+              root.y = root.winfo_rooty()
+              listing.focus_force()
+              root.update()
+              listing.event_generate("<Control-f>")
+              root.update()
+              lookup = listing.master.nametowidget("inline_lookup")
+              query = lookup.nametowidget("app_query")
+              close = lookup.nametowidget("close_lookup")
+              find = lookup.nametowidget("find_next")
+              notice = lookup.nametowidget("lookup_result")
+              eligible = lookup.nametowidget("only_managed_entries")
+              eligible.invoke()
+              query.focus_set()
+              query.insert(0, "catalog-17")
+              query.event_generate("<Return>")
+              root.update()
+              assert notice.cget("text") == "未找到可安装或启动的条目", notice.cget("text")
+              assert listing.curselection() == (0,), listing.curselection()
+              def measure(widget):
+                  x = widget.winfo_rootx() - root.x
+                  y = widget.winfo_rooty() - root.y
+                  w, h = widget.winfo_width(), widget.winfo_height()
+                  hit = root.winfo_containing(root.x + x + w // 2, root.y + y + h // 2)
+                  return x, y, w, h, hit is widget
+              bounds = {w.winfo_name(): measure(w) for w in (query, find, close, notice, eligible)}
+              min_query = font.nametofont("TkDefaultFont").measure("catalog-17") + 12
+              print(f"MIRA_SEARCH_150 window={(root.winfo_width(), root.winfo_height())} "
+                    f"requested_min={root.minsize()} min_query={min_query} bounds={bounds!r}")
+              defects = []
+              for widget in (query, close):
+                  x, y, w, h, hit = bounds[widget.winfo_name()]
+                  minimum = min_query if widget is query else widget.winfo_reqwidth()
+                  if not (x >= 0 and y >= 0 and x + w <= root.winfo_width()
+                          and y + h <= root.winfo_height() and w >= minimum and hit):
+                      defects.append(widget.winfo_name())
+              if defects:
+                  raise AssertionError("Real narrow-window query/close access failed: " + ", ".join(defects))
+              close.invoke()
+              root.update()
+              assert not lookup.winfo_ismapped() and title.get() == "catalog-00"
+              assert listing.curselection() == (0,)
+              prepare.assert_not_called()
+          finally:
+              root.destroy()
+          '@ | python -
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
