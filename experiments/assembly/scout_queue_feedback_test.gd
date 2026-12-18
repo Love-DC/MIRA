@@ -25,7 +25,18 @@ func run() -> void:
 	await click(demo, Vector2i(7, 8), MOUSE_BUTTON_RIGHT, true)
 	await click(demo, starts[1], MOUSE_BUTTON_LEFT)
 	await click(demo, Vector2i(10, 6), MOUSE_BUTTON_RIGHT)
-	var hidden_counts := shows(meter, "scouting", "scouting")
+	# Scout B's nearby starting vision covers all of A's route, not its own farther goal.
+	var orders: RefCounted = demo.get("_orders")
+	var queues: Dictionary = orders.get("queues")
+	var explored: Dictionary = demo.get("_explored")
+	var a_known := true
+	for tile: Vector2i in queues.get(0, []):
+		a_known = a_known and explored.has(tile)
+	var b_hidden := false
+	for tile: Vector2i in queues.get(1, []):
+		b_hidden = b_hidden or not explored.has(tile)
+	var hidden_counts: bool = demo.call("fog_enabled") and a_known and b_hidden \
+			and shows(meter, "8 steps", "scouting")
 	await key(KEY_F)
 	var shows_queues: bool = not demo.call("fog_enabled") and shows(meter, "8 steps", "5 steps")
 	demo.call("_process", 0.10)
