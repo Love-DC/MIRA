@@ -1347,6 +1347,57 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_all_disabled_preset_can_inspect_exact_content_without_loading(self):
+        import tkinter as tk
+
+        from desktop.mod_import_ui import show_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        manifest = parent / "source.json"
+        manifest.write_text(json.dumps({
+            "schema": 1, "id": "maker.disabled", "version": 3, "default_enabled": False,
+            "provider": "content", "requires": {"maker.missing": 5},
+            "plants": [{"private_runtime_value": "do not display"}],
+        }), encoding="utf-8")
+        payload, entry = validate(manifest)
+        package = parent / "source.zip"
+        package.write_bytes(archive(payload, entry))
+        import_package(package, library)
+        preset = parent / "收到的只含停用记录.json"
+        preset.write_text(json.dumps({"schema": 1, "pins": {"maker.disabled": {
+            "version": 3, "sha256": entry["sha256"], "enabled": False,
+        }}}), encoding="utf-8")
+        before = {file: file.read_bytes() for file in (preset, *library.iterdir())}
+        self.assertEqual(review_library_preset(library, preset)["plan"], {
+            "schema": 1, "ordered": [], "disabled": ["maker.disabled"],
+        })
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        with patch("subprocess.Popen") as launch:
+            show_preset_preview(root, parent, preset)
+            root.update()
+            preview = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+            actions = preview.nametowidget("preset_preview.actions")
+            self.assertNotIn("handoff", actions.children)
+            button = actions.nametowidget("show_contents")
+            self.assertTrue(button.winfo_viewable())
+            button.invoke()
+            root.update()
+            content = next(w for w in preview.winfo_children() if isinstance(w, tk.Toplevel))
+            rows = content.nametowidget("preset_contents.result").get("1.0", "end")
+            self.assertIn("已停用（不会加载） · maker.disabled · 版本 3", rows)
+            self.assertIn(entry["sha256"], rows)
+            self.assertIn("植物 1 项", rows)
+            self.assertIn("声明依赖：maker.missing 版本 5", rows)
+            self.assertNotIn("private_runtime_value", rows)
+            self.assertNotIn(str(parent), rows)
+            launch.assert_not_called()
+        self.assertEqual({file: file.read_bytes() for file in before}, before)
+        self.assertEqual(set(library.iterdir()), set(before) - {preset})
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_ready_preset_shows_verified_content_types_without_loading_data(self):
         import tkinter as tk
         from desktop.mod_import_ui import choose_preset_preview

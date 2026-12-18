@@ -40,8 +40,8 @@ def _validated_pins(selected):
     return pins
 
 
-def review_library_preset(library, selection):
-    """Report exact missing manifests, or return the validated read-only plan."""
+def review_library_preset(library, selection, *, include_disabled_details=False):
+    """Report exact missing pins, or a plan with optional read-only disabled-pin details."""
     selected, _ = profile.read(Path(selection))
     pins = _validated_pins(selected)
     try:
@@ -61,7 +61,13 @@ def review_library_preset(library, selection):
         return {"missing": missing, "plan": None}
     if not pins:
         return {"missing": [], "plan": {"schema": 1, "ordered": [], "disabled": []}}
-    return {"missing": [], "plan": plan_library_selection(library, selected)}
+    plan = plan_library_selection(library, selected)
+    if include_disabled_details:
+        plan["disabled_records"] = [
+            {"id": name, "version": pins[name]["version"], "sha256": pins[name]["sha256"]}
+            for name in plan["disabled"]
+        ]
+    return {"missing": [], "plan": plan}
 
 
 def plan_library_selection(library, selected):

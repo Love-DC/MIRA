@@ -9,7 +9,9 @@ def describe_planned_mods(library, plan):
     """Return a public data summary, never game validation or activation."""
     library = private_library(library)
     rows = []
-    for item in plan["ordered"]:
+    records = [(item, True) for item in plan["ordered"]]
+    records.extend((item, False) for item in plan.get("disabled_records", ()))
+    for item, enabled in records:
         name, revision, digest = item["id"], item["version"], item["sha256"]
         profile.need(profile.identity(name) and profile.version(revision)
                      and isinstance(digest, str) and profile.DIGEST.fullmatch(digest),
@@ -31,7 +33,9 @@ def describe_planned_mods(library, plan):
         if "work_time_factor" in data:
             content.append(f"工时倍率 ×{data['work_time_factor']}")
         dependencies = "、".join(f"{key} 版本 {version}" for key, version in sorted(data.get("requires", {}).items()))
-        rows.append(f"{name} · 版本 {revision}\n"
-                    f"声明内容：{'；'.join(content) or '没有可展示的内容分类'}\n"
+        summary = f"{name} · 版本 {revision}\n"
+        if not enabled:
+            summary = f"已停用（不会加载） · {summary}清单 SHA-256：{digest}\n"
+        rows.append(summary + f"声明内容：{'；'.join(content) or '没有可展示的内容分类'}\n"
                     f"声明依赖：{dependencies or '无'}")
     return rows
