@@ -2,7 +2,17 @@
 
 This developer-only example was written to the public Assembly `routes.cardinal` v1 contract. It uses backwards distance relaxation rather than GridSearch's FIFO predecessor traversal or Godot's AStarGrid2D. On the experiment's small rectangular boards (up to 1,024 cells), it returns shortest cardinal steps excluding the starting cell, without mutating the supplied obstacle keys. Invalid/blocked endpoints, no route and no movement return an empty array. The reference method is not intended for large maps.
 
-## Review and register locally
+## Verify in one command
+
+After reviewing the two fixed GDScript files in this directory, run from the repo root with Python 3.11+ and Godot 4.7.2 on PATH:
+
+```sh
+python examples/assembly-reviewed-route/run_reviewed_route.py
+```
+
+If it is not on PATH, add `--godot <trusted-local-Godot-executable>` (the Windows console executable makes the result visible in your terminal). The command copies the demo into a disposable directory, registers **only** this example in that copy and changes only its draft's route selection. It then runs the existing obstacle, invalid-route and scout-movement verifier. It accepts no script or package path, downloads nothing, changes no project registration or save data, and cleans up its own directory. It returns the verifier's exit code.
+
+## Review and register locally by hand
 
 This folder is **outside** the exported Assembly project and stays unregistered in MIRA. Ordinary MOD/share ZIPs and composition files cannot add provider code. An Assembly developer who has reviewed the source can use a clean throwaway copy of the Assembly project:
 
