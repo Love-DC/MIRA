@@ -47,8 +47,8 @@ def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None
         raise ValueError("The fixed fixture proof requires its default providers. Use --verify-share for variants.")
     if not godot.is_absolute() or godot.as_posix().startswith("//") or not godot.is_file():
         raise ValueError("Choose a trusted local Godot executable by absolute path.")
-    if (verify and verify_share) or (not verify_share and (expected_sha256 is not None or emit_text is not None)):
-        raise ValueError("Use expected hash or text export only in --verify-share mode.")
+    if (verify and verify_share) or (not verify_share and emit_text is not None) or (verify and expected_sha256 is not None):
+        raise ValueError("Text export is for --verify-share; expected hash is for shared verification or normal play.")
     data = read_board(source)
     digest = sha256(data).hexdigest()
     if expected_sha256 is not None and (not re.fullmatch("[0-9a-f]{64}", expected_sha256)
@@ -110,7 +110,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="prove the included fixture without a window")
     mode.add_argument("--verify-share", action="store_true", help="verify an authored map before handing off its text")
-    parser.add_argument("--expect-sha256", help="expected lowercase SHA-256 of the normalized map")
+    parser.add_argument("--expect-sha256", help="require this lowercase SHA-256 of the normalized map before play or shared verification (does not cover route or fog choices)")
     parser.add_argument("--emit-text", type=Path, help="new text file to write only after successful verification")
     args = parser.parse_args()
     try:
