@@ -16,3 +16,13 @@ Historical proof (before composition-specific slots): Godot **4.7.2**, Linux X11
 ![Both scouts selected with the native route provider and fog active](assembly-evidence/selected-with-fog.png)
 
 ![Independent process restored positions with the external route provider and fog absent](assembly-evidence/restored-with-external-route.png)
+
+## 分享作品包前核对
+
+不必启动游戏或指定输出目录。将路径换成准备交给朋友的 `.mira-assembly.zip`：
+
+```powershell
+python -m tools.inspect_assembly_work "C:/Temp/my-work.mira-assembly.zip"
+```
+
+结果仅含完整作品 SHA-256、包内声明的上游 SHA-256（未声明为 `null`）和地图、寻路、迷雾、已声明中继规则，不显示路径及侦察员姓名。若已有预期的完整上游指纹，可加 `--expect-parent-sha256 <完整指纹>`；不匹配就以失败返回。这个操作只核对文件和声明，不证明作者身份或签名，不改变原包。
