@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from run_authored_field import FIXTURE, read_board, run
+import authored_board
+from run_authored_field import FIXTURE, check_board, read_board, run
 
 
 class ExactNormalPlayTest(unittest.TestCase):
@@ -19,6 +20,21 @@ class ExactNormalPlayTest(unittest.TestCase):
         self.received = self.data.replace(b"\n", b"\r\n")
         self.source.write_bytes(self.received)
         self.digest = sha256(self.data).hexdigest()
+
+    def test_data_reader_keeps_the_existing_normalization_and_checks_local_path_before_io(self):
+        self.assertIs(check_board, authored_board.check_board)
+        self.assertEqual(authored_board.read_board(self.source, local_path=lambda path: path), self.data)
+        with patch("pathlib.Path.lstat", side_effect=AssertionError("must not stat a refused path")):
+            def reject(path):
+                self.assertEqual(path, self.source)
+                raise ValueError("refused by local-path policy")
+
+            with self.assertRaisesRegex(ValueError, "refused by local-path policy"):
+                authored_board.read_board(self.source, local_path=reject)
+        self.assertEqual(self.source.read_bytes(), self.received)
+        self.source.write_bytes(b"." * 1025)
+        with self.assertRaisesRegex(ValueError, "exceeds 1 KiB"):
+            authored_board.read_board(self.source, local_path=lambda path: path)
 
     def test_normal_play_hands_the_exact_normalized_bytes_to_player(self):
         def observe_real_project(args, **kwargs):

@@ -1,7 +1,7 @@
 """Interpret the editor's bounded, data-only play parameters (not shell input)."""
 import re
 
-from run_authored_field import FOGS, ROUTES
+from authored_board import FOGS, ROUTES
 
 
 def read_play_args(text):
