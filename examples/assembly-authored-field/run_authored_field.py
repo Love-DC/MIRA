@@ -11,11 +11,25 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from authored_board import FOGS, ROUTES, check_board, read_board as read_local_board
-
 EXAMPLE = Path(__file__).resolve().parent
 ASSEMBLY = EXAMPLE.parents[1] / "experiments" / "assembly"
 FIXTURE = EXAMPLE / "field.txt"
+
+
+def _fixed_board_module():
+    # Creator can load this runner by its checkout path without changing sys.path.
+    location = EXAMPLE / "authored_board.py"
+    if location.resolve() != location or not location.is_file():
+        raise ImportError("The fixed authored-board module is missing or linked.")
+    spec = spec_from_file_location("_mira_fixed_authored_board", location)
+    board = module_from_spec(spec)
+    spec.loader.exec_module(board)
+    return board
+
+
+_board = _fixed_board_module()
+ROUTES, FOGS = _board.ROUTES, _board.FOGS
+check_board, read_local_board = _board.check_board, _board.read_board
 
 
 def read_board(path):

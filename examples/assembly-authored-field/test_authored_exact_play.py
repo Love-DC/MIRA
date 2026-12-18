@@ -2,6 +2,8 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -22,7 +24,7 @@ class ExactNormalPlayTest(unittest.TestCase):
         self.digest = sha256(self.data).hexdigest()
 
     def test_data_reader_keeps_the_existing_normalization_and_checks_local_path_before_io(self):
-        self.assertIs(check_board, authored_board.check_board)
+        self.assertEqual(check_board(self.received), authored_board.check_board(self.received))
         self.assertEqual(authored_board.read_board(self.source, local_path=lambda path: path), self.data)
         with patch("pathlib.Path.lstat", side_effect=AssertionError("must not stat a refused path")):
             def reject(path):
@@ -35,6 +37,45 @@ class ExactNormalPlayTest(unittest.TestCase):
         self.source.write_bytes(b"." * 1025)
         with self.assertRaisesRegex(ValueError, "exceeds 1 KiB"):
             authored_board.read_board(self.source, local_path=lambda path: path)
+
+    def test_composer_path_import_reads_verified_map_without_example_on_sys_path(self):
+        probe = r"""
+from hashlib import sha256
+from importlib.util import find_spec, module_from_spec, spec_from_file_location
+from pathlib import Path
+import sys
+
+composer, runner, received, expected = sys.argv[1:]
+sys.path.insert(0, composer)
+before = sys.path[:]
+assert "authored_board" not in sys.modules
+assert find_spec("authored_board") is None
+try:
+    from authored_board import check_board
+except ModuleNotFoundError as error:
+    assert error.name == "authored_board"
+else:
+    raise AssertionError("the old static sibling import unexpectedly worked")
+
+spec = spec_from_file_location("_mira_fixed_authored_map", runner)
+module = module_from_spec(spec)
+spec.loader.exec_module(module)
+data = module.read_board(Path(received))
+assert sha256(data).hexdigest() == expected
+assert b"\r" not in data
+assert sys.path == before and "authored_board" not in sys.modules
+print("MIRA_AUTHORED_PATH_IMPORT old_static_missing=1 fixed_local=1 clean_sys_path=1 normalized=1")
+"""
+        directory = FIXTURE.parent
+        composer = directory.parents[1] / "experiments" / "assembly" / "tools"
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", "-c", probe, str(composer), str(directory / "run_authored_field.py"),
+             str(self.source), self.digest],
+            cwd=composer, check=False, capture_output=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("old_static_missing=1 fixed_local=1 clean_sys_path=1 normalized=1", result.stdout)
+        print(result.stdout.strip(), flush=True)
 
     def test_normal_play_hands_the_exact_normalized_bytes_to_player(self):
         def observe_real_project(args, **kwargs):
