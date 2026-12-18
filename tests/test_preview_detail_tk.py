@@ -315,6 +315,9 @@ class PreviewDetailTkTests(unittest.TestCase):
     def test_windows_fixture_distinguishes_empty_damaged_files_and_unknown_record(self):
         from unittest.mock import Mock
 
+        from desktop.app import download_fixture_into_store
+        from platform_core.fixture_install import FixtureStore
+
         rows = [{"app_id": f"catalog-{i}", "channel": "preview"} for i in range(8)]
         rows.append({"app_id": "platform-check", "channel": "preview"})
         names = ("install_a", "install_b", "download_a", "download_b")
@@ -364,6 +367,13 @@ class PreviewDetailTkTests(unittest.TestCase):
                                 panel.nametowidget("download_a").invoke()
                                 root.update()
                                 confirm.assert_not_called()
+                            with patch("desktop.app.trusted_updater") as transport:
+                                with self.assertRaisesRegex(ValueError, "测试版本记录无效"):
+                                    download_fixture_into_store(
+                                        FixtureStore(profile), "A", feed="https://fixture.invalid/",
+                                        root=Path(work) / "test-root", cache=Path(work) / "test-cache"
+                                    )
+                                transport.assert_not_called()
                             self.assertEqual(pointer.read_bytes(), b"A?")
                             self.assertEqual((profile / "windows-A.bin").read_bytes(), b"damaged-fixture-payload")
                         listing.focus_force()
