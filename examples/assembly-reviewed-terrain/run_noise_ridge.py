@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Verify a fixed, reviewed terrain example in a disposable Assembly project."""
+"""Verify or play the fixed terrain example in a disposable Assembly project."""
 import argparse
 import json
 import os
@@ -15,7 +15,7 @@ ASSEMBLY = HERE.parents[1] / "experiments" / "assembly"
 NAME = "reviewed_noise_ridge"
 
 
-def run(godot):
+def run(godot, *, play=False):
     executable = shutil.which(godot)
     if executable is None:
         raise ValueError("Pass the path to your trusted Godot 4.7.2 console executable.")
@@ -42,6 +42,20 @@ def run(godot):
         env = os.environ.copy()
         for key in ("APPDATA", "LOCALAPPDATA", "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             env[key] = str(profile)
+        if play:
+            settings = project / "project.godot"
+            text = settings.read_text(encoding="utf-8")
+            name = 'config/name="MIRA Assembly Field"'
+            if text.count(name) != 1:
+                raise ValueError("Could not identify the scratch Assembly project name.")
+            settings.write_text(text.replace(name, 'config/name="MIRA Noise Ridge Preview"'), encoding="utf-8")
+            print("Playing Noise Ridge in an isolated draft. Close its window to clean up.", flush=True)
+            # An ordinary Godot window. Existing draft mode refuses F5/F9 checkpoints.
+            result = subprocess.run(
+                [executable, "--path", str(project), "--", "--draft-preview", "--composition", str(draft)],
+                env=env, cwd=work, check=False,
+            )
+            return result.returncode
         command = [executable, "--headless", "--audio-driver", "Dummy", "--path", str(project),
                    "--script", "res://verify_noise_ridge.gd", "--"]
 
@@ -73,17 +87,19 @@ def run(godot):
                 or snapshots() != after):
             raise ValueError("The cold start did not retain terrain identity and independent checkpoints.")
     print("MIRA_NOISE_TERRAIN deterministic=1 walked=1 saved=1 cold=1 isolated=1")
+    return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default="godot")
+    parser.add_argument("--play", action="store_true", help="open the actual game window without checkpoints")
     args = parser.parse_args()
     try:
-        run(args.godot)
+        return run(args.godot, play=args.play)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"Reviewed terrain: {error}\n")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
