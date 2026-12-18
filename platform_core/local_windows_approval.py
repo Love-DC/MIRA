@@ -12,6 +12,7 @@ import stat
 
 from .catalog import METADATA_MAX, _unique, exact, identity, schema
 from .https_transport import _private_directory
+from .signed_release import SignedReleaseInfo, read_approved_release_info
 from .version_store import CachedRelease, VersionStore, activation_identity
 from .windows_game_install import (WindowsUninstallApproval, _approved_policy, _sha256,
                                    _windows_launch_supported, launch_approved_windows_app,
@@ -213,6 +214,21 @@ class LocalWindowsTestLaunch:
         if shown is None or shown != self.install_candidate(row):
             raise ValueError("显示的安装状态或批准目标已经变更")
         return disk_usage(self.store.home).free
+
+    def install_offer_info(self, row, shown: LocalWindowsInstallOffer) -> SignedReleaseInfo:
+        if shown is None or shown != self.install_candidate(row):
+            raise ValueError("显示的安装状态或批准目标已经变更")
+        options = self._options(row, sequence=shown.sequence)
+        with self.open_updater() as updater:
+            info = read_approved_release_info(
+                updater, app_id=self.store.app_id, channel=self.store.channel,
+                platform=options["platform"], arch=options["arch"],
+                highest_sequence=shown.expected_state[2],
+                expected_candidate=(options["approved_sequence"], options["approved_sha256"]),
+            )
+        if shown != self.install_candidate(row):
+            raise ValueError("查询期间安装状态已变更")
+        return info
 
     async def install(self, row, shown: LocalWindowsInstallOffer) -> "LocalWindowsTestLaunch":
         if shown is None or shown != self.install_candidate(row):
