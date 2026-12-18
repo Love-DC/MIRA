@@ -1,0 +1,54 @@
+name: Exact Platform Check confirmed uninstall evidence
+on:
+  push:
+    branches: ['evidence/windows-fixture-uninstall-917770f']
+permissions:
+  contents: read
+jobs:
+  pinned-fixtures:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 917770f7026518eb11dcd6f2ac635c90a48d99a6
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: python fixtures/windows-app/build.py --target windows --output "$RUNNER_TEMP/mira-pinned-windows"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evidence-pinned-platform-check-test-only
+          path: ${{ runner.temp }}/mira-pinned-windows/*/platform-check.exe
+          if-no-files-found: error
+          retention-days: 1
+  windows:
+    needs: pinned-fixtures
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 917770f7026518eb11dcd6f2ac635c90a48d99a6
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: evidence-pinned-platform-check-test-only
+          path: ${{ runner.temp }}/mira-pinned-windows
+      - name: Run exact Windows two-window selection witness
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '917770f7026518eb11dcd6f2ac635c90a48d99a6') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_PINNED_FIXTURES = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
+          $env:MIRA_TEST_TK = '1'
+          foreach ($pattern in @('test_fixture_launch_windows_tk.py','test_fixture_install_ui.py','test_fixture_install.py')) {
+            python -m unittest discover -s tests -p $pattern -v
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
