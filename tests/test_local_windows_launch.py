@@ -965,11 +965,11 @@ class LocalWindowsLaunchTest(TestCase):
         gc.collect()
         config, records = self.approved_rollback_state()
         self.set_active(records[1])
-        host = replace(config, sequence=1, install_sequence=2)
         unreachable = ReleaseSourceUnavailable("private.example.invalid:504")
         rejected = RepositoryError("signature not accepted")
+        check = Mock(side_effect=[unreachable, rejected])
+        host = replace(config, sequence=1, install_sequence=2, open_updater=check)
         with (
-            patch.object(LocalWindowsTestLaunch, "install_offer_info", side_effect=[unreachable, rejected]) as check,
             patch.object(LocalWindowsTestLaunch, "install") as install,
             patch.object(installer.subprocess, "Popen") as launch,
         ):
