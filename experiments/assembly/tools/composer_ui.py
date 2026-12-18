@@ -748,6 +748,9 @@ class Composer(ttk.Frame):
             return
         self.scout_names = dialog.result
         self._preview()
+        if self.import_origin is not None and self.saved_preview is not None:
+            self.status.set(self._received_work_unchanged_hint())
+            return
         save_hint = "保存为新组合可保留姓名。" if self.parent_path is None else "另存自己的副本可保留姓名，原件不变。"
         self.status.set("姓名只改显示。" + save_hint + self._draft_preview_action())
 
@@ -773,11 +776,20 @@ class Composer(ttk.Frame):
         index = self.terrain.current()
         return self._terrain_ids[index] if index >= 0 else None
 
+    def _received_work_unchanged_hint(self):
+        actions = "可试玩或分享。" if self.preview_configured else "可分享。"
+        return "已恢复到打开时的作品，无需另存。" + actions
+
     def _preview(self, _event=None):
         if self.mod_trial is not None and not self._matches_mod_trial():
             self._forget_mod_trial()
         self._clear_play_selection()
-        if _event is not None:
+        restored = self.import_origin is not None and self._draft_state() == self._clean_draft
+        if restored:
+            self._remember_saved(self.parent_path, self.parent_value, self.parent_names)
+        if _event is not None and restored:
+            self.status.set(self._received_work_unchanged_hint())
+        elif _event is not None:
             save_hint = "保存为新组合。" if self.parent_path is None else "可另存自己的副本，原件不变。"
             self.status.set("改动未保存。" + save_hint + self._draft_preview_action())
         has_relay = self._terrain_id() == compose.RELAY_TERRAIN
