@@ -279,6 +279,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             "并使用该条目下方的测试面板（如有）。\n\n"
             "如果应用库为空，Windows 用户可从开始菜单打开「MIRA Preview」，"
             "查看预览版自带的应用目录。可用 Alt+F4 关闭窗口。"
+            + ("\n应用库按 Enter 查看所选条目，再按 Esc 返回列表。" if windows_library else "")
         )
         body.focus_set()
 
@@ -557,7 +558,24 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             channel_hint = "测试" if row["channel"] == "preview" else "稳定"
             label = f"{label}（{channel_hint}）"
         listing.insert("end", label)
+    def keyboard_show_selected_detail(_event):
+        if listing.curselection():
+            if help_open:
+                refresh()
+            body.focus_set()
+        return "break"
+
+    def keyboard_return_to_library(_event):
+        if help_open:
+            refresh()
+        listing.focus_set()
+        return "break"
+
     listing.bind("<<ListboxSelect>>", refresh)
+    if windows_library:
+        listing.bind("<Return>", keyboard_show_selected_detail)
+        listing.bind("<KP_Enter>", keyboard_show_selected_detail)
+        body.bind("<Escape>", keyboard_return_to_library)
     if rows:
         listing.selection_set(0)
         refresh()

@@ -445,6 +445,64 @@ class LocalWindowsLaunchTest(TestCase):
         finally:
             root.destroy()
 
+    def test_existing_window_button_enter_inspects_and_escape_returns_without_launching(self):
+        import tkinter as tk
+
+        gc.collect()
+        with (
+            patch("desktop.steam_shortcuts.is_windows", return_value=True),
+            patch.object(installer, "os", SimpleNamespace(name="nt")),
+            patch.object(installer.subprocess, "Popen") as launch,
+        ):
+            try:
+                root, listing, _, actions = make_window([self.other, self.row], local_windows_test_launch=self.config)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.geometry("545x400")
+                root.update()
+                shell = listing.master
+                detail = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                listing.selection_clear(0, "end")
+                listing.selection_set(1)
+                listing.event_generate("<<ListboxSelect>>")
+                listing.focus_force()
+                root.update()
+                self.assertIs(root.focus_get(), listing)
+                self.assertTrue(actions[1].instate(["!disabled"]))
+                listing.event_generate("<Return>")
+                root.update()
+                self.assertIs(root.focus_get(), detail)
+                self.assertEqual(listing.curselection(), (1,))
+                self.assertIn("ID：mira-test-game", detail.get("1.0", "end"))
+                detail.event_generate("<Escape>")
+                root.update()
+                self.assertIs(root.focus_get(), listing)
+                self.assertEqual(listing.curselection(), (1,))
+                self.assertTrue(actions[1].instate(["!disabled"]))
+
+                shell.nametowidget("preview_help").invoke()
+                root.update()
+                self.assertIs(root.focus_get(), detail)
+                self.assertIn("应用库按 Enter", detail.get("1.0", "end"))
+                detail.event_generate("<Escape>")
+                root.update()
+                self.assertIs(root.focus_get(), listing)
+                self.assertIn("ID：mira-test-game", detail.get("1.0", "end"))
+
+                listing.selection_clear(0, "end")
+                listing.event_generate("<<ListboxSelect>>")
+                listing.event_generate("<Return>")
+                root.update()
+                self.assertIs(root.focus_get(), listing)
+                self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+                self.assertEqual(self.store.state()["current"], self.zip_record)
+                launch.assert_not_called()
+            finally:
+                root.destroy()
+
     def test_existing_window_button_catalog_scrollbar_reaches_last_preview_entry(self):
         import tkinter as tk
 
