@@ -145,7 +145,7 @@ def main():
     layout.status.set("新组合已保存：unchanged.json。可试玩；要分享请点「分享作品…」。")
     root.update()
     saved_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
-    layout.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
+    layout.status.set("已应用到草稿，尚未保存或启用 MOD。" + layout._mod_draft_preview_hint())
     root.update()
     applied_save_offset = button_offset(root, layout.save_button)
     layout.status.set("新组合已保存：my-edit.json。可试玩；要分享请点「分享作品…」。")
