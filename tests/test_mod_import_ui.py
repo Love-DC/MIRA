@@ -468,3 +468,43 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(view.nametowidget("library.records").size(), 2)
         self.assertEqual(set(file.name for file in library.iterdir()),
                          {pin["sha256"] + ".json" for pin in pins.values()})
+
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_first_received_handoff_creates_private_library_only_on_confirmation(self):
+        import tkinter as tk
+
+        parent, library, folder, pins = self._received_pair()
+        library.rmdir()  # An opt-in private parent exists, but no recipient vault or prior import.
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        with patch("tkinter.filedialog.askdirectory", return_value=str(folder)):
+            view.nametowidget("library.review_handoff").invoke()
+        window = next(child for child in view.winfo_children() if isinstance(child, tk.Toplevel))
+        panel = window.nametowidget("handoff_preview")
+        action = panel.nametowidget("import_matches")
+        self.assertFalse(library.exists())
+        with patch("tkinter.messagebox.askyesno", return_value=False) as prompt:
+            action.invoke()
+        self.assertIn("新建本地 MOD 库", prompt.call_args.args[1])
+        self.assertFalse(library.exists())
+        archive = folder / "0.zip"
+        original = archive.read_bytes()
+        archive.write_bytes(b"invalid after review")
+        with patch("tkinter.messagebox.askyesno", return_value=True), \
+             patch("tkinter.messagebox.showerror") as error:
+            action.invoke()
+        error.assert_called_once()
+        self.assertFalse(library.exists())
+        archive.write_bytes(original)
+        with patch("tkinter.messagebox.askyesno", return_value=True), \
+             patch("tkinter.messagebox.showerror") as error:
+            action.invoke()
+        error.assert_not_called()
+        self.assertIn("已导入 2 项", panel.nametowidget("heading").cget("text"))
+        self.assertEqual(view.nametowidget("library.records").size(), 2)
+        self.assertEqual(set(file.name for file in library.iterdir()),
+                         {pin["sha256"] + ".json" for pin in pins.values()})
