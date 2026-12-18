@@ -420,6 +420,83 @@ class LocalWindowsLaunchTest(TestCase):
         finally:
             root.destroy()
 
+    def test_existing_window_button_find_jumps_to_actual_row_and_preserves_selection_on_cancel(self):
+        import tkinter as tk
+
+        gc.collect()
+        rows = [{"app_id": f"fixture-{i:02d}", "channel": "preview"} for i in range(36)]
+        rows.extend([{"app_id": "tail-title", "channel": channel} for channel in ("preview", "stable")])
+        try:
+            with patch("desktop.steam_shortcuts.is_windows", return_value=True):
+                root, listing, title, actions = make_window(rows)
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        try:
+            root.geometry("545x400")
+            root.update()
+            root.focus_force()
+            detail = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+
+            def search(query, from_widget):
+                seen = []
+                alarm = None
+                deadline = monotonic() + 3
+
+                def respond():
+                    nonlocal alarm
+                    alarm = None
+                    dialog = next((w for w in root.winfo_children()
+                                   if isinstance(w, tk.Toplevel) and w.title() == "查找应用"), None)
+                    if dialog is not None and dialog.winfo_viewable() and dialog.grab_current() == dialog:
+                        seen.append(True)
+                        entry = dialog.initial_focus
+                        entry.focus_force()
+                        if query is not None:
+                            entry.insert(0, query)
+                        entry.event_generate("<Escape>" if query is None else "<Return>", when="tail")
+                    elif monotonic() < deadline:
+                        alarm = root.after(20, respond)
+                    elif dialog is not None:
+                        dialog.cancel()
+
+                from_widget.focus_force()
+                root.update()
+                alarm = root.after(20, respond)
+                try:
+                    from_widget.event_generate("<Control-f>", when="tail")
+                    root.update()
+                finally:
+                    if alarm is not None:
+                        root.after_cancel(alarm)
+                self.assertEqual(seen, [True], "expected an actual, visible, owned Tk search dialog")
+
+            search("  TAIL-TITLE  ", detail)
+            self.assertEqual(listing.curselection(), (36,))
+            self.assertIn("渠道：测试渠道", detail.get("1.0", "end"))
+            self.assertIsNotNone(listing.bbox(36))
+            self.assertIs(root.focus_get(), listing)
+            search("tail-title", listing)
+            self.assertEqual(listing.curselection(), (37,))
+            self.assertIn("渠道：稳定渠道", detail.get("1.0", "end"))
+
+            search(None, detail)
+            self.assertEqual(listing.curselection(), (37,))
+            self.assertIs(root.focus_get(), detail)
+            with patch("tkinter.messagebox.showinfo") as not_found:
+                search("no such ID", detail)
+                not_found.assert_called_once_with("未找到应用", "当前应用库没有匹配项。", parent=root)
+            self.assertEqual(listing.curselection(), (37,))
+            self.assertIs(root.focus_get(), detail)
+            self.assertEqual(title.get(), "tail-title")
+            identity = next(child for child in detail.master.winfo_children() if "copy_app_id" in child.children)
+            identity.nametowidget("copy_app_id").invoke()
+            self.assertEqual(root.clipboard_get(), "tail-title")
+            self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+        finally:
+            root.destroy()
+
     def test_existing_window_button_uninstall_requires_confirmation_and_keeps_save(self):
         import tkinter as tk
         gc.collect()
