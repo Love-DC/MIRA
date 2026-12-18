@@ -37,6 +37,14 @@ def _verify_zip_snapshot(package, missing, scratch):
     return pin, sha256(original).hexdigest(), payload
 
 
+def _directory_identity(directory):
+    try:
+        info = private_library(directory).lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino
+
+
 def _publish(library, data, digest, scratch):
     """Only publish a fully verified exact record; Windows rename never replaces a directory."""
     ready = scratch / "ready"
@@ -67,6 +75,7 @@ def restore_missing_zip(window, preset, library, missing):
         return None
     try:
         parent = private_library(library.parent)
+        expected_dirs = _directory_identity(parent), _directory_identity(library)
         with TemporaryDirectory(prefix="mira-mod-restore-review-") as scratch:
             scratch = Path(scratch)
             before = _verify_preset_snapshot(preset, library, missing, scratch)
@@ -86,7 +95,8 @@ def restore_missing_zip(window, preset, library, missing):
     ):
         return None
     try:
-        private_library(parent)
+        profile.need((_directory_identity(parent), _directory_identity(library)) == expected_dirs,
+                     "本地目录在确认期间变化")
         with TemporaryDirectory(prefix=".mira-exact-mod-restore-", dir=parent) as scratch:
             scratch = Path(scratch)
             profile.need(_verify_preset_snapshot(preset, library, missing, scratch) == before,
@@ -94,6 +104,8 @@ def restore_missing_zip(window, preset, library, missing):
             found, current_archive_digest, payload = _verify_zip_snapshot(selected, missing, scratch)
             profile.need(found == expected and current_archive_digest == archive_digest,
                          "ZIP 在确认期间变化")
+            profile.need((_directory_identity(parent), _directory_identity(library)) == expected_dirs,
+                         "本地目录在核验期间变化")
             _publish(library, payload, expected["sha256"], scratch)
     except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError):
         messagebox.showerror("未补回缺失 MOD", "ZIP、预设或本地库已变化。没有修改预设或启用 MOD。", parent=window)
