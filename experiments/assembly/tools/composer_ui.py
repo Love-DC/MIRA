@@ -494,6 +494,10 @@ class Composer(ttk.Frame):
         self.open_button.pack(side="left")
         self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
         self.names_button.pack(side="left", padx=(5, 0))
+        self.sample_draft_button = ttk.Button(
+            self, text="双闸示例 → 草稿", command=self._new_sample_draft, name="new_sample_draft",
+        )
+        self.sample_draft_button.grid(row=2, column=1, sticky="e", padx=(6, 0))
         ttk.Label(self, text="地图").grid(row=4, sticky="w")
         self.terrain = ttk.Combobox(self, state="readonly")
         self.terrain.grid(row=4, column=1, sticky="ew", padx=(10, 0))
@@ -700,6 +704,21 @@ class Composer(ttk.Frame):
         self._show_selection(selection, None, "新组合 · 无父文件")
         example = "也可以直接试玩双闸水道示例。" if self.paired_root is not None else ""
         self.status.set("选好组件后，可以保存为新文件。" + self._draft_preview_action() + example)
+
+    def _new_sample_draft(self):
+        if self.parent_value is not None and self._draft_state() != self._clean_draft:
+            if not messagebox.askokcancel("放弃未保存的改动？", "以双闸示例新建会替换当前草稿。确定继续吗？",
+                                          parent=self.winfo_toplevel(), default=messagebox.CANCEL):
+                return
+        try:
+            # Same seed and terrain override as the fixed, non-saving Player sample.
+            sample = compose.derive_child(compose._read_composition(DEFAULT_PARENT), terrain="canal_crossings")
+            selection = inspect_selection(sample)
+        except (OSError, ValueError, RecursionError):
+            self.status.set("无法读取可信的双闸示例。当前草稿未改动。")
+            return
+        self._show_selection(selection, None, "双闸水道示例 · 新草稿")
+        self.status.set("已从双闸示例新建可修改的草稿；没有保存或启动。" + self._draft_preview_action())
 
     def _open(self):
         path = filedialog.askopenfilename(
