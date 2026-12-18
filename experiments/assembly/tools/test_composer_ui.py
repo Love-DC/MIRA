@@ -1451,6 +1451,58 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(preset.read_bytes(), preset_bytes)
         self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
 
+    def test_creator_filters_long_mod_choices_without_silently_applying_a_variant(self):
+        from types import SimpleNamespace
+        from assembly_mod_profile import ImportedChoice
+        from composer_ui import LocalModDialog
+
+        root, ui = self.make_window()
+        first = ImportedChoice("studio.shared", 3, "a" * 12 + "1" * 52)
+        second = ImportedChoice("studio.shared", 3, "a" * 12 + "2" * 52)
+        other = [ImportedChoice(f"studio.other_{i}", 1, f"{i:02x}" * 32) for i in range(6)]
+        outcome = []
+
+        def exercise():
+            dialog = next(w for w in ui.winfo_children() if isinstance(w, LocalModDialog))
+            try:
+                self.assertTrue(dialog.search_entry.winfo_viewable())
+                self.assertEqual(dialog.selector.current(), -1)
+                dialog.search_entry.insert(0, "not present")
+                self.assertEqual(tuple(dialog.selector["values"]), ())
+                self.assertIn("没有匹配", dialog.effect.get())
+                self.assertFalse(dialog.validate())
+
+                dialog.search_entry.delete(0, "end")
+                dialog.search_entry.insert(0, "studio.shared 111111")
+                self.assertEqual(len(dialog.selector["values"]), 1)
+                self.assertEqual(dialog.selector.current(), -1)
+                dialog.selector.current(0)
+                dialog.selector.event_generate("<<ComboboxSelected>>")
+                self.assertIn(first.sha256, dialog.effect.get())
+
+                dialog.search_entry.delete(0, "end")
+                dialog.search_entry.insert(0, "STUDIO.SHARED 222222")
+                self.assertEqual(len(dialog.selector["values"]), 1)
+                self.assertEqual(dialog.selector.current(), -1)
+                self.assertFalse(dialog.validate())
+                dialog.selector.current(0)
+                dialog.selector.event_generate("<<ComboboxSelected>>")
+                self.assertIn(second.sha256, dialog.effect.get())
+                dialog.copy_version_reference()
+                self.assertEqual(root.clipboard_get(),
+                                 f"id=studio.shared\nversion=3\nsha256={second.sha256}")
+                dialog.ok()
+            except Exception as error:
+                outcome.append(error)
+                dialog.cancel()
+
+        with patch.object(ui, "_mod_adapter", return_value=SimpleNamespace(dependency_request=lambda *_: None)):
+            root.after(200, exercise)
+            dialog = LocalModDialog(ui, [first, *other, second], lambda pin: pin.sha256)
+        if outcome:
+            raise outcome[0]
+        self.assertEqual(dialog.result, second)
+
     def test_missing_preset_pin_can_copy_exact_reference_without_changing_draft(self):
         root, ui = self.make_window(mod_library=self.parent.parent)
         before = ui._draft_selection()
