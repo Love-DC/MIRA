@@ -1,0 +1,27 @@
+name: Exact Windows library page navigation evidence
+on:
+  push:
+    branches: ['evidence/windows-library-page-key-navigation-6751ca8']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6751ca8d51729e7387b65c15efaf90330950a51b
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify native Tk page keys and unchanged search navigation
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '6751ca8d51729e7387b65c15efaf90330950a51b') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          foreach ($filter in @('library_page_keys','inline_find_jumps')) {
+            python -m unittest discover -s tests -p test_local_windows_launch.py -k $filter -v
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
