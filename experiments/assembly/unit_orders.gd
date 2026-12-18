@@ -65,6 +65,19 @@ func order(goal: Vector2i, route: Callable, walkable: Callable, queued := false)
 			break
 	return count
 
+func pending_step_counts(explored: Dictionary, reveal_all: bool) -> PackedInt32Array:
+	var counts := PackedInt32Array()
+	for i in range(cells.size()):
+		var route: Array = queues.get(i, [])
+		var amount := route.size()
+		if not reveal_all:
+			for tile: Vector2i in route:
+				if not explored.has(tile):
+					amount = -1 # Do not disclose exact length across unexplored cells.
+					break
+		counts.append(amount)
+	return counts
+
 func stop_selected() -> int:
 	var stopped := 0
 	for i in selected:

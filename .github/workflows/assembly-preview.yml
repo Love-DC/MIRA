@@ -93,6 +93,14 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://scout_stop_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Stopping selected orders did not isolate real movement.' }
+      - name: Show remaining moves in the native Windows Player sidebar
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --path $project --script res://scout_queue_feedback_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Player sidebar did not expose the real movement counts.' }
       - name: Verify read-only route previews against both bundled route providers
         shell: pwsh
         env:
