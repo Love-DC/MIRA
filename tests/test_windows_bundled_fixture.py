@@ -1,8 +1,11 @@
 from hashlib import sha256
 import importlib.util
+from io import StringIO
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -40,6 +43,31 @@ class BundledFixtureTests(unittest.TestCase):
                 self.assertIsNone(main.call_args.kwargs["default_fixture_dir"])
                 with self.assertRaises(SystemExit):
                     entrypoint.run(["--check-bundled-fixtures"])
+
+    def test_frozen_build_revision_is_forwarded_only_when_valid(self):
+        revision = "0123456789abcdef" * 2 + "01234567"
+        with TemporaryDirectory() as work, patch.object(sys, "_MEIPASS", work, create=True), patch.object(
+            entrypoint, "main"
+        ) as main:
+            for value, expected in ((revision, revision), ("private-path-not-a-commit", None)):
+                with self.subTest(has_revision=expected is not None), patch.dict(
+                    sys.modules, {"mira_launcher_identity": SimpleNamespace(REVISION=value)}
+                ):
+                    main.reset_mock()
+                    entrypoint.run([])
+                    main.assert_called_once()
+                    options = main.call_args.kwargs
+                    if expected is None:
+                        self.assertNotIn("build_revision", options)
+                    else:
+                        self.assertEqual(options["build_revision"], expected)
+                    self.assertTrue(options["default_fixture_unavailable"])
+                    self.assertIsNone(options["default_fixture_dir"])
+                    main.reset_mock()
+                    with patch("sys.stdout", new_callable=StringIO) as printed:
+                        entrypoint.run(["--build-info"])
+                    self.assertEqual(json.loads(printed.getvalue()), {"build_base_commit": expected})
+                    main.assert_not_called()
 
     def test_explicit_catalog_does_not_expose_default_fixture(self):
         with patch.object(app, "load_catalog", return_value=[]), patch.object(
