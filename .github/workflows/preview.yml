@@ -6,6 +6,10 @@ on:
         description: 'Build the optional preview including Assembly Creator'
         type: boolean
         default: false
+      installed_first_mod_handoff:
+        description: 'Verify first received MOD in the installed standard Windows launcher'
+        type: boolean
+        default: false
   pull_request:
     types: [opened, synchronize, reopened, labeled]
     paths-ignore:
@@ -57,6 +61,7 @@ jobs:
     env:
       MIRA_PACK_CREATOR: ${{ (inputs.with_creator || contains(github.event.pull_request.labels.*.name, 'windows-with-creator') || contains(github.event.pull_request.labels.*.name, 'windows-creator-preset-proof')) && '1' || '0' }}
       MIRA_CREATOR_PRESET_PROOF: ${{ contains(github.event.pull_request.labels.*.name, 'windows-creator-preset-proof') && '1' || '0' }}
+      MIRA_INSTALLED_FIRST_HANDOFF_PROOF: ${{ (inputs.installed_first_mod_handoff || (github.head_ref == 'ci/installed-first-mod-handoff' && github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -239,6 +244,14 @@ jobs:
           $apps = $output | ConvertFrom-Json
           if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw "Unexpected installed preview state" }
           $output | Set-Content (Join-Path $work 'launch.json') -Encoding UTF8
+          if ($env:MIRA_INSTALLED_FIRST_HANDOFF_PROOF -eq '1') {
+            if ('${{ runner.environment }}' -ne 'github-hosted' -or $env:MIRA_PACK_CREATOR -ne '0') {
+              throw 'First handoff proof requires the standard installer on a disposable hosted runner'
+            }
+            $env:PYTHONPATH = $PWD.Path
+            python packaging/windows/installed_first_mod_handoff_smoke.py $installed $work
+            if ($LASTEXITCODE -ne 0) { throw 'Installed first MOD handoff proof did not pass' }
+          }
           if ($env:MIRA_CREATOR_PRESET_PROOF -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
             $env:PYTHONPATH = $PWD.Path
             python packaging/windows/creator_preset_smoke.py $installed $work
