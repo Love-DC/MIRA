@@ -256,6 +256,12 @@ def choose_received_handoff(root, parent, on_import=None):
     try:
         library = _private_parent(parent) / LIBRARY_NAME
         report = inspect_received_handoff(folder, library)
+        try:
+            library.lstat()
+        except FileNotFoundError:
+            new_library = True
+        else:
+            new_library = False
     except (OSError, ValueError, RecursionError):
         messagebox.showerror("无法检查交接文件夹",
                              "请选择带有有效 preset.json 的交接文件夹；没有导入任何文件。", parent=root)
@@ -283,15 +289,28 @@ def choose_received_handoff(root, parent, on_import=None):
     window, panel = _read_only_preview(root, "MOD 交接文件夹", "handoff_preview",
                                        heading + " 未导入、未启用。", rows)
     ttk.Button(panel, text="关闭", command=window.destroy).grid(row=2, columnspan=2, sticky="e")
-    if valid and local and local["missing"] and library.is_dir():
+    if valid and local and local["missing"]:
+        destination = "新建本地 MOD 库并导入" if new_library else "导入当前本地 MOD 库"
         def confirm_import():
             if not messagebox.askyesno("导入匹配的 MOD",
-                                       f"将 {len(local['missing'])} 个精确条目导入当前本地 MOD 库？"
+                                       f"要{destination} {len(local['missing'])} 个精确条目吗？"
                                        "不会启用任何 MOD，也不会修改游戏。", parent=window):
                 return
+            created = None
             try:
+                if new_library:
+                    _private_parent(parent)
+                    library.mkdir(mode=0o700)
+                    created = library.lstat()
                 imported = import_received_handoff(folder, library, report, confirmed=True)
             except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError):
+                if created is not None:
+                    try:
+                        # Do not remove a different folder or one that now contains records.
+                        if os.path.samestat(created, library.lstat()):
+                            library.rmdir()
+                    except OSError:
+                        pass
                 messagebox.showerror("无法导入交接",
                                      "请重新检查交接 ZIP、依赖和本地库。", parent=window)
                 return
