@@ -1343,6 +1343,51 @@ class ComposerTest(unittest.TestCase):
                 self.assertEqual({path: path.read_bytes() for path in folder.iterdir()}, original_library)
                 processes.assert_not_called()
 
+    def test_local_preset_trial_requires_exact_pins_and_changes_only_the_draft(self):
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+
+        library = self.parent.parent / "preset library"
+        library.mkdir(mode=0o700)
+        main_zip = self.parent.with_name("main.zip")
+        export_assembly_mod(main_zip, "example.nofog", 1, {"fog": None})
+        pin = import_assembly_mod(main_zip, library)
+        preset = self.parent.with_name("trial.json")
+        def write_pin(digest):
+            preset.write_text(json.dumps({"schema": 1, "pins": {pin.mod_id: {
+                "version": pin.version, "sha256": digest, "enabled": True,
+            }}}), encoding="utf-8")
+
+        root, ui = self.make_window(godot=self.engine, mod_library=library)
+        ui.fog.set("simple_fog")
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        before = ui._draft_selection()
+        library_bytes = {file: file.read_bytes() for file in library.iterdir()}
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(preset)),
+              patch("tkinter.messagebox.askokcancel") as confirm,
+              patch("composer_ui.subprocess.Popen") as process):
+            write_pin("0" * 64)
+            ui.preset_trial_button.invoke()
+            self.assertIn("未试用本地预设", ui.status.get())
+            self.assertEqual(ui._draft_selection(), before)
+            confirm.assert_not_called()
+            write_pin(pin.sha256)
+            preset_bytes = preset.read_bytes()
+            confirm.return_value = False
+            ui.preset_trial_button.invoke()
+            self.assertEqual(ui._draft_selection(), before)
+            confirm.return_value = True
+            ui.preset_trial_button.invoke()
+            self.assertEqual(ui._draft_selection(), {**before, "fog": None})
+            self.assertIn("尚未保存或启用", ui.status.get())
+            process.assert_not_called()
+            ui.undo_mod_trial_button.invoke()
+            self.assertEqual(ui._draft_selection(), before)
+        self.assertEqual(preset.read_bytes(), preset_bytes)
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertFalse(self.child.exists())
+        self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
+
     def test_explicit_local_mod_choice_changes_only_the_in_memory_draft(self):
         from types import SimpleNamespace
         from scout_names import write_pair
@@ -1614,7 +1659,7 @@ class ComposerTest(unittest.TestCase):
         def controls_visible():
             root.update()
             for widget in (ui.save_button, ui.play_button, ui.apply_mod_button, ui.import_mod_button,
-                           ui.export_mod_button):
+                           ui.export_mod_button, ui.preset_trial_button):
                 self.assertTrue(widget.winfo_viewable())
                 x = widget.winfo_rootx() - root.winfo_rootx()
                 y = widget.winfo_rooty() - root.winfo_rooty()
@@ -1651,6 +1696,8 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(choose_library.tk_focusNext(), ui.apply_mod_button)
         self.assertEqual(ui.apply_mod_button.tk_focusNext(), ui.import_mod_button)
         self.assertEqual(ui.import_mod_button.tk_focusNext(), ui.export_mod_button)
+        self.assertEqual(ui.export_mod_button.tk_focusNext(), ui.export_support_mod_button)
+        self.assertEqual(ui.export_support_mod_button.tk_focusNext(), ui.preset_trial_button)
         ui.fog.set(NO_FOG)
         ui.fog.event_generate("<<ComboboxSelected>>")
         controls_visible()
