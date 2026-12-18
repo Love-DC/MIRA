@@ -401,9 +401,13 @@ func _unhandled_input(event: InputEvent) -> void:
 						if zone.has_point(goal):
 							destination = Callable(self, "_is_relay_destination").bind(zone)
 							break
-				var routed: int = _orders.call("order", goal, Callable(self, "_route"), destination)
+				var queued: bool = event.shift_pressed
+				var routed: int = _orders.call("order", goal, Callable(self, "_route"), destination, queued)
 				_target = goal
-				_status = "%d scout(s) sent to %s" % [routed, str(goal)] if routed else "No route to the destination."
+				if queued:
+					_status = "%d scout(s) queued to %s" % [routed, str(goal)] if routed else "Move not queued; previous orders kept."
+				else:
+					_status = "%d scout(s) sent to %s" % [routed, str(goal)] if routed else "No route to the destination."
 			queue_redraw()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
