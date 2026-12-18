@@ -1,0 +1,27 @@
+name: Exact Windows Platform Check manual retry clue
+on:
+  push:
+    branches: ['evidence/windows-fixture-exact-manual-retry-25fa922']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 25fa9225a5b038fefc3be221d431e29289216056
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify only eligible actions and actual Windows failure-to-retry path
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '25fa9225a5b038fefc3be221d431e29289216056') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_fixture_install_ui.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k missing_bundle_payload_allows_verified_same_version_repair -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
