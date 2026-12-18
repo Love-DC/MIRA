@@ -1,6 +1,8 @@
 extends RefCounted
 ## Owns integer positions, selected units and queued moves. No renderer or disk.
 
+const MAX_QUEUED_STEPS := 2048
+
 var cells: Array[Vector2i] = []
 var selected: Array[int] = []
 var queues: Dictionary = {}
@@ -21,10 +23,12 @@ func select_pixels(area: Rect2, click_cell: Vector2i, center: Callable, shift :=
 			elif not selected.has(i):
 				selected.append(i)
 
-func order(goal: Vector2i, route: Callable, walkable: Callable) -> int:
+func order(goal: Vector2i, route: Callable, walkable: Callable, queued := false) -> int:
 	var assigned := {}
 	var count := 0
 	for i in selected:
+		var pending: Array = queues.get(i, []) if queued else []
+		var start: Vector2i = pending.back() if not pending.is_empty() else cells[i]
 		# Replace a unit's current order only when a new route is accepted.
 		# The target is first pick; squad partners take nearby free cells.
 		for offset in [Vector2i.ZERO, Vector2i.DOWN, Vector2i.RIGHT, Vector2i.UP,
@@ -34,11 +38,17 @@ func order(goal: Vector2i, route: Callable, walkable: Callable) -> int:
 				continue
 			if cells.has(end) and cells[i] != end:
 				continue
-			var steps: Array = route.call(cells[i], end)
-			if steps.is_empty() and cells[i] != end:
+			var steps: Array = route.call(start, end)
+			if steps.is_empty() and start != end:
+				continue
+			if queued and pending.size() + steps.size() > MAX_QUEUED_STEPS:
 				continue
 			assigned[end] = true
-			queues[i] = steps.duplicate()
+			if queued:
+				pending.append_array(steps)
+				queues[i] = pending
+			else:
+				queues[i] = steps.duplicate()
 			count += 1
 			break
 	return count
