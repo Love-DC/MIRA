@@ -1365,6 +1365,7 @@ class ComposerTest(unittest.TestCase):
         library_bytes = {file: file.read_bytes() for file in library.iterdir()}
         with (patch("tkinter.filedialog.askopenfilename", return_value=str(preset)),
               patch("tkinter.messagebox.askokcancel") as confirm,
+              patch("tkinter.messagebox.askyesno", return_value=False),
               patch("composer_ui.subprocess.Popen") as process):
             write_pin("0" * 64)
             ui.preset_trial_button.invoke()
@@ -1387,6 +1388,28 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(self.parent.read_bytes(), self.original)
         self.assertFalse(self.child.exists())
         self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
+
+    def test_missing_preset_pin_can_copy_exact_reference_without_changing_draft(self):
+        root, ui = self.make_window(mod_library=self.parent.parent)
+        before = ui._draft_selection()
+        digest = "1" * 64
+        preset = self.parent.with_name("missing-preset.json")
+        preset.write_text(json.dumps({"schema": 1, "pins": {"example.missing": {
+            "version": 2, "sha256": digest, "enabled": True,
+        }}}), encoding="utf-8")
+        expected = f"example.missing · 版本 2\nSHA-256: {digest}"
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(preset)),
+              patch("tkinter.messagebox.askyesno", return_value=True) as offer,
+              patch("tkinter.messagebox.askokcancel") as trial,
+              patch("composer_ui.subprocess.Popen") as process):
+            ui.preset_trial_button.invoke()
+            self.assertIn(expected, offer.call_args.args[1])
+            self.assertEqual(root.clipboard_get(), expected)
+            self.assertIn("当前草稿未改", ui.status.get())
+            trial.assert_not_called()
+            process.assert_not_called()
+        self.assertEqual(ui._draft_selection(), before)
+        self.assertFalse(self.child.exists())
 
     def test_explicit_local_mod_choice_changes_only_the_in_memory_draft(self):
         from types import SimpleNamespace
