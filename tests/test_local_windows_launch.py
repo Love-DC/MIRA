@@ -785,11 +785,14 @@ class LocalWindowsLaunchTest(TestCase):
                         return
                     sleep(0.01)
                 self.fail(f"folder operation notice missing: {expected}")
+            root.update()  # Map the native list before generating its selection event.
+            self.assertTrue(listing.winfo_ismapped())
             self.assertTrue(folder.instate(["disabled"]))
             folder.invoke()
             self.assertEqual(opened, [])
-            listing.selection_clear(0)
+            listing.selection_clear(0, "end")
             listing.selection_set(1)
+            self.assertEqual(listing.curselection(), (1,))
             listing.event_generate("<<ListboxSelect>>")
             root.update()
             self.assertFalse(folder.instate(["disabled"]))
