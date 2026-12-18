@@ -324,6 +324,94 @@ class PreviewDetailTkTests(unittest.TestCase):
                 finally:
                     self._close_window(root)
 
+    def test_missing_bundle_rollback_confirms_exact_pair_and_refuses_changed_state(self):
+        from hashlib import sha256
+        from time import monotonic, sleep
+        from platform_core.fixture_install import FixtureStore, read_fixture_state
+
+        rows = [{"app_id": "platform-check", "channel": "preview"}]
+        pins = {slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}
+        with (
+            TemporaryDirectory() as home,
+            patch("platform_core.fixture_install.PINS", {"Windows": pins}),
+            patch("platform_core.fixture_install.platform.system", return_value="Windows"),
+            patch("platform_core.fixture_install.platform.machine", return_value="AMD64"),
+        ):
+            profile = Path(home).resolve() / "profile"
+            store = FixtureStore(profile)
+            for slot in ("A", "B"):
+                package = Path(home) / slot
+                package.write_bytes(slot.encode())
+                store.install(slot, package)
+            save = profile / "keep.sav"
+            save.write_bytes(b"preserve")
+            requests = []
+
+            def confirm(title, text, **options):
+                requests.append((title, text, options))
+                if len(requests) == 1:
+                    return False
+                if len(requests) == 2:
+                    store.rollback()  # the real store changed during dialog confirmation
+                return True
+
+            with (
+                patch("desktop.fixture_ui.default_store", return_value=profile),
+                patch("tkinter.messagebox.askyesno", side_effect=confirm),
+                patch("platform_core.fixture_install.launch") as launch,
+            ):
+                root, listing, _, _ = make_window(rows, bundled_unavailable=True)
+                try:
+                    root.update()
+                    panel = listing.master.grid_slaves(row=4, column=0)[0]
+                    action = panel.nametowidget("rollback")
+                    status = panel.nametowidget("fixture_status").cget("textvariable")
+
+                    def click_rollback():
+                        self.assertTrue(action.winfo_viewable())
+                        self.assertTrue(action.instate(["!disabled"]))
+                        x, y = action.winfo_width() // 2, action.winfo_height() // 2
+                        action.event_generate("<Enter>", x=x, y=y)
+                        action.event_generate("<ButtonPress-1>", x=x, y=y)
+                        root.update()
+                        action.event_generate("<ButtonRelease-1>", x=x, y=y)
+                        root.update()
+
+                    def wait_for(text):
+                        deadline = monotonic() + 3
+                        while monotonic() < deadline:
+                            root.update()
+                            label = root.getvar(status)
+                            if text in label:
+                                return label
+                            sleep(0.01)
+                        self.fail(text)
+
+                    self.assertEqual(read_fixture_state(profile), ("B", "A"))
+                    click_rollback()  # cancel leaves the originally active version alone
+                    self.assertEqual(read_fixture_state(profile), ("B", "A"))
+                    self.assertEqual(requests[0][0], "确认回退测试版本")
+                    self.assertIn("当前：B（0.2.0）", requests[0][1])
+                    self.assertIn("回退到：A（0.1.0）", requests[0][1])
+                    self.assertIn("不会自动启动或删除存档", requests[0][1])
+                    self.assertEqual(requests[0][2], {"default": "no", "parent": panel})
+
+                    click_rollback()  # stale B→A offer must not turn the externally changed A back into B
+                    refusal = wait_for("未执行回退。")
+                    self.assertNotIn(str(profile), refusal)
+                    self.assertEqual(read_fixture_state(profile), ("A", "B"))
+                    self.assertIn("当前：A（0.1.0）", refusal)
+                    self.assertIn("回退到：A（0.1.0）", requests[1][1])
+
+                    click_rollback()  # newly shown A→B offer is explicit and valid
+                    wait_for("已回退到测试版本 B。")
+                    self.assertIn("回退到：B（0.2.0）", requests[2][1])
+                    self.assertEqual(read_fixture_state(profile), ("B", "A"))
+                    self.assertEqual(save.read_bytes(), b"preserve")
+                    launch.assert_not_called()
+                finally:
+                    self._close_window(root)
+
     def test_missing_bundle_keeps_installed_versions_manageable(self):
         from hashlib import sha256
         from time import monotonic, sleep
@@ -465,7 +553,10 @@ class PreviewDetailTkTests(unittest.TestCase):
             (profile / "windows-B.bin").unlink()
             saved = profile / "player-data.txt"
             saved.write_text("preserve", encoding="utf-8")
-            with patch("desktop.fixture_ui.default_store", return_value=profile):
+            with (
+                patch("desktop.fixture_ui.default_store", return_value=profile),
+                patch("tkinter.messagebox.askyesno", return_value=True),
+            ):
                 root, listing, *_ = make_window(rows, platform_check_dir=bundle)
                 try:
                     root.update()
