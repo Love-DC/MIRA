@@ -564,6 +564,14 @@ class Composer(ttk.Frame):
             self.preset_trial_button.grid(row=14, columnspan=2, sticky="w", pady=(6, 0))
             if self.mod_library is None:
                 self.preset_trial_button.state(["disabled"])
+            if self.paired_root is not None and self.preview_configured:
+                self.direct_preset_button = ttk.Button(
+                    self, text="直接试玩预设…", name="play_local_mod_preset",
+                    command=lambda: self._apply_local_mod_preset(preview_once=True),
+                )
+                self.direct_preset_button.grid(row=14, columnspan=2, sticky="e", pady=(6, 0))
+                if self.mod_library is None:
+                    self.direct_preset_button.state(["disabled"])
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -980,6 +988,8 @@ class Composer(ttk.Frame):
         self.apply_mod_button.state(["!disabled"])
         self.import_mod_button.state(["!disabled"])
         self.preset_trial_button.state(["!disabled"])
+        if hasattr(self, "direct_preset_button"):
+            self.direct_preset_button.state(["!disabled"])
         self.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
 
     def _import_local_mod(self):
@@ -1072,10 +1082,13 @@ class Composer(ttk.Frame):
             return
         self._apply_mod_trial_options(route, fog)
 
-    def _apply_local_mod_preset(self):
+    def _apply_local_mod_preset(self, *, preview_once=False):
         if self.mod_library is None or self.parent_value is None:
             return
-        path = filedialog.askopenfilename(parent=self, title="试用本地 MOD 预设",
+        if preview_once and (self.paired_root is None or not self.preview_configured or self._preview_running()):
+            return
+        title = "选择要直接试玩的 MOD 预设" if preview_once else "试用本地 MOD 预设"
+        path = filedialog.askopenfilename(parent=self, title=title,
                                           filetypes=[("MOD 预设 JSON", "*.json")])
         if not path:
             return
@@ -1089,14 +1102,24 @@ class Composer(ttk.Frame):
             fog = NO_FOG if updated["fog"] is None else updated["fog"]
             if route not in self.routes["values"] or fog not in self.fog["values"]:
                 raise ValueError("这个版本的组装实验不支持该组件。")
-            if route == self.routes.get() and fog == self.fog.get():
+            if not preview_once and route == self.routes.get() and fog == self.fog.get():
                 self.status.set("这个预设与当前草稿的选项相同。")
                 return
-            if not messagebox.askokcancel("只改当前草稿？",
-                                          mod_player_changes(draft, updated) + "\n不启用 MOD、不保存、不启动试玩。",
-                                          parent=self.winfo_toplevel(), default=messagebox.CANCEL):
+            names = self.scout_names
+            if preview_once:
+                pins = "\n".join(f"{choice.mod_id} · 版本 {choice.version}\nSHA-256：{choice.sha256}"
+                                 for choice in choices)
+                question = "只临时试玩这份预设？"
+                details = (f"本次寻路：{ROUTE_COMPONENT_DETAILS[route]}\n"
+                           f"本次战争迷雾：{FOG_EFFECTS[updated['fog']]}\n\n"
+                           f"精确参与条目：\n{pins}\n\n"
+                           "只启动配套试玩播放器，不改当前草稿或源预设，不读写原进度。")
+            else:
+                question = "只改当前草稿？"
+                details = mod_player_changes(draft, updated) + "\n不启用 MOD、不保存、不启动试玩。"
+            if not messagebox.askokcancel(question, details, parent=self.winfo_toplevel(), default=messagebox.CANCEL):
                 return
-            if (self._draft_selection() != draft
+            if (self._draft_selection() != draft or (preview_once and self.scout_names != names)
                     or adapter.prepare_preset_trial(self.mod_library, preset, draft) != (updated, choices)):
                 raise ValueError("草稿或预设在确认前已变化，请重新选择。")
         except FileNotFoundError as exc:
@@ -1117,7 +1140,10 @@ class Composer(ttk.Frame):
             else:
                 self.status.set(f"未试用本地预设：{exc}。请先导入预设所指定的确切 MOD。")
             return
-        self._apply_mod_trial_options(route, fog)
+        if preview_once:
+            self._play_draft(preview_selection=updated)
+        else:
+            self._apply_mod_trial_options(route, fog)
 
     def _offer_missing_preset_pin(self, missing):
         pin = missing[0]
@@ -1500,14 +1526,14 @@ class Composer(ttk.Frame):
             self._preview_import_path = None
         self._discard_import(selection)
 
-    def _play_draft(self):
+    def _play_draft(self, *, preview_selection=None):
         if not self.preview_configured or self.parent_value is None or self._preview_running():
             return
         if self._draft_session is not None:
             self._collect_draft_session(*self._draft_session)
         folder = selection = None
         try:
-            value = self._draft_selection()
+            value = self._draft_selection() if preview_selection is None else preview_selection
             folder = Path(tempfile.mkdtemp(prefix="mira-assembly-draft-")).resolve()
             work = folder / "work"
             work.mkdir()
@@ -1535,7 +1561,8 @@ class Composer(ttk.Frame):
                         pass
             self.status.set(f"未启动草稿试玩：{error}")
         else:
-            self.status.set("已启动临时试玩。不读写原进度，不会保存或修改草稿。")
+            label = "已启动预设的临时试玩。" if preview_selection is not None else "已启动临时试玩。"
+            self.status.set(label + "不读写原进度，不会保存或修改草稿。")
 
     def _play_sample(self):
         if self.paired_root is None or self._preview_running():
