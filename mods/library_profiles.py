@@ -26,22 +26,53 @@ def plan_library(library, selection):
     return plan_library_selection(library, selected)
 
 
-def plan_library_selection(library, selected):
-    """Validate an in-memory exact selection through the existing preview planner."""
-    library = private_library(library)
+def _validated_pins(selected):
     profile.fields(selected, "schema pins", "selection")
     pins = selected["pins"]
     profile.need(type(selected["schema"]) is int and selected["schema"] == 1
                  and isinstance(pins, dict) and len(pins) <= 256, "invalid profile")
+    for mod_id, pin in pins.items():
+        profile.fields(pin, "version sha256 enabled", "pin")
+        digest = pin["sha256"]
+        profile.need(profile.identity(mod_id) and profile.version(pin["version"])
+                     and isinstance(digest, str) and profile.DIGEST.fullmatch(digest)
+                     and type(pin["enabled"]) is bool, "invalid pin")
+    return pins
+
+
+def review_library_preset(library, selection):
+    """Report exact missing manifests, or return the validated read-only plan."""
+    selected, _ = profile.read(Path(selection))
+    pins = _validated_pins(selected)
+    try:
+        library = private_library(library)
+    except FileNotFoundError:
+        library = None
+    missing = []
+    for mod_id, pin in sorted(pins.items()):
+        if library is not None:
+            try:
+                (library / (pin["sha256"] + ".json")).lstat()
+                continue
+            except FileNotFoundError:
+                pass
+        missing.append({"id": mod_id, "version": pin["version"], "sha256": pin["sha256"]})
+    if missing:
+        return {"missing": missing, "plan": None}
+    if not pins:
+        return {"missing": [], "plan": {"schema": 1, "ordered": [], "disabled": []}}
+    return {"missing": [], "plan": plan_library_selection(library, selected)}
+
+
+def plan_library_selection(library, selected):
+    """Validate an in-memory exact selection through the existing preview planner."""
+    library = private_library(library)
+    pins = _validated_pins(selected)
     with TemporaryDirectory(prefix="mod-profile-") as folder:
         bundle = Path(folder)
         descriptors, states = [], {}
         for mod_id, pin in sorted(pins.items()):
-            profile.fields(pin, "version sha256 enabled", "pin")
             digest = pin["sha256"]
-            profile.need(profile.identity(mod_id) and profile.version(pin["version"])
-                         and isinstance(digest, str) and profile.DIGEST.fullmatch(digest)
-                         and type(pin["enabled"]) is bool, "invalid pin")
             manifest = library / (digest + ".json")
             content, actual = profile.read(manifest)
             profile.need(actual == digest and content.get("id") == mod_id, "library pin SHA or identity mismatch")
