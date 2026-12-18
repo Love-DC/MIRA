@@ -29,4 +29,21 @@ match the recorded values and built-in references. The record is not signed
 and does not prove authorship, derivation, license compatibility, or permission
 to distribute the candidate. Creating one is optional.
 
+## Check a received record before obtaining upstream files
+
+If another contributor sends the two-file candidate and its JSON record
+separately, you can check that they match the pinned references offline:
+
+```sh
+python experiments/assembly/tools/verify_upstream.py --provider shadow_fog --candidate /path/to/copied-example --received-record /path/to/reviewed-inputs.json
+```
+
+This checks the candidate bytes, declared pinned reference and local preserved
+notice only. It never executes the adapter or opens a network connection.
+It does **not** recheck original upstream source/license files and cannot replace
+the full `--check-record` operation above; the two modes cannot be mixed.
+A match is not a signature, does not prove authorship or derivation, and
+does not authorize installation or distribution. Unknown upstreams are not
+accepted by this check.
+
 For a complete example pairing newly written vision with the reviewed route provider in a separate Godot project, see [the independent author fixture](../../../../docs/assembly-external-author-fixture.md).

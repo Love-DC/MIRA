@@ -245,6 +245,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Scout-name attachment changed the scene or accepted a path.' }
           python -m unittest discover -s tests -p test_assembly_share_package.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Assembly work-package sharing or import failed.' }
+          python -m unittest discover -s tests -p test_assembly_received_candidate_record.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Offline received-candidate record verification failed.' }
       - name: Verify source-only scout names preserve the real scene behavior
         shell: pwsh
         timeout-minutes: 3
