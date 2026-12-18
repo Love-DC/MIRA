@@ -553,6 +553,9 @@ class Composer(ttk.Frame):
             self.copy_mod_path_button = ttk.Button(
                 export_actions, text="复制 MOD ZIP 路径", command=self._copy_mod_export_path,
             )
+            self.copy_mod_reference_button = ttk.Button(
+                export_actions, text="复制版本标识", command=self._copy_mod_export_reference,
+            )
         if allow_library_choice or self.mod_library is not None:
             # Tk follows creation order: keep the established import-to-export tab sequence.
             self.preset_trial_button = ttk.Button(
@@ -1327,7 +1330,7 @@ class Composer(ttk.Frame):
         destination = Path(path).absolute()
         try:
             arguments = {"support_zip": support_path, "expected_support": support} if support is not None else {}
-            self._mod_adapter().export_assembly_mod(destination, mod_id.strip(), version, delta, **arguments)
+            exported = self._mod_adapter().export_assembly_mod(destination, mod_id.strip(), version, delta, **arguments)
         except FileExistsError:
             self.status.set("文件已存在，未覆盖。请换一个文件名。")
         except (BadZipFile, OSError, ValueError, RuntimeError) as exc:
@@ -1338,11 +1341,13 @@ class Composer(ttk.Frame):
                 message += f" 请一并发送原支持 ZIP：{support_path.name}。"
             self.status.set(message)
             try:
-                self.last_mod_export = (destination, self._mod_export_stamp(destination))
+                self.last_mod_export = (destination, self._mod_export_stamp(destination),
+                                        self._mod_export_reference(exported))
             except OSError:
                 self.status.set(f"已导出 {destination.name}，但无法读取本机路径。")
             else:
                 self.copy_mod_path_button.pack(side="left", padx=(8, 0))
+                self.copy_mod_reference_button.pack(side="left", padx=(6, 0))
 
     @staticmethod
     def _mod_export_stamp(path):
@@ -1351,15 +1356,20 @@ class Composer(ttk.Frame):
             raise OSError("Not a local regular file")
         return file.st_dev, file.st_ino, file.st_size, file.st_mtime_ns
 
+    @staticmethod
+    def _mod_export_reference(record):
+        return record["id"], record["version"], record["sha256"]
+
     def _forget_mod_export(self):
         self.last_mod_export = None
         if hasattr(self, "copy_mod_path_button"):
             self.copy_mod_path_button.pack_forget()
+            self.copy_mod_reference_button.pack_forget()
 
     def _copy_mod_export_path(self):
         if self.last_mod_export is None:
             return
-        path, stamp = self.last_mod_export
+        path, stamp, _ = self.last_mod_export
         try:
             unchanged = self._mod_export_stamp(path) == stamp
         except OSError:
@@ -1375,6 +1385,29 @@ class Composer(ttk.Frame):
             self.status.set("无法复制本机路径。请使用导出时选择的位置。")
         else:
             self.status.set("已复制本机路径。发给别人时，请发送 ZIP 文件本身。")
+
+    def _copy_mod_export_reference(self):
+        if self.last_mod_export is None:
+            return
+        path, stamp, expected = self.last_mod_export
+        try:
+            unchanged = (self._mod_export_stamp(path) == stamp
+                         and self._mod_export_reference(self._mod_adapter().verify_package(path)) == expected
+                         and self._mod_export_stamp(path) == stamp)
+        except (BadZipFile, OSError, ValueError, RuntimeError, KeyError, RecursionError):
+            unchanged = False
+        if not unchanged:
+            self._forget_mod_export()
+            self.status.set("这次导出的 ZIP 已移动、删除或变化。未复制版本标识。")
+            return
+        mod_id, version, digest = expected
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(f"id={mod_id}\nversion={version}\nsha256={digest}")
+        except tk.TclError:
+            self.status.set("无法复制版本标识。")
+        else:
+            self.status.set("已复制版本和完整清单 SHA-256。给朋友安装时仍需发送 ZIP 文件。")
 
     def _share(self):
         if self.saved_preview is None:
