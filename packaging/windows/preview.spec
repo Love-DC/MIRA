@@ -14,13 +14,19 @@ companion_root = root / "dist" / "MIRA-Composer"
 extra = []
 revision = None
 try:
-    result = subprocess.run(
-        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"],
-        capture_output=True, encoding="ascii", check=True, timeout=5,
-    )
-    value = result.stdout.strip()
-    if re.fullmatch(r"[0-9a-f]{40}", value):
-        revision = value
+    git_env = dict(os.environ)
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        git_env.pop(name, None)
+    git = ["git", "-C", str(root), "rev-parse"]
+    top = subprocess.run(git + ["--show-toplevel"], capture_output=True, env=git_env,
+                         encoding="utf-8", check=True, timeout=5).stdout.strip()
+    # An extracted source package nested within a different repository must
+    # never pick up that repository's commit ID.
+    if top and Path(top).resolve() == root:
+        value = subprocess.run(git + ["--verify", "HEAD^{commit}"], capture_output=True, env=git_env,
+                               encoding="ascii", check=True, timeout=5).stdout.strip()
+        if re.fullmatch(r"[0-9a-f]{40}", value):
+            revision = value
 except (OSError, subprocess.SubprocessError, UnicodeError):
     pass
 
