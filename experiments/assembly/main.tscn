@@ -19,3 +19,13 @@ theme_override_colors/font_color = Color(0.65, 0.8, 0.82, 1)
 theme_override_font_sizes/font_size = 14
 text = "F11  Fullscreen"
 horizontal_alignment = 2
+
+[node name="ScoutQueue" type="Label" parent="."]
+visible = false
+offset_left = 810.0
+offset_top = 510.0
+offset_right = 950.0
+offset_bottom = 575.0
+mouse_filter = 2
+theme_override_colors/font_color = Color(0.83, 0.91, 0.92, 1)
+theme_override_font_sizes/font_size = 14
