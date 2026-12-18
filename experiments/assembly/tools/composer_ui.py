@@ -983,23 +983,35 @@ class Composer(ttk.Frame):
         else:
             self.status.set("已撤销本次试用，其他草稿改动保留。" + self._mod_draft_preview_hint())
 
+    def _work_output_directory(self, recipe):
+        # Received recipes are extracted for playback; the archive is the user's file.
+        source = self.active_package if self.import_origin is not None else recipe
+        if source is None:
+            return None
+        try:
+            return str(source.parent) if source.parent.is_dir() else None
+        except OSError:
+            return None
+
     def _save(self):
         if self.parent_value is None:
             return
         packaged = self.import_origin is not None
+        recipe = self.saved_preview[0] if self.saved_preview is not None else self.parent_path
+        initialdir = self._work_output_directory(recipe)
         if packaged:
             suggested_name = "my-work" + share_assembly.SUFFIX
             if self.active_package is not None:
                 stem = self.active_package.name[:-len(share_assembly.SUFFIX)]
                 suggested_name = f"{stem}-改编{share_assembly.SUFFIX}"
             path = filedialog.asksaveasfilename(
-                parent=self, title="另存作品包", initialfile=suggested_name,
+                parent=self, title="另存作品包", initialfile=suggested_name, initialdir=initialdir,
                 defaultextension=share_assembly.SUFFIX, confirmoverwrite=False,
                 filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
             )
         else:
             path = filedialog.asksaveasfilename(
-                parent=self, title="另存新组合", initialfile="my-composition.json",
+                parent=self, title="另存新组合", initialfile="my-composition.json", initialdir=initialdir,
                 defaultextension=".json", filetypes=[("组合 JSON", "*.json")], confirmoverwrite=False,
             )
         if not path:
@@ -1180,6 +1192,7 @@ class Composer(ttk.Frame):
             suggested_name = f"{stem}-副本{share_assembly.SUFFIX}"
         destination = filedialog.asksaveasfilename(
             parent=self, title="分享作品为一个文件", initialfile=suggested_name,
+            initialdir=self._work_output_directory(path),
             defaultextension=share_assembly.SUFFIX, confirmoverwrite=False,
             filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
         )
