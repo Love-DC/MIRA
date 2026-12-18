@@ -57,6 +57,41 @@ class ComposeDemoTest(unittest.TestCase):
         self.assertEqual(self.parent.read_bytes(), invalid)
         print("MIRA_COMPOSITION_PREFLIGHT wrong_slot=1 unchanged=1", flush=True)
 
+    def test_validate_and_repair_one_missing_route_by_explicit_choice(self):
+        received = {**json.loads(self.source), "routes": "other_grid"}
+        original = json.dumps(received).encode("utf-8")
+        self.parent.write_bytes(original)
+        report = self.run_cli("validate", self.parent)
+        self.assertEqual(report.returncode, 1)
+        self.assertIn("unknown provider", report.stderr)
+        result = self.derive("--routes", "grid_astar")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.output.read_bytes()), {**received, "routes": "grid_astar"})
+        self.assertEqual(self.run_cli("validate", self.output).returncode, 0)
+        self.assertEqual(self.parent.read_bytes(), original)
+
+    def test_validate_repair_refuses_an_unfixed_slot_or_invalid_replacement(self):
+        base = json.loads(self.source)
+        cases = (
+            ({**base, "routes": "other_grid", "fog": "other_fog"}, ("--routes", "grid_astar"), "fog: unknown"),
+            ({**base, "routes": "other_grid", "fog": "other_fog"},
+             ("--routes", "grid_astar", "--fog", "none"), "routes: unknown"),
+            ({**base, "routes": "other_grid"}, ("--routes", "unavailable"), "routes: unknown"),
+            ({**base, "routes": "../not-a-provider.gd"}, ("--routes", "grid_astar"), "routes: unknown"),
+            ({**base, "routes": "simple_fog"}, ("--routes", "grid_astar"), "expected routes.cardinal"),
+            ({**base, "routes": "other_grid", "extra": 1}, ("--routes", "grid_astar"), "fields do not match"),
+        )
+        for received, args, error in cases:
+            with self.subTest(received=received, args=args):
+                original = json.dumps(received).encode("utf-8")
+                self.parent.write_bytes(original)
+                result = self.derive(*args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(error, result.stderr)
+                self.assertFalse(self.output.exists())
+                self.assertEqual(self.parent.read_bytes(), original)
+        print("MIRA_COMPOSITION_REPAIR other_slot_refused=1 invalid_choice_refused=1 source_intact=1", flush=True)
+
     def test_list_shows_actual_route_choices(self):
         run = self.run_cli("list")
         self.assertEqual(run.returncode, 0, run.stderr)

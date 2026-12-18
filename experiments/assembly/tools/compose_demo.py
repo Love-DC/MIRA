@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 
@@ -105,7 +106,7 @@ def _alternatives(root, providers, capability):
     )) or "(none installed)"
 
 
-def _check(root, providers, composition):
+def _check(root, providers, composition, *, replace_unavailable=None):
     has_relay_site = composition["schema"] == 2
     expected = {"schema", *SLOTS} | ({"relay_site"} if has_relay_site else set())
     if set(composition) != expected:
@@ -120,7 +121,10 @@ def _check(root, providers, composition):
         suggestion = f"available {capability} providers: {_alternatives(root, providers, capability)}"
         if not isinstance(provider_id, str):
             raise ValueError(f"{slot}: unknown provider {provider_id!r}; {suggestion}")
+        replaceable = slot == replace_unavailable and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", provider_id)
         if provider_id not in providers:
+            if replaceable:
+                continue
             raise ComponentUnavailable(slot, f"{slot}: unknown provider {provider_id!r}; {suggestion}")
         info = providers[provider_id]
         if (info["capability"], info["contract"]) != (capability, CONTRACT):
@@ -129,6 +133,8 @@ def _check(root, providers, composition):
                 f"expected {capability} contract {CONTRACT}; {suggestion}"
             )
         if not _available(root, info):
+            if replaceable:
+                continue
             raise ComponentUnavailable(slot, f"{slot}: {provider_id!r} has no local demo script; {suggestion}")
 
 
@@ -174,7 +180,10 @@ def main(argv=None):
     sub.add_parser("list", help="show providers, compatibility and local script availability")
     validate = sub.add_parser("validate", help="check an existing local composition without opening Godot")
     validate.add_argument("composition", type=Path, help="existing local JSON; no output or edits")
-    derive = sub.add_parser("derive", help="write a new composition without changing its parent")
+    derive = sub.add_parser(
+        "derive", help="write a new composition without changing its parent",
+        epilog="To replace a single unavailable component, give only its explicit slot option and a new output.",
+    )
     derive.add_argument("--parent", type=Path, default=DEMO / "composition.json",
                         help="parent composition (default: bundled composition.json)")
     derive.add_argument("--terrain", help="choose an installed terrain provider ID")
@@ -202,7 +211,9 @@ def main(argv=None):
             return 0
 
         parent = _read_composition(args.parent)
-        _check(root, providers, parent)
+        changes = [slot for slot in ("terrain", "routes", "fog") if getattr(args, slot) is not None]
+        replaceable = changes[0] if len(changes) == 1 and args.relay_site is None else None
+        _check(root, providers, parent, replace_unavailable=replaceable)
         child = derive_child(parent, terrain=args.terrain, routes=args.routes, fog=args.fog,
                              relay_site=args.relay_site)
         _check(root, providers, child)
