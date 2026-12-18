@@ -366,16 +366,27 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     def poll_test_operation():
         nonlocal pending_operation, local_windows_test_launch
-        try:
-            target, updated, notice = operation_responses.get_nowait()
-        except Empty:
-            root.after(100, poll_test_operation)
+        progress_changed = False
+        while True:
+            try:
+                target, updated, notice, complete = operation_responses.get_nowait()
+            except Empty:
+                if progress_changed:
+                    refresh(preserve_help=True)
+                root.after(100, poll_test_operation)
+                return
+            if pending_operation is None or pending_operation[0] != target:
+                continue
+            if not complete:
+                pending_operation = (target, notice)
+                progress_changed = True
+                continue
+            pending_operation = None
+            operation_notices[target] = notice
+            if updated is not None:
+                local_windows_test_launch = updated
+            refresh(preserve_help=True)
             return
-        pending_operation = None
-        operation_notices[target] = notice
-        if updated is not None:
-            local_windows_test_launch = updated
-        refresh(preserve_help=True)
 
     def do_test_operation(row, operation, *, progress, failed, failed_update_check=None,
                           failed_source_unavailable=None):
@@ -403,9 +414,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                         notice += "\n未确认原版本仍可用；请先校验已安装文件。"
                     else:
                         notice += f"\n原版本 {confirmed} 已重新通过校验，可继续手动启动。"
-                operation_responses.put((target, None, notice))
+                operation_responses.put((target, None, notice, True))
             else:
-                operation_responses.put((target, updated, result))
+                operation_responses.put((target, updated, result, True))
 
         refresh()
         try:
@@ -428,17 +439,23 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         previous_current = offer.expected_state[0]
         updating = previous_current is not None
         if updating:
-            progress = f"正在验证并更新到获批发行序号 {offer.sequence}。"
+            progress = f"正在验证并更新到获批发行序号 {offer.sequence}。正在核验发行源与获取制品。"
             failed = (f"未确认更新到发行序号 {offer.sequence}。请查看当前版本；"
                       "若「更新已批准版本」仍可用，可手动重试。未自动重试或启动。")
             success = f"已更新到获批发行序号 {offer.sequence}，未启动。"
         else:
-            progress = "正在验证并安装已批准的测试版本。"
+            progress = "正在核验发行源与获取已批准的安装制品。"
             failed = "此次安装未确认完成，请查看当前版本。未自动启动。"
             success = "已安装批准版本，未启动。"
 
+        def report_local_verification():
+            target = row["app_id"], row["channel"]
+            operation_responses.put((
+                target, None, "制品已下载。正在核验安装文件和发布者，尚未完成安装。", False,
+            ))
+
         def install():
-            return run(host.install(row, offer)), success
+            return run(host.install(row, offer, on_local_verification=report_local_verification)), success
 
         def check_original():
             # The configured host still identifies the pre-update approval.

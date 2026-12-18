@@ -1033,7 +1033,7 @@ class LocalWindowsLaunchTest(TestCase):
         attempts = []
         sidecar = self.tree / "data" / "rules"
 
-        async def fail_candidate(current, row, offer):
+        async def fail_candidate(current, row, offer, *, on_local_verification=None):
             attempts.append(offer.sequence)
             if len(attempts) == 2:
                 # Independent damage occurs while the new candidate is failing.
@@ -1123,7 +1123,7 @@ class LocalWindowsLaunchTest(TestCase):
                 return SimpleNamespace(sequence=4, expected_state=(None, None, 0))
             return original_candidate(current, row)
 
-        async def simulated_install(current, row, offer):
+        async def simulated_install(current, row, offer, *, on_local_verification=None):
             attempts.append((row["app_id"], row["channel"], offer.sequence))
             if row == other:
                 return current
@@ -1197,7 +1197,7 @@ class LocalWindowsLaunchTest(TestCase):
         config, records = self.approved_rollback_state()
         self.set_active(records[1])
         host = replace(config, sequence=1, install_sequence=2, open_updater=nullcontext)
-        started, release = Event(), Event()
+        started, begin_verification, release = Event(), Event(), Event()
         tk_thread = get_ident()
         other_approved = {"app_id": "another-approved-test", "channel": "preview"}
         real_install_candidate = LocalWindowsTestLaunch.install_candidate
@@ -1213,13 +1213,16 @@ class LocalWindowsLaunchTest(TestCase):
                 return (object(), None)
             return real_uninstall_candidate(current, selected)
 
-        async def simulated_install(installing_host, selected, offer):
+        async def simulated_install(installing_host, selected, offer, *, on_local_verification):
             self.assertIs(installing_host, host)
             self.assertEqual(selected, self.row)
             self.assertEqual(offer.sequence, 2)
             self.assertNotEqual(get_ident(), tk_thread)
             started.set()
-            if not release.wait(3):
+            if not begin_verification.wait(5):
+                raise OSError("fixture download synchronization timeout")
+            on_local_verification()
+            if not release.wait(5):
                 raise OSError("fixture synchronization timeout")
             self.set_active(records[2])
             return replace(installing_host, sequence=2)
@@ -1261,6 +1264,12 @@ class LocalWindowsLaunchTest(TestCase):
                 actions[0].invoke()
                 wait_for(started.is_set)
                 self.assertIn("正在验证并更新到获批发行序号 2", detail())
+                self.assertIn("正在核验发行源与获取制品", detail())
+                self.assertNotIn("制品已下载", detail())
+                begin_verification.set()
+                wait_for(lambda: "制品已下载。正在核验安装文件和发布者" in detail())
+                self.assertNotIn("已更新到", detail())
+                self.assertEqual(self.store.state()["current"], records[1])
                 with patch("tkinter.messagebox.showinfo") as notice:
                     root.tk.call(root.protocol("WM_DELETE_WINDOW"))
                     notice.assert_called_once()
@@ -1271,6 +1280,7 @@ class LocalWindowsLaunchTest(TestCase):
                 select(0)  # The worker is still held here; Tk must remain usable.
                 self.assertIn("unbroken-frontier", detail())
                 self.assertNotIn("正在验证并更新到获批发行序号 2", detail())
+                self.assertNotIn("制品已下载", detail())
                 self.assertTrue(actions[0].instate(["disabled"]))
                 self.assertEqual(self.store.state()["current"], records[1])
                 select(2)
@@ -1298,6 +1308,7 @@ class LocalWindowsLaunchTest(TestCase):
                     notice.assert_not_called()
                     close.assert_called_once()
             finally:
+                begin_verification.set()
                 release.set()
                 for callback in root.tk.splitlist(root.tk.call("after", "info")):
                     root.after_cancel(callback)

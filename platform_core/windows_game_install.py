@@ -143,14 +143,15 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
                                        platform: str, arch: str, approved_sequence: int, approved_sha256: str,
                                        publisher_sha256: str, entrypoint: str,
                                        sidecars: dict[str, str],
-                                       expected_state=None) -> InstalledWindowsApp:
+                                       expected_state=None, on_local_verification=None) -> InstalledWindowsApp:
     """Install, but do not launch, one independently approved Windows ZIP.
 
     This is an opt-in API with no desktop route or default app strategy.
     The caller supplies a TUF updater with independent trust/transport/cache
     and an OS-private app/channel/platform store. The entrypoint and all
     permitted sidecars and pins come from independent approval, never from a
-    release manifest. Previously installed trees are not overwritten.
+    release manifest. Previously installed trees are not overwritten. The optional
+    no-argument observer runs after signed staging and before local verification.
     """
     files = _approved_policy(platform, arch, approved_sequence, approved_sha256,
                              publisher_sha256, entrypoint, sidecars)
@@ -201,6 +202,8 @@ async def install_approved_windows_app(updater, store: VersionStore, *,
                               expected_candidate=(approved_sequence, approved_sha256)) as release:
         if (release.sequence, release.sha256) != (approved_sequence, approved_sha256):
             raise ValueError("signed Windows candidate changed since approval")
+        if on_local_verification is not None:
+            on_local_verification()
         # Helpers above perform the content checks under the lock. Health/launch
         # is deliberately not part of this installation-only API.
         record = await store.activate(release, validate=lambda *_: True, health=lambda *_: True,

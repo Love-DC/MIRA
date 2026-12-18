@@ -230,13 +230,15 @@ class LocalWindowsTestLaunch:
             raise ValueError("查询期间安装状态已变更")
         return info
 
-    async def install(self, row, shown: LocalWindowsInstallOffer) -> "LocalWindowsTestLaunch":
+    async def install(self, row, shown: LocalWindowsInstallOffer, *,
+                      on_local_verification=None) -> "LocalWindowsTestLaunch":
         if shown is None or shown != self.install_candidate(row):
             raise ValueError("显示的安装状态或批准目标已经变更")
         options = self._options(row, sequence=shown.sequence)
         with self.open_updater() as updater:
             await install_approved_windows_app(updater, self.store,
-                                               expected_state=shown.expected_state, **options)
+                                               expected_state=shown.expected_state,
+                                               on_local_verification=on_local_verification, **options)
         return replace(self, sequence=shown.sequence)
 
 
