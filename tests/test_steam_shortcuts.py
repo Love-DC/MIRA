@@ -25,6 +25,36 @@ class SteamShortcutTests(unittest.TestCase):
                 steam._title(value)
         self.assertEqual(steam._title("本地游戏 1"), "本地游戏 1")
 
+    def test_shortcut_accepts_only_numeric_or_official_steam_store_game_links(self):
+        good = {
+            "42": "42",
+            "https://store.steampowered.com/app/1": "1",
+            "https://STORE.steampowered.com/app/4294967295/An_Example/?snr=1#details": "4294967295",
+            "https://store.steampowered.com/app/42/%E6%B5%8B%E8%AF%95": "42",
+        }
+        for value, expected in good.items():
+            with self.subTest(value=value):
+                self.assertEqual(steam._shortcut_app_id(value), expected)
+        for value in (
+            "https://store.steampowered.com.evil.example/app/42",
+            "https://store.steampowered.com@evil.example/app/42",
+            "https://fake@store.steampowered.com/app/42",
+            "https://store.steampowered.com:443/app/42",
+            r"https://store.steampowered.com\@evil.example/app/42",
+            "\nhttps://store.steampowered.com/app/42",
+            "http://store.steampowered.com/app/42",
+            "//store.steampowered.com/app/42",
+            "https://store.steampowered.com/sub/42",
+            "https://store.steampowered.com/app/00042",
+            "https://store.steampowered.com/app/4294967296",
+            "https://store.steampowered.com/app/%34%32",
+            "https://store.steampowered.com/app/42/../43",
+            "steam://run/42",
+            None,
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                steam._shortcut_app_id(value)
+
     def test_catalog_does_not_authorize_and_other_platform_cannot_open(self):
         with self.assertRaises(ValueError):
             validate_catalog({"schema": 1, "apps": [{"app_id": "foreign-game", "channel": "preview",
@@ -92,8 +122,17 @@ class SteamShortcutTests(unittest.TestCase):
         click(view.nametowidget("add_steam_game"))
         self.assertFalse(prefs.exists())
         app.delete(0, "end")
+        app.insert(0, "https://store.steampowered.com.example/app/123/")
+        click(view.nametowidget("add_steam_game"))
+        self.assertFalse(prefs.exists())
+        app.delete(0, "end")
+        app.insert(0, "https://store.steampowered.com/app/123/Example/?snr=1")
+        click(view.nametowidget("add_steam_game"))
+        self.assertEqual(json.loads(prefs.read_bytes()), {"123": "我的试玩"})
+        view.nametowidget("game_title").insert(0, "重复 ID")
         app.insert(0, "123")
         click(view.nametowidget("add_steam_game"))
+        self.assertIn("已有快捷方式", view.nametowidget("steam_status").cget("text"))
         self.assertEqual(json.loads(prefs.read_bytes()), {"123": "我的试玩"})
         dispatch.assert_not_called()
         self.assertTrue(actions[1].instate(["disabled"]))

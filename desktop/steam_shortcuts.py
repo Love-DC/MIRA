@@ -5,6 +5,7 @@ import platform
 import re
 import stat
 from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
 
 from desktop.fixture_ui import default_store
 
@@ -20,6 +21,31 @@ def steam_uri(app_id):
             or int(app_id) > 2**32 - 1):
         raise ValueError("请输入有效的 Steam AppID：不带前导零的 ASCII 正整数。")
     return f"steam://run/{app_id}"
+
+
+def _shortcut_app_id(value):
+    """Extract a local ID; a pasted URL is never opened or stored."""
+    try:
+        steam_uri(value)
+        return value
+    except ValueError:
+        pass
+    invalid = "请输入数字 AppID 或 Steam 官方商店的游戏链接。"
+    if (type(value) is not str or len(value) > 2048 or not value.isprintable()
+            or any(c.isspace() for c in value) or "\\" in value):
+        raise ValueError(invalid)
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        raise ValueError(invalid) from None
+    if url.scheme != "https" or url.netloc.lower() != "store.steampowered.com":
+        raise ValueError(invalid)
+    match = re.fullmatch(r"/app/([1-9][0-9]{0,9})(?:/[A-Za-z0-9_%-]+)?/?", url.path)
+    if match is None:
+        raise ValueError(invalid)
+    app_id = match[1]
+    steam_uri(app_id)
+    return app_id
 
 
 def _title(value):
@@ -106,7 +132,7 @@ def _show_panel(root, path):
     ttk.Label(panel, text="显示名称").grid(row=1, column=0, sticky="w")
     title = ttk.Entry(panel, name="game_title", width=32)
     title.grid(row=1, column=1, sticky="ew")
-    ttk.Label(panel, text="Steam AppID").grid(row=2, column=0, sticky="w")
+    ttk.Label(panel, text="AppID 或 Steam 商店链接").grid(row=2, column=0, sticky="w")
     app = ttk.Entry(panel, name="steam_app_id", width=32)
     app.grid(row=2, column=1, sticky="ew")
     listing = tk.Listbox(panel, width=38, height=6, name="steam_games", exportselection=False)
@@ -134,8 +160,7 @@ def _show_panel(root, path):
     def add():
         nonlocal entries
         try:
-            app_id, name = app.get(), _title(title.get())
-            steam_uri(app_id)
+            app_id, name = _shortcut_app_id(app.get()), _title(title.get())
             latest = _load(path)
             if app_id in latest:
                 raise ValueError("这款 Steam 应用已有快捷方式。")
