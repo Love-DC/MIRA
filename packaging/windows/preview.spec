@@ -3,6 +3,8 @@
 
 import os
 from pathlib import Path
+import re
+import subprocess
 from PyInstaller.utils.hooks import collect_submodules
 
 root = Path(SPECPATH).resolve().parents[1]
@@ -10,7 +12,22 @@ fixture_directory = Path(os.environ["MIRA_PINNED_FIXTURES"]).resolve()
 companion = os.environ.get("MIRA_PACK_CREATOR") == "1"
 companion_root = root / "dist" / "MIRA-Composer"
 extra = []
-search = [str(root)]
+revision = None
+try:
+    result = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD^{commit}"],
+        capture_output=True, encoding="ascii", check=True, timeout=5,
+    )
+    value = result.stdout.strip()
+    if re.fullmatch(r"[0-9a-f]{40}", value):
+        revision = value
+except (OSError, subprocess.SubprocessError, UnicodeError):
+    pass
+
+identity_dir = root / "build" / "mira-launcher-identity"
+identity_dir.mkdir(parents=True, exist_ok=True)
+(identity_dir / "mira_launcher_identity.py").write_text("REVISION = " + repr(revision) + "\n", encoding="ascii")
+search = [str(identity_dir), str(root)]
 if companion:
     from hashlib import file_digest
 
@@ -41,7 +58,8 @@ a = Analysis(
         (str(root / "fixtures/preview"), "fixtures/preview"),
         (str(fixture_directory), "fixtures/platform-check-preview"),
     ] + extra,
-    hiddenimports=collect_submodules("securesystemslib") + (["mira_companion_pin"] if companion else []),
+    hiddenimports=collect_submodules("securesystemslib") + ["mira_launcher_identity"]
+    + (["mira_companion_pin"] if companion else []),
 )
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="FrontierHub",
