@@ -482,20 +482,56 @@ class LocalWindowsLaunchTest(TestCase):
         probe.destroy()
 
         config, records = self.approved_rollback_state()
+        started, release = Event(), Event()
+        caller = get_ident()
+        perform_rollback = LocalWindowsTestLaunch.rollback
+
+        async def held_rollback(host, row, shown):
+            self.assertNotEqual(get_ident(), caller)
+            self.assertEqual(row, self.row)
+            started.set()
+            if not release.wait(3):
+                raise OSError("fixture synchronization timeout")
+            return await perform_rollback(host, row, shown)
+
         root, listing, _, actions = make_window([self.other, self.row], local_windows_test_launch=config)
         self.addCleanup(root.destroy)
+        self.addCleanup(release.set)
         rollback = actions[1].master.nametowidget("rollback_approved_test")
         root.update()
         self.assertTrue(rollback.instate(["disabled"]))
         with (patch.object(installer, "os", SimpleNamespace(name="nt")),
               patch.object(installer, "verify_installer", side_effect=self.signed_fixture),
-              patch.object(installer.subprocess, "Popen") as start):
-            listing.selection_clear(0)
-            listing.selection_set(1)
-            listing.event_generate("<<ListboxSelect>>")
-            root.update()
+              patch.object(installer.subprocess, "Popen") as start,
+              patch.object(LocalWindowsTestLaunch, "rollback", new=held_rollback)):
+            def select(i):
+                listing.selection_clear(0, "end")
+                listing.selection_set(i)
+                listing.event_generate("<<ListboxSelect>>")
+                root.update()
+
+            def detail():
+                return listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description").get("1.0", "end")
+
+            select(1)
             self.assertFalse(rollback.instate(["disabled"]))
             rollback.invoke()
+            self.assertTrue(started.wait(1))
+            self.assertIn("正在验证并回退", detail())
+            self.assertTrue(rollback.instate(["disabled"]))
+            self.assertEqual(self.store.state()["current"], records[3])
+            select(0)
+            self.assertIn("unbroken-frontier", detail())
+            self.assertNotIn("已回退", detail())
+            release.set()
+            select(1)
+            deadline = monotonic() + 3
+            while monotonic() < deadline:
+                root.update()
+                if "已回退到获批版本，未启动" in detail():
+                    break
+                sleep(0.01)
+            self.assertIn("已回退到获批版本，未启动", detail())
             self.assertEqual(self.store.state()["current"], records[1])
             self.assertFalse(actions[1].instate(["disabled"]))
             start.assert_not_called()
@@ -580,7 +616,7 @@ class LocalWindowsLaunchTest(TestCase):
                 self.assertEqual(self.store.state()["current"], records[1])
                 select(2)
                 uninstall = actions[0].master.nametowidget("uninstall_approved_test")
-                self.assertIn("另一个安装或卸载操作正在进行", detail())
+                self.assertIn("另一个版本操作正在进行", detail())
                 self.assertTrue(actions[0].instate(["disabled"]))
                 self.assertTrue(uninstall.instate(["disabled"]))
                 release.set()
