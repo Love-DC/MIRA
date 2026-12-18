@@ -1,0 +1,28 @@
+name: MIRA Creator one native source label test
+on:
+  push:
+    branches: [evidence/creator-origin-tk-single]
+permissions:
+  contents: read
+jobs:
+  exact-native-origin:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bf919f598a67655eab0d2fedf87232d2c186d65f
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - name: Verify one received-work source label and existing viewport bounds
+        shell: pwsh
+        env:
+          MIRA_REQUIRE_COMPOSER_DISPLAY: '1'
+        run: |
+          if ((git rev-parse HEAD).Trim() -cne 'bf919f598a67655eab0d2fedf87232d2c186d65f') { throw 'Unexpected source identity' }
+          if ((git rev-parse HEAD:experiments/assembly/tools/composer_ui.py).Trim() -cne '918f3758a3dc19550991bdd18a513bffc19ef252') { throw 'Unexpected product blob' }
+          if ((git rev-parse HEAD:experiments/assembly/tools/test_composer_ui.py).Trim() -cne '23bd129d7e028144bad72b2d3af58f772c495547') { throw 'Unexpected test blob' }
+          Set-Location experiments/assembly/tools
+          python -m unittest -v test_composer_ui.ComposerTest.test_share_one_work_open_play_and_remix_without_touching_the_package
+          exit $LASTEXITCODE
