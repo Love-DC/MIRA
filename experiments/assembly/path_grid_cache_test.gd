@@ -25,7 +25,7 @@ static func verify() -> bool:
 	var another := {Vector2i(3, 0): true, Vector2i(3, 1): true}
 	var detour: Array = provider.call("find_route", start, goal, bounds, another)
 	var other_grid: AStarGrid2D = provider.get("_grid")
-	var distinct := other_grid != open_again and detour.size() == 6 and detour.has(Vector2i(3, 2)) \
+	var distinct: bool = other_grid != open_again and detour.size() == 6 and detour.has(Vector2i(3, 2)) \
 		and detour.back() == goal
 	var narrower: Array = provider.call("find_route", start, goal, Vector2i(7, 2), another)
 	var resized: bool = provider.get("_grid") != other_grid and narrower.is_empty()
