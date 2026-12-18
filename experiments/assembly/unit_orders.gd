@@ -65,6 +65,13 @@ func order(goal: Vector2i, route: Callable, walkable: Callable, queued := false)
 			break
 	return count
 
+func pending_step_counts() -> PackedInt32Array:
+	var counts := PackedInt32Array()
+	for i in range(cells.size()):
+		var route: Array = queues.get(i, [])
+		counts.append(route.size())
+	return counts
+
 func stop_selected() -> int:
 	var stopped := 0
 	for i in selected:

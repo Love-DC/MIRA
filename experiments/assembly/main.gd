@@ -44,6 +44,7 @@ var _route_preview := PackedVector2Array()
 var _relay_active := false
 var _relay_zones: Array[Rect2i] = [CANAL_RELAY.ZONE]
 var _relay_chinese_font: Font
+@onready var _queue_feedback: Label = $ScoutQueue
 
 func _read_object(path: String) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
@@ -178,6 +179,7 @@ func _ready() -> void:
 	if not _checkpoints_disabled():
 		_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
+	_update_queue_feedback()
 	_relay_active = _manifest["terrain"] == "canal_crossings"
 	if _relay_active:
 		_relay_chinese_font = CANAL_RELAY.simplified_chinese_font(TranslationServer.get_locale(), _relay_zones.size() > 1)
@@ -347,6 +349,20 @@ func _update_vision() -> void:
 	_visible = _fog.call("visible_tiles", unit_cells(), _terrain.get("bounds"), blocked)
 	_explored.merge(_visible)
 
+func _update_queue_feedback() -> void:
+	if not _orders.has_method("pending_step_counts"):
+		return
+	var steps: PackedInt32Array = _orders.call("pending_step_counts")
+	var lines := PackedStringArray(["Remaining moves"])
+	for i in range(steps.size()):
+		var amount := steps[i]
+		var label := "idle" if amount == 0 else ("%d step%s" % [amount, "" if amount == 1 else "s"])
+		lines.append("Scout %d: %s" % [i + 1, label])
+	var output := "\n".join(lines)
+	if _queue_feedback.text != output:
+		_queue_feedback.text = output
+	_queue_feedback.show()
+
 func _process(delta: float) -> void:
 	if _orders == null or not _failure.is_empty():
 		return
@@ -354,6 +370,7 @@ func _process(delta: float) -> void:
 	if _elapsed >= 0.095:
 		_elapsed = 0.0
 		if _orders.call("step"):
+			_update_queue_feedback()
 			_route_preview.clear()
 			_update_vision()
 			queue_redraw()
@@ -413,6 +430,8 @@ func _unhandled_input(event: InputEvent) -> void:
 							break
 				var queued: bool = event.shift_pressed
 				var routed: int = _orders.call("order", goal, Callable(self, "_route"), destination, queued)
+				if routed > 0:
+					_update_queue_feedback()
 				_target = goal
 				if queued:
 					_status = "%d scout(s) queued to %s" % [routed, str(goal)] if routed else "Move not queued; previous orders kept."
@@ -433,6 +452,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						and not event.alt_pressed and not event.meta_pressed:
 					var stopped: int = _orders.call("stop_selected")
 					if stopped > 0:
+						_update_queue_feedback()
 						_route_preview.clear()
 						_target = Vector2i(-1, -1)
 						_status = "%d scout(s) stopped. Other orders unchanged." % stopped
@@ -523,6 +543,7 @@ func _load() -> void:
 		_status = "Checkpoint incompatible with this terrain. Existing world retained."
 		return
 	_orders.call("reset", cells)
+	_update_queue_feedback()
 	_route_preview.clear()
 	_target = Vector2i(-1, -1)
 	_update_vision()
