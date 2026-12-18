@@ -970,10 +970,11 @@ class Composer(ttk.Frame):
                                           filetypes=[("MOD 预设 JSON", "*.json")])
         if not path:
             return
+        adapter = None
+        preset = Path(path)
         try:
             adapter = self._mod_adapter()
             draft = self._draft_selection()
-            preset = Path(path)
             updated, choices = adapter.prepare_preset_trial(self.mod_library, preset, draft)
             route = updated["routes"]
             fog = NO_FOG if updated["fog"] is None else updated["fog"]
@@ -989,10 +990,36 @@ class Composer(ttk.Frame):
             if (self._draft_selection() != draft
                     or adapter.prepare_preset_trial(self.mod_library, preset, draft) != (updated, choices)):
                 raise ValueError("草稿或预设在确认前已变化，请重新选择。")
+        except FileNotFoundError as exc:
+            # Reuse the desktop's exact-pin review only on the failure path.
+            try:
+                missing = adapter.review_library_preset(self.mod_library, preset)["missing"] if adapter else []
+            except (OSError, ValueError, KeyError, RuntimeError, RecursionError):
+                missing = []
+            if missing:
+                self._offer_missing_preset_pin(missing)
+            else:
+                self.status.set(f"未试用本地预设：{exc}。")
+            return
         except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
             self.status.set(f"未试用本地预设：{exc}。请先导入预设所指定的确切 MOD。")
             return
         self._apply_mod_trial_options(route, fog)
+
+    def _offer_missing_preset_pin(self, missing):
+        pin = missing[0]
+        reference = f"{pin['id']} · 版本 {pin['version']}\nSHA-256: {pin['sha256']}"
+        self.status.set(f"未试用本地预设：缺少 {len(missing)} 个精确 MOD。先补齐 {pin['id']} 后再试。")
+        if messagebox.askyesno("缺少预设要求的 MOD",
+                               f"还缺 {len(missing)} 个。是否复制下面这项的精确标识，方便向作者索取？\n\n{reference}",
+                               parent=self.winfo_toplevel(), default=messagebox.NO):
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(reference)
+            except tk.TclError:
+                self.status.set("无法复制。可重新选择预设查看精确标识。当前草稿未改。")
+            else:
+                self.status.set(f"已复制 {pin['id']} 的精确标识。当前草稿未改。")
 
     def _apply_mod_trial_options(self, route, fog):
         previous_save = self.saved_preview, self.saved_names
