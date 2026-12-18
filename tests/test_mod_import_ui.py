@@ -349,7 +349,7 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), original_bytes)
         self.assertEqual(listing.curselection(), (0, 1))
 
-    def test_preset_version_replacement_rejects_network_and_device_paths_before_io(self):
+    def test_library_preset_version_replacement_rejects_network_and_device_paths_before_io(self):
         from desktop.mod_preset_local_variant_ui import checked_local_json
 
         slash = chr(92)
@@ -368,7 +368,7 @@ class ModImportUITests(unittest.TestCase):
             drive.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "requires a native Windows path parser")
-    def test_preset_version_replacement_rejects_mapped_network_drive_before_io(self):
+    def test_library_preset_version_replacement_rejects_mapped_network_drive_before_io(self):
         from desktop.mod_preset_local_variant_ui import checked_local_json
 
         with (patch.object(Path, "lstat") as io,
@@ -453,7 +453,7 @@ class ModImportUITests(unittest.TestCase):
                 failures.append(error)
                 dialog.cancel()
 
-        with patch("tkinter.filedialog.asksaveasfilename", side_effect=[str(source), str(destination)]) as save, \
+        with patch("tkinter.filedialog.asksaveasfilename", side_effect=[str(source), "//nonexistent.invalid/untouched/preset.json", str(destination)]) as save, \
              patch("tkinter.messagebox.showerror") as error:
             root.after(100, lambda: drive(True))
             action.invoke()
@@ -467,7 +467,11 @@ class ModImportUITests(unittest.TestCase):
             root.after(100, drive)
             action.invoke()
             self.assertFalse(failures)
-            self.assertEqual(save.call_count, 2)
+            self.assertEqual(error.call_count, 2)  # Remote destination was also refused.
+            root.after(100, drive)
+            action.invoke()
+            self.assertFalse(failures)
+            self.assertEqual(save.call_count, 3)
         root.update()
         expected = {"schema": 1, "pins": {
             "maker.loom": {"version": 3, "sha256": ready, "enabled": True},
