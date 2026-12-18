@@ -101,6 +101,14 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --path $project --script res://scout_queue_feedback_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Player sidebar did not expose the real movement counts.' }
+      - name: Keep blind movement feedback neutral until a destination is explored
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://blind_move_feedback_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Unexplored destination leaked a blocked tile or changed ordinary movement.' }
       - name: Verify read-only route previews against both bundled route providers
         shell: pwsh
         env:
