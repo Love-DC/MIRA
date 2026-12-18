@@ -883,3 +883,56 @@ class ModImportUITests(unittest.TestCase):
             button.invoke()
         error.assert_called_once()
         self.assertEqual(preview.winfo_children(), [preview.nametowidget("preset_preview")])
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_compares_two_exact_preset_files_without_a_local_vault(self):
+        import tkinter as tk
+        from desktop.mod_import_ui import choose_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        current, other, invalid = (parent / name for name in ("我的预设.json", "朋友的更新.json", "bad.json"))
+
+        def pin(version, char, enabled):
+            return {"version": version, "sha256": char * 64, "enabled": enabled}
+
+        before = {"maker.changed": pin(1, "1", True), "maker.removed": pin(2, "2", True),
+                  "maker.version": pin(1, "4", True)}
+        after = {"maker.changed": pin(1, "a", False), "maker.added": pin(3, "3", True),
+                 "maker.version": pin(2, "5", True)}
+        current.write_text(json.dumps({"schema": 1, "pins": before}), encoding="utf-8")
+        other.write_text(json.dumps({"schema": 1, "pins": after}), encoding="utf-8")
+        invalid.write_text(json.dumps({"schema": 2, "pins": after}), encoding="utf-8")
+        original = {p: p.read_bytes() for p in (current, other, invalid)}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(current)):
+            choose_preset_preview(root, parent)
+        root.update()
+        preview = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        compare = preview.nametowidget("preset_preview.actions.compare_preset")
+        self.assertTrue(compare.winfo_viewable())
+        self.assertFalse((parent / LIBRARY_NAME).exists())
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=["", str(invalid), str(other)]),
+              patch("tkinter.messagebox.showerror") as error):
+            compare.invoke()
+            error.assert_not_called()
+            self.assertFalse(any(isinstance(w, tk.Toplevel) for w in preview.winfo_children()))
+            compare.invoke()
+            error.assert_called_once()
+            self.assertFalse(any(isinstance(w, tk.Toplevel) for w in preview.winfo_children()))
+            compare.invoke()
+        root.update()
+        comparison = next(w for w in preview.winfo_children() if isinstance(w, tk.Toplevel))
+        panel = comparison.nametowidget("preset_comparison")
+        report = panel.nametowidget("result").get("1.0", "end")
+        self.assertIn("新增：maker.added", report)
+        self.assertIn("移除：maker.removed", report)
+        self.assertIn("变更：maker.changed（同版本指纹不同、启停变化）", report)
+        self.assertIn("变更：maker.version（版本变化、指纹变化）", report)
+        self.assertIn(before["maker.changed"]["sha256"], report)
+        self.assertIn(after["maker.changed"]["sha256"], report)
+        self.assertNotIn(str(parent), report)
+        self.assertNotIn(other.name, report)
+        self.assertIn("不代表可信", panel.nametowidget("heading").cget("text"))
+        self.assertFalse((parent / LIBRARY_NAME).exists())
+        self.assertEqual({p: p.read_bytes() for p in parent.iterdir()}, original)
