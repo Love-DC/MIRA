@@ -111,6 +111,33 @@ class PreviewDetailTkTests(unittest.TestCase):
             finally:
                 self._close_window(root)
 
+    def test_detail_explains_release_unavailability_without_enabling_actions(self):
+        rows = [
+            {"app_id": "unbroken-frontier", "channel": "preview"},
+            {"app_id": "independent-example", "channel": "stable"},
+        ]
+        for trusted in (False, True):
+            with self.subTest(trusted=trusted):
+                root, listing, _, actions = make_window(rows, trusted=trusted)
+                try:
+                    root.update()
+                    shell = listing.master
+                    detail = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                    self.assertIn("已独立安装的游戏可在 MIRA 外启动", detail.get("1.0", "end"))
+                    self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+                    listing.selection_clear(0, "end")
+                    listing.selection_set(1)
+                    listing.event_generate("<<ListboxSelect>>")
+                    root.update()
+                    visible = detail.get("1.0", "end")
+                    self.assertIn("安装或更新请走发布者的官方渠道", visible)
+                    self.assertIn(("目录来源已验证，但不代表此应用的安装包已获批准" if trusted
+                                   else "目录不会检查发行包是否可下载"), visible)
+                    self.assertNotIn("已独立安装的游戏", visible)
+                    self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+                finally:
+                    self._close_window(root)
+
     def test_missing_bundle_and_empty_library_offer_keyboard_help(self):
         root, listing, _, actions = make_window([])
         self.addCleanup(self._close_window, root)

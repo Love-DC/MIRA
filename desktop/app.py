@@ -65,7 +65,7 @@ def read_model(rows):
              "installable": False, "launchable": False} for r in rows]
 
 
-def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
+def installation_hint(row, *, trusted=False, test_panel=False, bundled_unavailable=False):
     if row["app_id"] == "platform-check" and row["channel"] == "preview":
         if bundled_unavailable:
             return ("内置测试制品缺失或校验失败，已禁用新安装。请重新获取 MIRA Windows 预览安装包。"
@@ -73,8 +73,13 @@ def installation_hint(row, *, test_panel=False, bundled_unavailable=False):
         if test_panel:
             return "请使用下方「Platform Check（仅测试）」面板。安装不会自动启动。"
     if row["app_id"] == "unbroken-frontier":
-        return "目前没有通过 MIRA 提供的发行安装包，不可安装或启动。"
-    return "仅展示：此目录条目在 MIRA 中目前不可安装或启动。目录不会检查发行包是否可下载。"
+        return ("目前没有通过 MIRA 提供的发行安装包，不可安装或启动。"
+                "\n已独立安装的游戏可在 MIRA 外启动，更新请走游戏的官方渠道。")
+    if trusted:
+        return ("目录来源已验证，但不代表此应用的安装包已获批准。MIRA 目前不可安装或启动此应用。"
+                "\n安装或更新请走发布者的官方渠道。")
+    return ("仅展示：此目录条目在 MIRA 中目前不可安装或启动。目录不会检查发行包是否可下载。"
+            "\n安装或更新请走发布者的官方渠道。")
 
 
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
@@ -414,7 +419,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             name, info = details(row)
             title.set(name)
             channel = "测试渠道" if row["channel"] == "preview" else "稳定渠道"
-            hint = installation_hint(row, test_panel=test_panel, bundled_unavailable=bundled_unavailable)
+            hint = installation_hint(row, trusted=trusted, test_panel=test_panel,
+                                     bundled_unavailable=bundled_unavailable)
             if local_windows_test_launch is not None and enabled:
                 hint = "当前安装版本已配置为本地启动测试。点击时会重新校验；不会自动启动。"
                 if rollback_shown is not None:
