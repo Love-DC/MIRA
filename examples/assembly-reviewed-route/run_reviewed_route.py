@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Verify the fixed, reviewed example in a disposable Assembly project."""
+"""Verify or explicitly play the fixed reviewed example in disposable Assembly."""
 import argparse
 import json
 import os
@@ -16,7 +16,7 @@ PROVIDER = "path_reviewed_relaxation.gd"
 VERIFIER = "verify_reviewed_route.gd"
 
 
-def run(godot: str) -> int:
+def run(godot: str, *, play: bool = False) -> int:
     command = shutil.which(godot)
     if command is None:
         raise ValueError("Godot was not found; pass --godot with your trusted local Godot executable.")
@@ -50,20 +50,22 @@ def run(godot: str) -> int:
         env = os.environ.copy()
         for name in ("APPDATA", "LOCALAPPDATA", "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
             env[name] = str(profile)
-        result = subprocess.run(
-            [executable, "--headless", "--audio-driver", "Dummy", "--path", str(project),
-             "--script", f"res://{VERIFIER}", "--", "--draft-preview", "--composition", str(selection)],
-            cwd=workspace, env=env, timeout=60, check=False,
-        )
+        args = [executable, "--path", str(project)]
+        if not play:
+            args += ["--headless", "--audio-driver", "Dummy", "--script", f"res://{VERIFIER}"]
+        args += ["--", "--draft-preview", "--composition", str(selection)]
+        result = subprocess.run(args, cwd=workspace, env=env, timeout=None if play else 60, check=False)
         return result.returncode
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", default="godot", help="trusted local Godot command (default: godot on PATH)")
+    parser.add_argument("--play", action="store_true",
+                        help="explicitly open this fixed example in a no-checkpoint Player")
     args = parser.parse_args()
     try:
-        return run(args.godot)
+        return run(args.godot, play=args.play)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         parser.exit(2, f"Reviewed Route: {exc}\n")
 
