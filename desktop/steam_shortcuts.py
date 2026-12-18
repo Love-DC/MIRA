@@ -138,7 +138,7 @@ def _show_panel(root, path):
     panel.pack(fill="both", expand=True)
     panel.columnconfigure(1, weight=1)
     panel.rowconfigure(3, weight=1)
-    ttk.Label(panel, text="只保存快捷方式。可用名称在浏览器搜索 Steam，再把官方商店链接粘贴回来。",
+    ttk.Label(panel, text="只保存快捷方式，安装与更新仍由 Steam 负责。可先用名称在浏览器搜索，再把官方商店链接粘贴回来。",
               wraplength=440).grid(row=0, columnspan=3, sticky="w", pady=(0, 8))
     ttk.Label(panel, text="显示名称").grid(row=1, column=0, sticky="w")
     title = ttk.Entry(panel, name="game_title", width=32)
