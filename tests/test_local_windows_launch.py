@@ -550,7 +550,7 @@ class LocalWindowsLaunchTest(TestCase):
         config, records = self.approved_rollback_state()
         self.set_active(records[1])
         host = replace(config, sequence=1, install_sequence=2, open_updater=nullcontext)
-        other = {"app_id": "independent-test-fixture", "channel": "preview"}
+        other = dict(self.row, channel="stable" if self.row["channel"] == "preview" else "preview")
         original_candidate = LocalWindowsTestLaunch.install_candidate
         attempts = []
 
@@ -560,10 +560,10 @@ class LocalWindowsLaunchTest(TestCase):
             return original_candidate(current, row)
 
         async def simulated_install(current, row, offer):
-            attempts.append((row["app_id"], offer.sequence))
+            attempts.append((row["app_id"], row["channel"], offer.sequence))
             if row == other:
                 return current
-            if attempts.count((self.row["app_id"], 2)) == 1:
+            if attempts.count((self.row["app_id"], self.row["channel"], 2)) == 1:
                 raise OSError("disposable install failure")
             self.set_active(records[2])
             return replace(current, sequence=2)
@@ -606,7 +606,9 @@ class LocalWindowsLaunchTest(TestCase):
                 actions[0].invoke()
                 wait_for_text("已安装批准版本，未启动")
                 self.assertNotIn("此次安装未确认完成", body.get("1.0", "end"))
-                self.assertEqual(attempts, [(self.row["app_id"], 2), (other["app_id"], 4), (self.row["app_id"], 2)])
+                self.assertEqual(attempts, [(self.row["app_id"], self.row["channel"], 2),
+                                            (other["app_id"], other["channel"], 4),
+                                            (self.row["app_id"], self.row["channel"], 2)])
                 self.assertEqual(self.store.state()["current"], records[2])
                 launch.assert_not_called()
             finally:
