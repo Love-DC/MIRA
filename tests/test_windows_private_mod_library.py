@@ -48,9 +48,17 @@ class WindowsPrivateModPreviewTest(unittest.TestCase):
                   patch("tkinter.messagebox.askokcancel", return_value=True),
                   patch("tkinter.messagebox.showerror") as rejected,
                   patch("desktop.mod_import_ui.show_library") as show):
+                self.assertIsNone(vault.find_existing_private_vault())
+                self.assertFalse(parent.exists())
                 button.invoke()
                 self.assertTrue(parent.is_dir())
                 self.assertEqual(list(parent.iterdir()), [])
+                self.assertIsNone(vault.find_existing_private_vault())
+                self.assertEqual(list(parent.iterdir()), [])
+                child = parent / "frontier-hub-mod-preview"
+                child.mkdir()
+                self.assertEqual(vault.find_existing_private_vault(), child)
+                self.assertEqual(list(child.iterdir()), [])
                 show.assert_called_once_with(root, parent)
                 rejected.assert_not_called()
                 with patch("desktop.mod_import_ui.show_library") as repeat:
@@ -65,6 +73,8 @@ $rule = [System.Security.AccessControl.FileSystemAccessRule]::new($other, 'Read'
 $acl.AddAccessRule($rule)
 [IO.Directory]::SetAccessControl($dir, $acl)
 """)
+                self.assertIsNone(vault.find_existing_private_vault())
+                self.assertEqual(list(child.iterdir()), [])
                 show.reset_mock()
                 button.invoke()
                 rejected.assert_called_once()
