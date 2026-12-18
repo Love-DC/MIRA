@@ -35,6 +35,28 @@ class ComposeDemoTest(unittest.TestCase):
         return self.run_cli(*options, "derive", "--parent", parent or self.parent,
                             "--output", output or self.output, *args)
 
+    def test_validate_checked_in_selection_without_writing_or_launching(self):
+        result = self.run_cli("validate", self.parent)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Local composition is compatible", result.stdout)
+        self.assertIn("no code was loaded", result.stdout)
+        self.assertEqual(list(self.work.iterdir()), [self.parent])
+        self.assertEqual(self.parent.read_bytes(), self.source)
+
+    def test_validate_reports_bad_slot_without_editing_the_received_manifest(self):
+        data = json.loads(self.source)
+        data["routes"] = "not-a-local-provider"
+        invalid = json.dumps(data).encode("utf-8")
+        self.parent.write_bytes(invalid)
+        result = self.run_cli("validate", self.parent)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("routes: unknown provider", result.stderr)
+        self.assertIn("available routes.cardinal providers:", result.stderr)
+        self.assertIn("grid_astar", result.stderr)
+        self.assertEqual(list(self.work.iterdir()), [self.parent])
+        self.assertEqual(self.parent.read_bytes(), invalid)
+        print("MIRA_COMPOSITION_PREFLIGHT wrong_slot=1 unchanged=1", flush=True)
+
     def test_list_shows_actual_route_choices(self):
         run = self.run_cli("list")
         self.assertEqual(run.returncode, 0, run.stderr)
