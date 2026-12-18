@@ -10,14 +10,14 @@ script = ExtResource("1")
 script = ExtResource("2")
 
 [node name="FullscreenHint" type="Label" parent="."]
-offset_left = 800.0
+offset_left = 744.0
 offset_top = 15.0
 offset_right = 949.0
 offset_bottom = 40.0
 mouse_filter = 2
 theme_override_colors/font_color = Color(0.65, 0.8, 0.82, 1)
 theme_override_font_sizes/font_size = 14
-text = "F11  Fullscreen"
+text = "F11 / Alt+Enter  Fullscreen"
 horizontal_alignment = 2
 
 [node name="ScoutQueue" type="Label" parent="."]
