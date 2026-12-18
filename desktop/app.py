@@ -127,6 +127,27 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     body.grid(row=0, column=0, sticky="nsew")
     scroll.grid(row=0, column=1, sticky="ns")
 
+    clipboard_notice = tk.StringVar(value="")
+    identity_actions = ttk.Frame(detail)
+    identity_actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+    def copy_app_id():
+        picked = listing.curselection()
+        if not picked or help_open:
+            return
+        try:
+            root.clipboard_clear()
+            root.clipboard_append(rows[picked[0]]["app_id"])
+        except tk.TclError:
+            clipboard_notice.set("无法复制。")
+        else:
+            clipboard_notice.set("已复制。")
+
+    copy_id_button = ttk.Button(identity_actions, text="复制应用 ID", command=copy_app_id,
+                                state="disabled", name="copy_app_id")
+    copy_id_button.pack(side="left")
+    ttk.Label(identity_actions, textvariable=clipboard_notice).pack(side="left", padx=(6, 0))
+
     def show_detail(message):
         body.configure(state="normal")
         body.delete("1.0", "end")
@@ -176,6 +197,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         help_open = True
         help_button.configure(text="返回")
         title.set("预览说明")
+        copy_id_button.state(["disabled"])
+        clipboard_notice.set("")
         show_detail(
             "不安装任何游戏也可以使用 MIRA。\n\n"
             "Unbroken Frontier 目前只展示信息，不能通过 MIRA 安装。\n"
@@ -341,6 +364,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                                        state="normal" if uninstall_shown is not None else "disabled")
         if preserve_help and help_open:
             return
+        copy_id_button.state(["!disabled"] if picked else ["disabled"])
+        clipboard_notice.set("")
         if picked:
             row = rows[picked[0]]
             if fixture_panel is not None and has_fixture_entry:
