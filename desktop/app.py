@@ -82,6 +82,13 @@ def installation_hint(row, *, trusted=False, test_panel=False, bundled_unavailab
             "\n安装或更新请走发布者的官方渠道。")
 
 
+def _format_disk_space(free_bytes):
+    for factor, label in ((1024 ** 3, "GiB"), (1024 ** 2, "MiB"), (1024, "KiB")):
+        if free_bytes >= factor:
+            return f"{free_bytes / factor:.1f} {label}"
+    return f"{free_bytes} B"
+
+
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
                 fixture_download=None, bundled_unavailable=False, open_creator=None,
                 local_windows_test_launch=None, prepare_private_mod_parent=None):
@@ -242,6 +249,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if mod_import_root is not None:
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
+    storage_button = None
     rollback_button = None
     uninstall_button = None
     rollback_shown = None
@@ -251,6 +259,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     operation_notices = {}
     operation_responses = SimpleQueue() if local_windows_test_launch is not None else None
     if local_windows_test_launch is not None:
+        storage_button = ttk.Button(detail, text="查看安装盘空间", state="disabled", name="approved_install_space")
+        storage_button.grid(row=2, column=0, sticky="w", pady=(4, 0))
+        storage_button.grid_remove()
         rollback_button = ttk.Button(buttons, text="回退已批准版本", state="disabled",
                                      name="rollback_approved_test")
         rollback_button.pack(side="left")
@@ -265,6 +276,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             return
         help_open = True
         help_button.configure(text="返回")
+        if storage_button is not None:
+            storage_button.state(["disabled"])
+            storage_button.grid_remove()
         title.set("预览说明")
         copy_id_button.state(["disabled"])
         if support_button is not None:
@@ -379,6 +393,21 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
         do_test_operation(row, install, progress=progress, failed=failed)
 
+    def check_selected_install_space():
+        picked = listing.curselection()
+        if help_open or pending_operation is not None or install_shown is None or not picked:
+            return
+        host, offer = local_windows_test_launch, install_shown
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+
+        def free_space():
+            free = _format_disk_space(host.install_free_bytes(row, offer))
+            return None, f"安装盘剩余：{free}。这是当前可用空间，不是下载大小或安装所需空间。"
+
+        do_test_operation(row, free_space,
+                          progress="正在查询安装盘可用空间。",
+                          failed="无法读取安装盘可用空间。未开始下载或安装。")
+
     def uninstall_selected_test():
         picked = listing.curselection()
         if pending_operation is not None or uninstall_shown is None or not picked:
@@ -459,6 +488,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             globally_busy = pending_operation is not None
             busy_here = globally_busy and pending_operation[0] == identity
             install_shown = local_windows_test_launch.install_candidate(selected) if selected and not globally_busy else None
+            show_space = install_shown is not None and not help_open
+            storage_button.configure(command=check_selected_install_space,
+                                     state="normal" if show_space else "disabled")
+            if show_space:
+                storage_button.grid()
+            elif not busy_here or help_open:
+                storage_button.grid_remove()
             update_shown = install_shown is not None and install_shown.expected_state[0] is not None
             install_label = ("更新已批准版本" if update_shown else
                              "安装已批准版本" if install_shown is not None else "安装")
