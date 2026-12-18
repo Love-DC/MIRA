@@ -563,7 +563,8 @@ class LocalWindowsLaunchTest(TestCase):
         config, records = self.approved_rollback_state()
         self.set_active(records[1])
         for with_offer in (False, True):
-            with self.subTest(with_offer=with_offer), (
+            with (
+                self.subTest(with_offer=with_offer),
                 patch.object(installer, "os", SimpleNamespace(name="nt")),
                 patch.object(installer.subprocess, "Popen") as launch,
             ):
