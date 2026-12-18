@@ -1,0 +1,30 @@
+name: Exact approved Windows install phase evidence
+on:
+  push:
+    branches: ['evidence/windows-download-install-progress-14daf7a']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 14daf7a57da2040a478529eff5b6b0ecd22346fb
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-release.txt
+      - name: Observe signed fixture and native Window phase boundaries
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '14daf7a57da2040a478529eff5b6b0ecd22346fb') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_signed_release.py -k approved_windows_install_rejects_changed_metadata -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($filter in @('hosts_install_without_blocking','failed_update_verifies_original','retains_failed_update_until_explicit_retry')) {
+            python -m unittest discover -s tests -p test_local_windows_launch.py -k $filter -v
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
