@@ -578,6 +578,9 @@ class Composer(ttk.Frame):
         self.copy_lineage_button = ttk.Button(
             body, name="copy_work_lineage", text="复制作品来源指纹", command=self._copy_lineage,
         )
+        self.copy_changes_button = ttk.Button(
+            body, name="copy_work_changes", text="复制草稿改动摘要", command=self._copy_work_changes,
+        )
         detail_labels = (self.origin_label, self.status_label, self.preview_label, help_label)
 
         def wrap_text(event):
@@ -604,11 +607,13 @@ class Composer(ttk.Frame):
             canvas.yview_scroll(direction, "pages")
             return "break"
 
-        for row, label in zip((0, 1, 2, 4), detail_labels):
+        for row, label in zip((0, 1, 2, 5), detail_labels):
             label.grid(row=row, column=0, sticky="ew", pady=(0, 3 if row < 3 else 0))
         self.copy_lineage_button.grid(row=3, column=0, sticky="w", pady=(0, 4))
         self.copy_lineage_button.grid_remove()
-        for widget in (canvas, body, self.copy_lineage_button, *detail_labels):
+        self.copy_changes_button.grid(row=4, column=0, sticky="w", pady=(0, 4))
+        self.copy_changes_button.grid_remove()
+        for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button, *detail_labels):
             widget.bind("<MouseWheel>", wheel)
             widget.bind("<Button-4>", wheel)
             widget.bind("<Button-5>", wheel)
@@ -633,6 +638,7 @@ class Composer(ttk.Frame):
             self.parent_path = self.parent_value = None
             self.active_package = self.import_origin = None
             self.copy_lineage_button.grid_remove()
+            self.copy_changes_button.grid_remove()
             self.parent_label.set("未创建组合")
             self.save_button.state(["disabled"])
             self.status.set(f"无法新建组合：{exc}")
@@ -766,6 +772,31 @@ class Composer(ttk.Frame):
         else:
             self.status.set("已复制已打开作品的完整指纹。上游如有列出，是作品包的自述，不是签名。")
 
+    def _relative_work_changes(self):
+        if self.import_origin is None or self.parent_value is None:
+            return ""
+        terrain = self._terrain_id()
+        has_relay = terrain == compose.RELAY_TERRAIN
+        site = self.relay_site.current()
+        if terrain is None or (has_relay and site < 0):
+            return ""
+        route, fog = self.routes.get(), self.fog.get()
+        effects = player_changes(self.parent_value, terrain, None if fog == NO_FOG else fog,
+                                 compose.RELAY_SITES[site] if has_relay else None)
+        return "；".join(part for part in (route_player_change(self.parent_value["routes"], route), effects) if part)
+
+    def _copy_work_changes(self):
+        changes = self._relative_work_changes()
+        if not changes:
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(f"草稿玩法改动（相对当前打开的作品，尚未保存）：{changes}")
+        except tk.TclError:
+            self.status.set("无法复制草稿改动摘要。")
+        else:
+            self.status.set("已复制草稿玩法改动，可作为分享说明。没有保存或发送作品。")
+
     def _show_selection(self, selection, path, label, *, names=()):
         # Switch save format only after a new selection has been validated.
         self._forget_mod_trial()
@@ -851,19 +882,18 @@ class Composer(ttk.Frame):
         else:
             self.site_label.grid_remove()
             self.relay_site.grid_remove()
+        changes = self._relative_work_changes()
+        if changes:
+            self.copy_changes_button.grid()
+        else:
+            self.copy_changes_button.grid_remove()
         value = self.parent_value
         if value is not None:
             role = "继承" if self.parent_path is not None else "固定组件"
             split = has_relay and self.relay_site.get() == "分站值守"
             map_hint = ("两道水道各有一个闸口；让每站各留一人。" if split
                         else TERRAIN_PLAY_HINTS.get(self._terrain_id()))
-            changes = ""
-            site = self.relay_site.current()
             route, fog = self.routes.get(), self.fog.get()
-            if self.import_origin is not None and (not has_relay or site >= 0):
-                effects = player_changes(value, self._terrain_id(), None if fog == NO_FOG else fog,
-                                         compose.RELAY_SITES[site] if has_relay else None)
-                changes = "；".join(part for part in (route_player_change(value["routes"], route), effects) if part)
             self.preview.set(
                 f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
                 f"新组合：地图 {self.terrain.get()}、寻路 {route}、迷雾 {fog}"
