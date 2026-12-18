@@ -40,6 +40,7 @@ var _elapsed := 0.0
 var _status := "Drag a box around both scouts, then right-click an open tile."
 var _failure := ""
 var _target := Vector2i(-1, -1)
+var _route_preview := PackedVector2Array()
 var _relay_active := false
 var _relay_zones: Array[Rect2i] = [CANAL_RELAY.ZONE]
 var _relay_chinese_font: Font
@@ -353,6 +354,7 @@ func _process(delta: float) -> void:
 	if _elapsed >= 0.095:
 		_elapsed = 0.0
 		if _orders.call("step"):
+			_route_preview.clear()
 			_update_vision()
 			queue_redraw()
 
@@ -374,6 +376,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				# The title, status and controls panel are not part of the map.
 				if not _field_contains(_cell(pos)):
 					return
+				_route_preview.clear()
 				_drag_start = pos
 				_drag_end = pos
 				_drag_shift = event.shift_pressed
@@ -386,8 +389,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			var goal := _cell(pos)
+			if event.ctrl_pressed:
+				if not event.shift_pressed and not event.alt_pressed and not event.meta_pressed:
+					_preview_direct_route(goal)
+					queue_redraw()
+				get_viewport().set_input_as_handled()
+				return
 			if not _field_contains(goal):
 				return
+			_route_preview.clear()
 			if not is_walkable(goal):
 				_status = "That tile is blocked."
 			elif selected_count() == 0:
@@ -415,6 +425,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not _dragging and not event.ctrl_pressed and not event.alt_pressed and not event.meta_pressed:
 					var scout: int = _orders.call("cycle_owned_scout", event.shift_pressed)
 					if scout >= 0:
+						_route_preview.clear()
 						_status = "Scout %d selected. Current orders unchanged." % (scout + 1)
 						get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
@@ -422,7 +433,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					_dragging = false
 					_status = "Selection canceled. Previous selection kept."
 					get_viewport().set_input_as_handled()
+				elif not _route_preview.is_empty():
+					_route_preview.clear()
+					_status = "Route preview cleared. Current orders unchanged."
+					get_viewport().set_input_as_handled()
 			KEY_F:
+				_route_preview.clear()
 				if _fog != null:
 					_fog = null
 					_status = "Fog removed. Terrain, route and save providers stay active."
@@ -431,6 +447,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_status = "Fog provider attached." if _fog != null else "Fog provider not available."
 				_update_vision()
 			KEY_P:
+				_route_preview.clear()
 				var next := "external" if _route_id != "external" else "grid_astar"
 				var provider := _load_provider(next, "routes.cardinal")
 				if provider != null:
@@ -442,6 +459,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F5: _save()
 			KEY_F9: _load()
 		queue_redraw()
+
+func _preview_direct_route(goal: Vector2i) -> void:
+	_route_preview.clear()
+	# Never query terrain or the route provider through an active fog layer.
+	if _fog != null:
+		_status = "Route preview is available only without fog."
+		return
+	var selected: Array = _orders.get("selected")
+	if _dragging or selected.size() != 1:
+		_status = "Select one scout to preview a route."
+		return
+	var cells := unit_cells()
+	if not is_walkable(goal) or cells.has(goal):
+		_status = "Choose an empty, walkable tile for a route preview."
+		return
+	var start: Vector2i = cells[selected[0]]
+	var steps := _route(start, goal)
+	if steps.is_empty():
+		_status = "No direct route to preview. Current orders unchanged."
+		return
+	_route_preview.append(tile_center(start))
+	for step: Vector2i in steps:
+		_route_preview.append(tile_center(step))
+	_status = "Route preview only. Right-click to order."
 
 func _checkpoints_disabled() -> bool:
 	return _sample or _draft_preview
@@ -471,6 +512,7 @@ func _load() -> void:
 		_status = "Checkpoint incompatible with this terrain. Existing world retained."
 		return
 	_orders.call("reset", cells)
+	_route_preview.clear()
 	_target = Vector2i(-1, -1)
 	_update_vision()
 	_status = ("Previous checkpoint restored. Current file was not changed."
@@ -530,6 +572,8 @@ func _draw() -> void:
 			draw_line(point, point + Vector2(0,CELL), Color("#58767b"), 1.0)
 		if cell.y % 8 == 0:
 			draw_line(point, point + Vector2(CELL,0), Color("#58767b"), 1.0)
+	if _route_preview.size() > 1:
+		draw_polyline(_route_preview, Color("#bcecf2"), 2.0, true)
 	var cells := unit_cells()
 	if _relay_active:
 		_draw_relay(font, cells)
