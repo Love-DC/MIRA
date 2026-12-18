@@ -39,11 +39,11 @@ foreach ($optIn in @($false, $true)) {
     $launcher = Join-Path $install 'FrontierHub.exe'
     $uninstaller = Join-Path $install 'unins000.exe'
     $setupLog = Join-Path $work ($label + '-setup.log')
-    $args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
+    $setupArgs = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
         ('/DIR="' + $install + '"'), ('/GROUP="' + $group + '"'), ('/LOG="' + $setupLog + '"'))
-    if ($optIn) { $args += '/TASKS=desktopicon' }
+    if ($optIn) { $setupArgs += '/TASKS=desktopicon' }
     try {
-        $process = Start-Process -FilePath $setupPath -ArgumentList $args -Wait -PassThru
+        $process = Start-Process -FilePath $setupPath -ArgumentList $setupArgs -Wait -PassThru
         if ($process.ExitCode -ne 0) { throw "Installing the $label preview failed: $($process.ExitCode)" }
         if (-not (Test-Path -LiteralPath $launcher -PathType Leaf)) { throw 'The GUI executable is missing.' }
         Assert-LauncherLink $startLink $launcher
