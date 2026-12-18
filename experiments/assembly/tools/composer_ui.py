@@ -412,6 +412,7 @@ class Composer(ttk.Frame):
         self.import_origin = None
         self.scout_names = ()
         self.preview_process = None
+        self._saved_preview_timer = None
         self._preview_import_path = None
         self._draft_session = None
         self._draft_timer = None
@@ -673,6 +674,7 @@ class Composer(ttk.Frame):
 
     def _close_imports(self, event):
         if event.widget is self:
+            self._cancel_saved_preview_timer()
             if self._draft_session is not None:
                 self._collect_draft_session(*self._draft_session, closing=True)
             active = (self._preview_import_path if self.preview_process is not None
@@ -1310,9 +1312,18 @@ class Composer(ttk.Frame):
         else:
             pending = "已请求启动组装实验。"
             self.status.set(pending)
-            self.after(750, self._check_saved_preview_start, self.preview_process, pending)
+            self._cancel_saved_preview_timer()
+            self._saved_preview_timer = self.after(
+                750, self._check_saved_preview_start, self.preview_process, pending,
+            )
+
+    def _cancel_saved_preview_timer(self):
+        if self._saved_preview_timer is not None:
+            self.after_cancel(self._saved_preview_timer)
+            self._saved_preview_timer = None
 
     def _check_saved_preview_start(self, process, pending):
+        self._saved_preview_timer = None
         # Do not overwrite an unrelated toast or report a superseded child.
         if process is not self.preview_process or self.status.get() != pending:
             return

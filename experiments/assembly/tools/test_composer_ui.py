@@ -337,7 +337,8 @@ class ComposerTest(unittest.TestCase):
         ui = SimpleNamespace(preview_configured=True, saved_preview=(self.parent, {}),
                              saved_names=(), godot=self.engine, paired_root=None,
                              preview_process=None, status=status, after=Mock(),
-                             _preview_running=lambda: False)
+                             _saved_preview_timer=None, _preview_running=lambda: False)
+        ui._cancel_saved_preview_timer = lambda: Composer._cancel_saved_preview_timer(ui)
         ui._start_preview = lambda *_: setattr(ui, "preview_process", child)
         ui._check_saved_preview_start = lambda *args: Composer._check_saved_preview_start(ui, *args)
 
@@ -367,6 +368,25 @@ class ComposerTest(unittest.TestCase):
         self.assertIn("作品和当前草稿未改动", status.get())
         self.assertIn("请检查配套播放器是否完整", status.get())
         self.assertEqual(self.parent.read_bytes(), self.original)
+
+    def test_destroy_cancels_pending_saved_play_check_without_stopping_player(self):
+        root, ui = self.make_window(godot=self.engine)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+            ui.save_button.invoke()
+        with patch("composer_ui.subprocess.Popen") as process:
+            child = process.return_value
+            child.poll.return_value = None
+            ui.play_button.invoke()
+            process.assert_called_once()
+            timer = ui._saved_preview_timer
+            self.assertIsNotNone(timer)
+            self.assertIn(timer, root.tk.splitlist(root.tk.call("after", "info")))
+            ui.destroy()
+            self.assertNotIn(timer, root.tk.splitlist(root.tk.call("after", "info")))
+            child.terminate.assert_not_called()
+            child.kill.assert_not_called()
+            child.wait.assert_not_called()
+        self.assertTrue(self.child.exists())
 
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog, terrain = inspect(self.parent)
