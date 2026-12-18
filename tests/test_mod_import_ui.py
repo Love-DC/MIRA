@@ -506,6 +506,69 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual({p.name: p.read_bytes() for p in library.iterdir()}, before)
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_received_preset_explains_disabled_and_wrong_exact_dependency(self):
+        import tkinter as tk
+
+        from desktop.mod_import_ui import show_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        pins = {}
+        for name, version, requires in (("maker.loom", 1, {"maker.flax": 1}),
+                                        ("maker.flax", 1, {}), ("maker.flax", 2, {})):
+            manifest = parent / "source.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": name, "version": version, "default_enabled": False,
+                "provider": "content", "requires": requires,
+            }), encoding="utf-8")
+            payload, entry = validate(manifest)
+            package = parent / "source.zip"
+            package.write_bytes(archive(payload, entry))
+            import_package(package, library)
+            pins[name, version] = {"version": version, "sha256": entry["sha256"], "enabled": True}
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        presets = []
+        for label, flax in (
+            ("private-received-disabled.json", {**pins["maker.flax", 1], "enabled": False}),
+            ("private-received-wrong.json", pins["maker.flax", 2]),
+            ("private-received-ready.json", pins["maker.flax", 1]),
+        ):
+            path = parent / label
+            path.write_text(json.dumps({"schema": 1, "pins": {
+                "maker.loom": pins["maker.loom", 1], "maker.flax": flax,
+            }}), encoding="utf-8")
+            presets.append(path)
+        before = {file: file.read_bytes() for file in [*presets, *library.iterdir()]}
+        with patch("tkinter.messagebox.showerror") as error, patch("subprocess.Popen") as launch:
+            show_preset_preview(root, parent, presets[0])
+            self.assertEqual(error.call_args.args[0], "MOD 预设未启用所需依赖")
+            disabled = error.call_args.args[1]
+            self.assertIn("maker.flax 版本 1", disabled)
+            self.assertIn("停用状态不变", disabled)
+            show_preset_preview(root, parent, presets[1])
+            self.assertEqual(error.call_args.args[0], "MOD 预设依赖版本不匹配")
+            wrong = error.call_args.args[1]
+            self.assertIn("maker.loom 需要 maker.flax 版本 1", wrong)
+            self.assertIn("选择了版本 2", wrong)
+            self.assertIn("未替换、未启用", wrong)
+            for message in (disabled, wrong):
+                self.assertNotIn(str(parent), message)
+                self.assertNotIn("private-received-", message)
+            self.assertFalse(any(isinstance(child, tk.Toplevel) for child in root.winfo_children()))
+            self.assertEqual(error.call_count, 2)
+            show_preset_preview(root, parent, presets[2])
+            root.update()
+            preview = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+            self.assertIn("校验通过", preview.nametowidget("preset_preview.heading").cget("text"))
+            self.assertEqual(error.call_count, 2)
+            launch.assert_not_called()
+        self.assertEqual({file: file.read_bytes() for file in before}, before)
+        self.assertEqual(set(library.iterdir()), set(before) - set(presets))
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_opens_preset_and_distinguishes_an_exact_missing_variant(self):
         import json
         import tkinter as tk
