@@ -954,6 +954,74 @@ class LocalWindowsLaunchTest(TestCase):
                     root.after_cancel(callback)
                 root.destroy()
 
+    def test_existing_window_button_distinguishes_unreachable_approved_source(self):
+        import tkinter as tk
+        try:
+            from tuf.api.exceptions import RepositoryError
+            from platform_core.https_transport import ReleaseSourceUnavailable
+        except ImportError:
+            self.skipTest("requires TUF")
+
+        gc.collect()
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        unreachable = ReleaseSourceUnavailable("private.example.invalid:504")
+        rejected = RepositoryError("signature not accepted")
+        check = Mock(side_effect=[unreachable, rejected])
+        host = replace(config, sequence=1, install_sequence=2, open_updater=check)
+        with (
+            patch.object(LocalWindowsTestLaunch, "install") as install,
+            patch.object(installer.subprocess, "Popen") as launch,
+        ):
+            try:
+                root, listing, _, _ = make_window([self.row, self.other], local_windows_test_launch=host)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.update()
+                detail = listing.master.grid_slaves(row=1, column=1)[0]
+                body = detail.nametowidget("description")
+                candidate = detail.nametowidget("approved_offer_info")
+                self.assertTrue(candidate.winfo_viewable())
+                self.assertTrue(candidate.instate(["!disabled"]))
+                check.assert_not_called()
+
+                def click_and_read(marker):
+                    candidate.invoke()
+                    deadline = monotonic() + 5
+                    while monotonic() < deadline:
+                        root.update()
+                        visible = body.get("1.0", "end")
+                        if marker in visible and candidate.instate(["!disabled"]):
+                            return visible
+                        sleep(0.02)
+                    self.fail(f"{marker!r} not shown: {visible!r}")
+
+                offline = click_and_read("已获批准的发行源暂时无法连接")
+                self.assertIn("重新查看候选版本", offline)
+                self.assertIn("未下载或安装制品", offline)
+                self.assertNotIn("private.example.invalid", offline)
+                check.assert_called_once()
+                invalid = click_and_read("无法核实当前获批的候选版本信息")
+                self.assertNotIn("无法连接", invalid)
+                self.assertNotIn("signature not accepted", invalid)
+                self.assertEqual(check.call_count, 2)
+                listing.selection_clear(0, "end")
+                listing.selection_set(1)
+                listing.event_generate("<<ListboxSelect>>")
+                root.update()
+                self.assertFalse(candidate.winfo_ismapped())
+                self.assertIn("目前没有通过 MIRA 提供的发行安装包", body.get("1.0", "end"))
+                self.assertEqual(self.store.state()["current"], records[1])
+                install.assert_not_called()
+                launch.assert_not_called()
+            finally:
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
     def test_existing_window_button_failed_update_verifies_original_before_claiming_recovery(self):
         import tkinter as tk
 

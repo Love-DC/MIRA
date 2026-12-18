@@ -377,10 +377,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             local_windows_test_launch = updated
         refresh(preserve_help=True)
 
-    def do_test_operation(row, operation, *, progress, failed, failed_update_check=None):
+    def do_test_operation(row, operation, *, progress, failed, failed_update_check=None,
+                          failed_source_unavailable=None):
         nonlocal pending_operation
         from zipfile import BadZipFile
         from tuf.api.exceptions import DownloadError, RepositoryError
+
+        from platform_core.https_transport import ReleaseSourceUnavailable
 
         failures = (BadZipFile, DownloadError, OSError, RepositoryError, RuntimeError, ValueError)
         target = row["app_id"], row["channel"]
@@ -390,8 +393,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         def worker():
             try:
                 updated, result = operation()
-            except failures:
-                notice = failed
+            except failures as error:
+                notice = (failed_source_unavailable if failed_source_unavailable is not None
+                          and isinstance(error, ReleaseSourceUnavailable) else failed)
                 if failed_update_check is not None:
                     try:
                         confirmed = failed_update_check()
@@ -442,7 +446,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             return host.verify_installation(row, expected_current=previous_current)
 
         do_test_operation(row, install, progress=progress, failed=failed,
-                          failed_update_check=check_original if updating else None)
+                          failed_update_check=check_original if updating else None,
+                          failed_source_unavailable=("已获批准的发行源暂时无法连接。请检查网络后手动重试。"
+                                                     "本次未确认完成，不会自动重试或启动。"))
 
     def check_selected_install_space():
         picked = listing.curselection()
@@ -474,7 +480,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
         do_test_operation(row, inspect_offer,
                           progress="正在验证候选版本清单；不会下载制品。",
-                          failed="无法核实当前获批的候选版本信息。未下载或安装制品。")
+                          failed="无法核实当前获批的候选版本信息。未下载或安装制品。",
+                          failed_source_unavailable=("已获批准的发行源暂时无法连接。请检查网络后重新查看候选版本。"
+                                                     "未下载或安装制品。"))
 
     def check_selected_installation():
         picked = listing.curselection()

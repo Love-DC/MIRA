@@ -7,6 +7,7 @@ import http.client
 import os
 from pathlib import Path
 import re
+import socket
 import ssl
 from urllib.parse import urlsplit
 
@@ -17,6 +18,10 @@ from tuf.ngclient.fetcher import FetcherInterface
 _AUTHORITY = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?(?::[0-9]{1,5})?")
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _SEGMENT = re.compile(r"[A-Za-z0-9._-]{1,255}")
+
+
+class ReleaseSourceUnavailable(DownloadError):
+    """The configured source could not be reached (not a trust decision)."""
 
 
 def _parse(url: str) -> tuple[str, int, str]:
@@ -68,12 +73,16 @@ class SameOriginHTTPSFetcher(FetcherInterface):
             with connection.getresponse() as response:
                 if 300 <= response.status < 400:
                     raise DownloadError("TUF HTTPS redirects are disabled")
+                if response.status in (502, 503, 504):
+                    raise ReleaseSourceUnavailable("TUF HTTPS source temporarily unavailable")
                 if response.status != 200:
                     raise DownloadHTTPError(f"TUF HTTPS response {response.status}", response.status)
                 if response.getheader("Content-Encoding", "identity").lower() != "identity":
                     raise DownloadError("compressed Content-Encoding is not accepted")
                 for chunk in iter(lambda: response.read1(64 * 1024), b""):
                     yield chunk
+        except (ConnectionError, TimeoutError, socket.gaierror) as error:
+            raise ReleaseSourceUnavailable("TUF HTTPS connection unavailable") from error
         except (OSError, http.client.HTTPException) as error:
             raise DownloadError("TUF HTTPS transport failed") from error
         finally:
