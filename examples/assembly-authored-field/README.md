@@ -33,3 +33,17 @@ python examples/assembly-authored-field/run_authored_field.py --godot "C:/Godot/
 
 The hash matches this map's normalized bytes, not its authorship or trust.
 This is still an ASCII input document, not a new package format.
+
+## Try a different combination on the same map
+
+Add `--routes external --fog none` to use bundled GridSearch BFS and no fog,
+or `--routes grid_astar --fog shadow_fog` to try native A* and wall-occluding
+fog. The default is `--routes grid_astar --fog simple_fog`. These are fixed
+bundled IDs, never file names or scripts. A proof can report the selected
+providers, a visible occlusion witness where the board allows one, and
+movement to an available tile on the checked route.
+
+When sending a reproducible **gameplay configuration**, share the two option
+values as well as the text and hash. The map's SHA-256 identifies only map
+bytes: it is identical for the same ASCII board with different routing or
+fog. No component choices are written into the map or checkpoint.
