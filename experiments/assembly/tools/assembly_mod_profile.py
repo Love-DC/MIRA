@@ -263,6 +263,22 @@ def apply_imported_choice(library: Path, *, mod_id: str, version: int, sha256: s
     return child
 
 
+def prepare_preset_trial(library: Path, pins: Path, draft: dict) -> tuple[dict, tuple[ImportedChoice, ...]]:
+    """Validate an exact local preset against Creator's existing one-selection boundary."""
+    library = private_library(library)
+    planned = plan_library(library, pins)["ordered"]
+    profile.need(1 <= len(planned) <= 2, "预设需包含一套组装选项，及最多一项直接依赖")
+    choices = tuple(ImportedChoice(item["id"], item["version"], item["sha256"]) for item in planned)
+    manifests = [_exact_manifest(library, choice) for choice in choices]
+    primary = [choice for choice, manifest in zip(choices, manifests) if "assembly_selection" in manifest]
+    profile.need(len(primary) == 1, "预设需包含且仅包含一套组装选项")
+    main = primary[0]
+    support = next((choice for choice in choices if choice != main), None)
+    child = apply_imported_choice(library, mod_id=main.mod_id, version=main.version, sha256=main.sha256,
+                                  draft=draft, dependency=support)
+    return child, choices
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
