@@ -330,6 +330,14 @@ jobs:
         run: |
           python -m unittest discover -s examples/assembly-authored-field -p test_field_editor.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Authored field editor actions did not pass.' }
+      - name: Launch the real Windows Player from a freshly painted source-editor map
+        shell: pwsh
+        env:
+          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing Godot executable for real editor handoff.' }
+          python -m unittest discover -s examples/assembly-authored-field -p test_field_editor_actual_player.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'The source editor did not open and close its actual isolated Player.' }
       - name: Verify JSON-only composition handoff to a separate workspace
         shell: pwsh
         env:
