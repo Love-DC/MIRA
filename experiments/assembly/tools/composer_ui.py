@@ -81,6 +81,16 @@ def dependency_hint(error):
             "可在下一步导入该依赖的简单数据 ZIP，再手选指纹；不会自动启用。")
 
 
+def open_problem(label, error):
+    if isinstance(error, compose.ComponentUnavailable):
+        component = {"terrain": "地图", "orders": "单位指挥", "routes": "寻路",
+                     "fog": "战争迷雾", "snapshot": "存档"}[error.slot]
+        return (f"未打开{label}：当前创作者版本无法使用所需的{component}组件。"
+                "请从可信来源获取与作者相同的完整创作者版本，或请作者用内置组件另存一份。"
+                f"当前草稿未改动。\n技术详情：{error}")
+    return f"未打开{label}：{error}"
+
+
 def inspect(parent, catalog=CATALOG):
     return inspect_selection(compose._read_composition(parent), catalog)
 
@@ -635,7 +645,7 @@ class Composer(ttk.Frame):
                     folder.rmdir()
                 except OSError:
                     pass  # Never recursively remove files that were not ours to publish.
-            self.status.set(f"未打开作品包：{exc}")
+            self.status.set(open_problem("作品包", exc))
             return False
         if not self._load(selection, opened=True, package=package, receipt=receipt, confirm_replace=confirm_replace):
             self._discard_import(selection)
@@ -675,7 +685,7 @@ class Composer(ttk.Frame):
         try:
             selection = inspect(path)
         except (OSError, ValueError) as exc:
-            self.status.set(f"未打开组合：{exc}")
+            self.status.set(open_problem("组合", exc))
             return False
         names, invalid_names = load_display_names(path)
         if confirm_replace and self.parent_value is not None and self._draft_state() != self._clean_draft:

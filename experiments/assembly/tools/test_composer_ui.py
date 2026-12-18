@@ -293,6 +293,39 @@ class ComposerTest(unittest.TestCase):
                     self.assertIsNone(ui.saved_preview)
                     self.assertEqual(support.read_bytes(), before[support.name])
 
+    def test_cold_open_unavailable_component_offers_next_steps_and_keeps_draft(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import share_assembly
+
+        # Exercise both real parsers, without a Tk display or an existing saved preview.
+        composition = {**json.loads(self.original), "routes": "creator.faster_routes"}
+        payload = json.dumps(composition).encode("utf-8")
+        self.child.write_bytes(payload)
+        package = self.child.with_name("received" + share_assembly.SUFFIX)
+        package.write_bytes(share_assembly._archive({share_assembly.RECIPE: payload}))
+        original = {source: source.read_bytes() for source in (self.child, package)}
+        draft = object()
+        ui = SimpleNamespace(status=Mock(), parent_value=draft, _imports={})
+        ui._load = lambda *args, **kwargs: Composer._load(ui, *args, **kwargs)
+        ui._open_package = lambda *args, **kwargs: Composer._open_package(ui, *args, **kwargs)
+
+        with patch("composer_ui.messagebox.askokcancel") as confirm:
+            for source, label in ((self.child, "组合"), (package, "作品包")):
+                with self.subTest(label=label):
+                    with patch("composer_ui.filedialog.askopenfilename", return_value=str(source)):
+                        Composer._open(ui)
+                    message = ui.status.set.call_args.args[0]
+                    self.assertIn(f"未打开{label}：当前创作者版本无法使用所需的寻路组件", message)
+                    self.assertIn("从可信来源获取与作者相同的完整创作者版本", message)
+                    self.assertIn("请作者用内置组件另存一份", message)
+                    self.assertIn("当前草稿未改动", message)
+                    self.assertIn("技术详情：routes: unknown provider", message)
+                    self.assertIs(ui.parent_value, draft)
+                    self.assertEqual(ui._imports, {})
+                    self.assertEqual(source.read_bytes(), original[source])
+            confirm.assert_not_called()
+
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog, terrain = inspect(self.parent)
         self.assertEqual(value, json.loads(self.original))
@@ -1794,6 +1827,11 @@ class ComposerTest(unittest.TestCase):
         reader_root, reader = self.make_window(paired_root=bundle)
         reader_root.geometry("620x460")
 
+        def visible_source_line(composer):
+            label = composer.origin_label
+            self.assertTrue(label.winfo_viewable())
+            return str(label.getvar(label.cget("textvariable")))
+
         def check_visible_workflow():
             reader_root.update_idletasks()
             for widget in (reader.open_button, reader.save_button, reader.share_button,
@@ -1814,7 +1852,7 @@ class ComposerTest(unittest.TestCase):
             self.assertIn("共享作品", reader.parent_label.get())
             self.assertIn("可直接试玩", reader.status.get())
             self.assertIn("原包不变", reader.status.get())
-            self.assertIn(f"本包指纹：{source[:12]} · 上游自述：未声明", reader.origin_label.cget("text"))
+            self.assertIn(f"本包指纹：{source[:12]} · 上游自述：未声明", visible_source_line(reader))
             check_visible_workflow()
             self.assertIn("分站值守（每站各一人）", reader.preview.get())
             self.assertIn("河风 / 砾光", reader.preview.get())
@@ -1831,7 +1869,7 @@ class ComposerTest(unittest.TestCase):
             self.assertTrue(reader.share_button.instate(["disabled"]))
             self.assertTrue(reader.play_button.instate(["disabled"]))
             self.assertIn("另存自己的副本", reader.status.get())
-            self.assertIn(f"本包指纹：{source[:12]} · 上游自述：未声明", reader.origin_label.cget("text"))
+            self.assertIn(f"本包指纹：{source[:12]} · 上游自述：未声明", visible_source_line(reader))
             check_visible_workflow()
             self.assertEqual(reader.save_button["text"], "另存作品包…")
             with patch("tkinter.filedialog.asksaveasfilename", return_value=str(package)):
@@ -1856,7 +1894,7 @@ class ComposerTest(unittest.TestCase):
             self.assertFalse(staging[0].exists())
             self.assertIn(f"你的作品包已另存：{remix.name}", reader.status.get())
             self.assertIn("未启动试玩", reader.status.get())
-            self.assertIn(f"上游自述：{source[:12]}", reader.origin_label.cget("text"))
+            self.assertIn(f"上游自述：{source[:12]}", visible_source_line(reader))
             check_visible_workflow()
             with ZipFile(remix) as archive:
                 recipe = archive.read("composition.json")
@@ -1879,7 +1917,7 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(recipient.scout_names, ())
         self.assertNotIn("河风", recipient.preview.get())
         self.assertIsNone(recipient.import_origin)
-        self.assertNotIn("上游自述", recipient.origin_label.cget("text"))
+        self.assertNotIn("上游自述", visible_source_line(recipient))
         reexported_raw = self.child.with_name("reopened bare recipe" + SUFFIX)
         with patch("tkinter.filedialog.asksaveasfilename", return_value=str(reexported_raw)):
             recipient.share_button.invoke()
@@ -1895,7 +1933,7 @@ class ComposerTest(unittest.TestCase):
             with patch("tkinter.filedialog.askopenfilename", return_value=str(remix)):
                 cold_b.open_button.invoke()
             self.assertEqual(cold_b.import_origin.declared_upstream, source)
-            self.assertIn(f"上游自述：{source[:12]}", cold_b.origin_label.cget("text"))
+            self.assertIn(f"上游自述：{source[:12]}", visible_source_line(cold_b))
             with patch("tkinter.filedialog.asksaveasfilename", return_value=str(bundle_to_c)) as save_dialog:
                 cold_b.share_button.invoke()
             self.assertEqual(save_dialog.call_args.kwargs["initialfile"],
@@ -1911,7 +1949,7 @@ class ComposerTest(unittest.TestCase):
         self.assertNotEqual(source, received)
         with ZipFile(bundle_to_c) as archive:
             self.assertEqual(json.loads(archive.read(LINEAGE)), {"upstream_sha256": source})
-        self.assertIn(f"本包指纹：{received[:12]} · 上游自述：{source[:12]}", recipient.origin_label.cget("text"))
+        self.assertIn(f"本包指纹：{received[:12]} · 上游自述：{source[:12]}", visible_source_line(recipient))
         self.assertEqual(recipient.import_origin.fingerprint, received)
         self.assertEqual(recipient.import_origin.declared_upstream, source)
         self.assertIn("分站值守（每站各一人）", recipient.preview.get())
@@ -1920,7 +1958,7 @@ class ComposerTest(unittest.TestCase):
         with patch("tkinter.filedialog.askopenfilename", return_value=str(raw)):
             recipient.open_button.invoke()
         self.assertIsNone(recipient.import_origin)
-        self.assertNotIn("上游自述", recipient.origin_label.cget("text"))
+        self.assertNotIn("上游自述", visible_source_line(recipient))
 
         self.assertEqual({p: p.read_bytes() for p in originals}, originals)
         # Discard only the two imported temp files, not even an unrelated file placed beside them.

@@ -19,6 +19,14 @@ RELAY_TERRAIN = "canal_crossings"
 RELAY_SITES = ("east_relay", "lower_relay", "split_relay")
 
 
+class ComponentUnavailable(ValueError):
+    """A composition names a component that this local build cannot use."""
+
+    def __init__(self, slot, description):
+        super().__init__(description)
+        self.slot = slot
+
+
 def _read_with_schemas(path, allowed):
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] not in allowed:
@@ -76,8 +84,10 @@ def _check(root, providers, composition):
         if slot == "fog" and provider_id is None:
             continue
         suggestion = f"available {capability} providers: {_alternatives(root, providers, capability)}"
-        if not isinstance(provider_id, str) or provider_id not in providers:
+        if not isinstance(provider_id, str):
             raise ValueError(f"{slot}: unknown provider {provider_id!r}; {suggestion}")
+        if provider_id not in providers:
+            raise ComponentUnavailable(slot, f"{slot}: unknown provider {provider_id!r}; {suggestion}")
         info = providers[provider_id]
         if (info["capability"], info["contract"]) != (capability, CONTRACT):
             raise ValueError(
@@ -85,7 +95,7 @@ def _check(root, providers, composition):
                 f"expected {capability} contract {CONTRACT}; {suggestion}"
             )
         if not _available(root, info):
-            raise ValueError(f"{slot}: {provider_id!r} has no local demo script; {suggestion}")
+            raise ComponentUnavailable(slot, f"{slot}: {provider_id!r} has no local demo script; {suggestion}")
 
 
 def new_selection():
