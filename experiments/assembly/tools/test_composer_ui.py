@@ -2545,6 +2545,83 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(list(library.iterdir()), [])
         self.assertEqual({p: p.read_bytes() for p in before}, before)
 
+    def test_plain_data_mod_guides_to_mira_library_without_importing_or_playing_in_creator(self):
+        from mods.import_package import import_package
+        from tools import mod_creator
+
+        home = self.parent.parent
+        library = home / "preview-library"
+        library.mkdir(mode=0o700)
+        manifest = home / "plant.json"
+        fixture = {
+            "schema": 1, "id": "maker.farm", "version": 4, "provider": "content",
+            "default_enabled": False, "plants": [{"name": "fern"}],
+        }
+        manifest.write_text(json.dumps(fixture), encoding="utf-8")
+        payload, metadata = mod_creator.validate(manifest)
+        package = home / "朋友发来的农作物.zip"
+        package.write_bytes(mod_creator.archive(payload, metadata))
+        original_zip = package.read_bytes()
+        # This ZIP has valid JSON and structure but mismatches its original catalog's digest.
+        manifest.write_text(json.dumps({**fixture, "plants": [{"name": "changed"}]}), encoding="utf-8")
+        changed, _ = mod_creator.validate(manifest)
+        mismatched = home / "mismatched.zip"
+        mismatched.write_bytes(mod_creator.archive(changed, metadata))
+        _root, ui = self.make_window(godot=self.engine, mod_library=library)
+        before = ui._draft_selection()
+        saved = ui.saved_preview
+
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=[str(mismatched), str(package)]),
+              patch("tkinter.messagebox.askokcancel") as apply,
+              patch("tkinter.messagebox.askyesno") as offer,
+              patch("composer_ui.subprocess.Popen") as player):
+            ui.import_mod_button.invoke()
+            self.assertIn("摘要", ui.status.get())
+            self.assertNotIn("数据校验通过", ui.status.get())
+            self.assertEqual(list(library.iterdir()), [])
+            ui.import_mod_button.invoke()
+            status = ui.status.get()
+            self.assertIn("数据校验通过，但没有 Assembly 组装选项", status)
+            self.assertIn("MIRA「本地 MOD 库」", status)
+            self.assertIn("按发布者说明在适用的游戏中使用", status)
+            self.assertIn("未导入或加载", status)
+            self.assertNotIn("损坏", status)
+            self.assertNotIn(package.name, status)
+            self.assertEqual(list(library.iterdir()), [])
+            self.assertEqual(ui._draft_selection(), before)
+            apply.assert_not_called()
+            offer.assert_not_called()
+            player.assert_not_called()
+
+        # The user's explicit standard-library import is a different action from trying it in Creator.
+        added = import_package(package, library)
+        preset = home / "received-data-only-preset.json"
+        preset.write_text(json.dumps({"schema": 1, "pins": {added["id"]: {
+            "version": added["version"], "sha256": added["sha256"], "enabled": True,
+        }}}), encoding="utf-8")
+        untouched = {path: path.read_bytes() for path in (preset, *library.iterdir())}
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(preset)),
+              patch("tkinter.messagebox.askokcancel") as apply,
+              patch("tkinter.messagebox.askyesno") as offer,
+              patch("composer_ui.subprocess.Popen") as player):
+            ui.preset_trial_button.invoke()
+            status = ui.status.get()
+            self.assertIn("数据校验通过，但没有 Assembly 组装选项", status)
+            self.assertIn("MIRA「本地 MOD 库」", status)
+            self.assertIn("未加载或启动", status)
+            self.assertNotIn("另导出", status)
+            self.assertNotIn(preset.name, status)
+            self.assertEqual(ui._draft_selection(), before)
+            self.assertEqual(ui.saved_preview, saved)
+            apply.assert_not_called()
+            offer.assert_not_called()
+            player.assert_not_called()
+        self.assertEqual(package.read_bytes(), original_zip)
+        self.assertEqual({path: path.read_bytes() for path in untouched}, untouched)
+        self.assertEqual(set(library.iterdir()), set(untouched) - {preset})
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertFalse(self.child.exists())
+
     def test_damaged_archive_in_mod_picker_has_distinct_error_without_writes(self):
         library = self.parent.parent / "private-library"
         library.mkdir(mode=0o700)
