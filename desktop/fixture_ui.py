@@ -85,17 +85,17 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     root = default_store()
     shown_slot = None
     shown_rollback = None
-    shown_uninstall = None
+    shown_state = None
     retry_uninstall = False
     busy = False
 
     def refresh(message="", *, failed_switch=None, lock_busy=False):
-        nonlocal shown_slot, shown_rollback, shown_uninstall
-        shown_uninstall = None
+        nonlocal shown_slot, shown_rollback, shown_state
+        shown_state = None
         try:
             view = fixture_status(root)
             active, previous = view["current"], view["previous"]
-            shown_uninstall = tuple(record["slot"] if record is not None else None
+            shown_state = tuple(record["slot"] if record is not None else None
                                     for record in (active, previous))
             previous_label = _slot_label(previous, "无")
             if previous is not None and not previous["verified"]:
@@ -106,19 +106,21 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                                              online=download is not None, failed_switch=failed_switch)
         except (OSError, ValueError):
             active = previous = None
-            info = "无法读取测试应用安装状态。"
+            info = "无法读取测试应用安装状态。已暂停测试版本操作；请关闭并重新打开 MIRA 后核对。"
         status.set(f"{message}\n{info}" if message else info)
         active_ok = active is not None and active["verified"]
         previous_ok = previous is not None and previous["verified"]
         shown_slot = active["slot"] if active_ok else None
         shown_rollback = (active["slot"], previous["slot"]) if active is not None and previous_ok else None
         for action, button in controls.items():
-            if action in ("launch", "open-folder"):
+            if shown_state is None:
+                enabled = False
+            elif action in ("launch", "open-folder"):
                 enabled = active_ok
             elif action == "rollback":
                 enabled = previous_ok
             elif action == "uninstall":
-                enabled = shown_uninstall is not None and (active is not None or retry_uninstall)
+                enabled = active is not None or retry_uninstall
             else:
                 enabled = _can_switch(active, action)
             button.state(["!disabled" if enabled else "disabled"])
@@ -137,7 +139,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
 
     def click(action):
         nonlocal busy
-        if busy:
+        if busy or shown_state is None:
             return
         expected_slot = shown_slot
         if action in ("launch", "open-folder") and expected_slot is None:
@@ -163,9 +165,9 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             parent=frame,
         ):
             return
-        expected_uninstall = shown_uninstall
+        expected_uninstall = shown_state
         if action == "uninstall":
-            if expected_uninstall is None or (expected_uninstall[0] is None and not retry_uninstall):
+            if expected_uninstall[0] is None and not retry_uninstall:
                 return
             current, previous = expected_uninstall
 
@@ -179,7 +181,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                 default=messagebox.NO, parent=frame,
             ):
                 return
-            if busy or shown_uninstall != expected_uninstall:
+            if busy or shown_state != expected_uninstall:
                 return
         busy = True
         for button in controls.values():
