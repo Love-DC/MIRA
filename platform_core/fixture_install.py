@@ -69,9 +69,10 @@ class FixtureBusyError(FileExistsError):
 class FixtureStore:
     """Caller supplies a user-private local app directory, not a shared folder."""
 
-    def __init__(self, root):
+    def __init__(self, root, *, create=True):
         self.root = Path(root)
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if create:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._check_root()
         self._prefix = fixture_prefix()
         self._pointer = self.root / (self._prefix + "-active")
@@ -152,6 +153,21 @@ class FixtureStore:
             self._pointer.unlink(missing_ok=True)
             for path in verified:
                 path.unlink()
+
+    def open_install_folder(self, expected_slot):
+        """Open the existing verified Windows store, never its executable."""
+        if os.name != "nt" or platform.system() != "Windows":
+            raise OSError("打开测试安装文件夹仅支持 Windows")
+        if self.root.resolve(strict=True) != self.root:
+            raise ValueError("测试安装文件夹必须是本机规范路径")
+        with self._locked():
+            active, _ = self.state()
+            if active is None or active != expected_slot:
+                raise ValueError("当前测试版本已改变")
+            _verified(self._binary(active), active)
+            if self.root.resolve(strict=True) != self.root:
+                raise ValueError("测试安装文件夹已经改变")
+            os.startfile(str(self.root), "open")
 
     def launch(self, *, action="display", state_dir=None):
         with self._locked():
