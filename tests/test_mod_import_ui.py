@@ -349,6 +349,162 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), original_bytes)
         self.assertEqual(listing.curselection(), (0, 1))
 
+    def test_library_preset_version_replacement_rejects_network_and_device_paths_before_io(self):
+        from desktop.mod_preset_local_variant_ui import checked_local_json
+
+        slash = chr(92)
+        cases = [
+            slash * 2 + slash.join(("nonexistent.invalid", "other-account", "preset.json")),
+            "//nonexistent.invalid/other-account/preset.json",
+            slash * 2 + slash.join(("?", "UNC", "nonexistent.invalid", "other-account", "preset.json")),
+            slash * 2 + slash.join(("?", "C:", "somewhere", "preset.json")),
+        ]
+        with (patch.object(Path, "lstat") as io, patch("desktop.mod_preset_local_variant_ui._local_windows_volume") as drive):
+            for path in cases:
+                for existing in (False, True):
+                    with self.subTest(path=path, existing=existing), self.assertRaises(ValueError):
+                        checked_local_json(path, existing=existing)
+            io.assert_not_called()
+            drive.assert_not_called()
+
+    def test_library_preset_version_replacement_rejects_windows_streams_and_devices_before_io(self):
+        from desktop.mod_preset_local_variant_ui import checked_local_json
+
+        candidates = (
+            "C:/safe/ordinary:stream.json",
+            "C:/safe/ordinary.json:alternate.json",
+            "C:/ordinary:stream/another/preset.json",
+            "C:/safe/CON.json",
+            "C:/safe/com¹.backup.json",
+            "C:/NUL/preset.json",
+            "C:/safe/LPT1.extra/other/preset.json",
+        )
+        with (patch.object(Path, "lstat") as io, patch("desktop.mod_preset_local_variant_ui._local_windows_volume") as drive):
+            for path in candidates:
+                for existing in (False, True):
+                    with self.subTest(path=path, existing=existing), self.assertRaises(ValueError):
+                        checked_local_json(path, existing=existing)
+            io.assert_not_called()
+            drive.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires a native Windows path parser")
+    def test_library_preset_version_replacement_rejects_mapped_network_drive_before_io(self):
+        from desktop.mod_preset_local_variant_ui import checked_local_json
+
+        with (patch.object(Path, "lstat") as io,
+              patch("desktop.mod_preset_local_variant_ui._local_windows_volume", return_value=False) as drive):
+            for existing in (False, True):
+                with self.assertRaises(ValueError):
+                    checked_local_json("X:/network/preset.json", existing=existing)
+            self.assertEqual(drive.call_count, 2)
+            io.assert_not_called()
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_saves_a_new_preset_with_an_explicit_local_version_replacement(self):
+        import tkinter as tk
+
+        from desktop.mod_import_ui import show_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+
+        def record(name, version, requires, *, install=True, ticks=1):
+            source = parent / "fixture.json"
+            source.write_text(json.dumps({
+                "schema": 1, "id": name, "version": version, "requires": requires, "default_enabled": False,
+                "provider": "content", "work_time_factor": ticks,
+            }), encoding="utf-8")
+            payload, descriptor = validate(source)
+            package = parent / "fixture.zip"
+            package.write_bytes(archive(payload, descriptor))
+            if install:
+                import_package(package, library)
+            return descriptor["sha256"]
+
+        missing = record("maker.loom", 1, {}, install=False)
+        record("maker.loom", 1, {}, ticks=2)  # Different content at the same version is not offered.
+        record("maker.loom", 2, {"maker.hemp": 1})
+        ready = record("maker.loom", 3, {})
+        retained = record("maker.flax", 1, {})
+        source = parent / "收到的预设.json"
+        destination = parent / "改用本地版本.json"
+        original = {"schema": 1, "pins": {
+            "maker.loom": {"version": 1, "sha256": missing, "enabled": True},
+            "maker.flax": {"version": 1, "sha256": retained, "enabled": False},
+        }}
+        source.write_text(json.dumps(original), encoding="utf-8")
+        original_bytes = source.read_bytes()
+        before = {p.name: p.read_bytes() for p in library.iterdir()}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_preset_preview(root, parent, source)
+        root.update()
+        window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        action = window.nametowidget("preset_preview.local_variant")
+        self.assertTrue(action.winfo_viewable())
+        failures = []
+
+        def drive(cancel=False, tries=0):
+            dialog = next((w for w in window.winfo_children() if isinstance(w, tk.Toplevel)), None)
+            if (dialog is None or not dialog.winfo_viewable()) and tries < 30:
+                root.after(50, lambda: drive(cancel, tries + 1))
+                return
+            if dialog is None:
+                failures.append(AssertionError("No local variant chooser appeared"))
+                root.destroy()
+                return
+            try:
+                labels = dialog.versions.get(0, "end")
+                self.assertEqual(len(labels), 2)
+                self.assertTrue(labels[0].startswith("版本 2"))
+                self.assertFalse(dialog.validate())  # No preselection.
+                dialog.versions.selection_set(0)
+                self.assertFalse(dialog.validate())  # This replacement leaves an unsatisfied dependency.
+                self.assertIn("maker.hemp", dialog.notice.cget("text"))
+                self.assertFalse(destination.exists())
+                if cancel:
+                    dialog.cancel()
+                else:
+                    dialog.versions.selection_clear(0, "end")
+                    dialog.versions.selection_set(1)
+                    dialog.ok()
+            except Exception as error:
+                failures.append(error)
+                dialog.cancel()
+
+        with patch("tkinter.filedialog.asksaveasfilename", side_effect=[str(source), "//nonexistent.invalid/untouched/preset.json", str(destination)]) as save, \
+             patch("tkinter.messagebox.showerror") as error:
+            root.after(100, lambda: drive(True))
+            action.invoke()
+            self.assertFalse(failures)
+            save.assert_not_called()
+            root.after(100, drive)
+            action.invoke()
+            self.assertFalse(failures)
+            error.assert_called_once()  # Existing original was selected as destination; it was not overwritten.
+            self.assertEqual(source.read_bytes(), original_bytes)
+            root.after(100, drive)
+            action.invoke()
+            self.assertFalse(failures)
+            self.assertEqual(error.call_count, 2)  # Remote destination was also refused.
+            root.after(100, drive)
+            action.invoke()
+            self.assertFalse(failures)
+            self.assertEqual(save.call_count, 3)
+        root.update()
+        expected = {"schema": 1, "pins": {
+            "maker.loom": {"version": 3, "sha256": ready, "enabled": True},
+            "maker.flax": original["pins"]["maker.flax"],
+        }}
+        self.assertEqual(json.loads(destination.read_bytes()), expected)
+        preview = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        rows = preview.nametowidget("preset_preview.result").get("1.0", "end")
+        self.assertIn("maker.loom · 版本 3", rows)
+        self.assertIn("未加入预览顺序：maker.flax", rows)
+        self.assertEqual(source.read_bytes(), original_bytes)
+        self.assertEqual({p.name: p.read_bytes() for p in library.iterdir()}, before)
+
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_opens_preset_and_distinguishes_an_exact_missing_variant(self):
         import json
