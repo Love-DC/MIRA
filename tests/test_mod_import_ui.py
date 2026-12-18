@@ -213,6 +213,92 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual({path.name: path.read_bytes() for path in lib.iterdir()}, before)
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_saves_disabled_exact_pin_in_a_new_preset_and_reopens_it(self):
+        import tkinter as tk
+        from desktop.mod_import_ui import choose_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        pins = {}
+        for name, version, required in (("maker.loom", 1, {"maker.flax": 1}), ("maker.flax", 2, {})):
+            manifest = parent / "record.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": name, "version": version, "requires": required,
+                "default_enabled": False, "provider": "content",
+            }), encoding="utf-8")
+            payload, descriptor = validate(manifest)
+            package = parent / "record.zip"
+            package.write_bytes(archive(payload, descriptor))
+            import_package(package, library)
+            pins[name] = {"version": version, "sha256": descriptor["sha256"], "enabled": True}
+        original = parent / "旧预设.json"
+        original.write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+        original_bytes = original.read_bytes()
+        before = {p.name: p.read_bytes() for p in library.iterdir()}
+        destination = parent / "只试用亚麻.json"
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        listing = view.nametowidget("library.records")
+        button = view.nametowidget("library.edit_preset_draft")
+        self.assertTrue(button.instate(["disabled"]))
+        listing.selection_set(0, "end")
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        self.assertTrue(button.winfo_viewable())
+        self.assertTrue(button.instate(["!disabled"]))
+        failures = []
+
+        def edit(attempt=0):
+            dialog = next((w for w in view.winfo_children() if isinstance(w, tk.Toplevel)), None)
+            if not (dialog and dialog.winfo_viewable()) and attempt < 30:
+                root.after(50, lambda: edit(attempt + 1))
+                return
+            if dialog is None:
+                failures.append(AssertionError("No preset draft window opened"))
+                root.destroy()
+                return
+            try:
+                self.assertFalse(dialog.validate())
+                self.assertIn("需要 maker.flax 的版本 1", dialog.notice.cget("text"))
+                self.assertEqual(dialog.states, [True, True])
+                self.assertFalse(destination.exists())
+                loom = next(i for i, label in enumerate(dialog.records.get(0, "end")) if "maker.loom" in label)
+                dialog.records.selection_set(loom)
+                dialog.toggle()
+                self.assertIn("停用", dialog.records.get(loom))
+                self.assertFalse(dialog.states[loom])
+                self.assertTrue(dialog.states[1 - loom])
+                dialog.ok()
+            except Exception as error:
+                failures.append(error)
+                dialog.cancel()
+
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(destination)) as save:
+            root.after(150, edit)
+            button.invoke()
+            if failures:
+                raise failures[0]
+            save.assert_called_once()
+        self.assertEqual(json.loads(destination.read_bytes()), {"schema": 1, "pins": {
+            **pins, "maker.loom": {**pins["maker.loom"], "enabled": False},
+        }})
+        plan = plan_library(library, destination)
+        self.assertEqual([row["id"] for row in plan["ordered"]], ["maker.flax"])
+        self.assertEqual(plan["disabled"], ["maker.loom"])
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(destination)):
+            choose_preset_preview(view, parent)
+        root.update()
+        reopened = next(w for w in view.winfo_children() if isinstance(w, tk.Toplevel))
+        self.assertIn("未加入预览顺序：maker.loom", reopened.nametowidget("preset_preview.result").get("1.0", "end"))
+        self.assertEqual({p.name: p.read_bytes() for p in library.iterdir()}, before)
+        self.assertEqual(original.read_bytes(), original_bytes)
+        self.assertEqual(listing.curselection(), (0, 1))
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_opens_preset_and_distinguishes_an_exact_missing_variant(self):
         import json
         import tkinter as tk
