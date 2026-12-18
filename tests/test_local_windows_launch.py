@@ -556,7 +556,7 @@ class LocalWindowsLaunchTest(TestCase):
 
         def candidate(current, row):
             if row == other:
-                return SimpleNamespace(sequence=4)
+                return SimpleNamespace(sequence=4, expected_state=(None, None, 0))
             return original_candidate(current, row)
 
         async def simulated_install(current, row, offer):
@@ -638,7 +638,7 @@ class LocalWindowsLaunchTest(TestCase):
 
         def install_candidate(current, selected):
             if selected == other_approved:
-                return SimpleNamespace(sequence=4)
+                return SimpleNamespace(sequence=4, expected_state=(None, None, 0))
             return real_install_candidate(current, selected)
 
         def uninstall_candidate(current, selected):
@@ -686,6 +686,11 @@ class LocalWindowsLaunchTest(TestCase):
                 self.assertTrue(actions[0].instate(["disabled"]))
                 select(1)
                 self.assertIn("发行序号 2", detail())
+                self.assertIn(f"当前：{records[1].version}", detail())
+                self.assertIn("点击更新才会核验并下载", detail())
+                self.assertEqual(actions[0].cget("text"), "更新已批准版本")
+                self.assertFalse(actions[1].instate(["disabled"]))
+                self.assertFalse(started.is_set())
                 actions[0].invoke()
                 wait_for(started.is_set)
                 self.assertIn("正在验证并安装", detail())
@@ -710,10 +715,14 @@ class LocalWindowsLaunchTest(TestCase):
                 wait_for(lambda: actions[0].instate(["!disabled"]) and uninstall.instate(["!disabled"]))
                 self.assertEqual(listing.curselection(), (2,))
                 self.assertIn("发行序号 4", detail())
-                self.assertNotIn("已安装批准版本", detail())
+                self.assertIn("点击安装才会核验并下载", detail())
+                self.assertEqual(actions[0].cget("text"), "安装已批准版本")
+                self.assertNotIn("已安装批准版本，未启动", detail())
                 self.assertEqual(self.store.state()["current"], records[2])
                 select(1)
                 wait_for(lambda: "已安装批准版本，未启动" in detail())
+                self.assertTrue(actions[0].instate(["disabled"]))
+                self.assertNotIn("可更新", detail())
                 self.assertFalse(actions[1].instate(["disabled"]))
                 process.assert_not_called()
                 listing.master.nametowidget("preview_help").invoke()
