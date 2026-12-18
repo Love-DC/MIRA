@@ -87,6 +87,84 @@ class PreviewDetailTkTests(unittest.TestCase):
         finally:
             self._close_window(root)
 
+    @unittest.skipUnless(os.name == "nt", "Windows standard startup selection")
+    def test_default_windows_startup_selects_bundled_preview_only_when_available(self):
+        from hashlib import sha256
+        from importlib.util import module_from_spec, spec_from_file_location
+        from tkinter import Tk
+        from unittest.mock import Mock
+
+        from desktop import app
+
+        repo = Path(__file__).resolve().parents[1]
+        catalog = repo / "fixtures" / "preview"
+        spec = spec_from_file_location("mira_preview_fixture_entry", repo / "packaging/windows/entrypoint.py")
+        entry = module_from_spec(spec)
+        spec.loader.exec_module(entry)
+        with TemporaryDirectory() as work:
+            profile = Path(work) / "isolated-fixture-store"
+            fixture_files = Path(work) / "fixtures/platform-check-preview"
+            pins = {}
+            for slot in ("A", "B"):
+                payload = fixture_files / slot / "platform-check.exe"
+                payload.parent.mkdir(parents=True)
+                payload.write_bytes(slot.encode())
+                pins[slot] = sha256(slot.encode()).hexdigest()
+            with patch("platform_core.fixture_install.PINS", {"Windows": pins}):
+                bundle = entry.bundled_fixture(Path(work))
+                self.assertEqual(bundle, fixture_files)
+                (bundle / "B" / "platform-check.exe").write_bytes(b"changed")
+                invalid = entry.bundled_fixture(Path(work))
+                self.assertIsNone(invalid)
+                (bundle / "B" / "platform-check.exe").write_bytes(b"B")
+            cases = (
+                ("packaged-default", [], {"default_fixture_dir": bundle}, "Platform Check"),
+                ("explicit-catalog", ["--catalog", str(catalog)], {"default_fixture_dir": bundle},
+                 "Unbroken Frontier"),
+                ("manual-fixture", ["--platform-check-dir", str(bundle)], {"default_fixture_dir": bundle},
+                 "Unbroken Frontier"),
+                ("missing-bundle", [], {"default_fixture_dir": invalid, "default_fixture_unavailable": True},
+                 "Unbroken Frontier"),
+                ("creator-edition", [], {"default_fixture_dir": bundle, "open_creator": Mock()},
+                 "Unbroken Frontier"),
+            )
+            for case, argv, options, title_expected in cases:
+                with self.subTest(case=case), patch("desktop.fixture_ui.default_store", return_value=profile):
+                    observed = []
+
+                    def capture(*args, **kwargs):
+                        window = make_window(*args, **kwargs)
+                        observed.append(window)
+                        return window
+
+                    prepare = Mock()
+                    try:
+                        with patch.object(app, "make_window", side_effect=capture), patch.object(Tk, "mainloop"):
+                            app.main(argv, default_catalog=catalog, prepare_private_mod_parent=prepare, **options)
+                        self.assertEqual(len(observed), 1)
+                        root, listing, title, _ = observed[0]
+                        root.update()
+                        print(f"MIRA_STANDARD_START case={case} selected={title.get()!r} "
+                              f"entries={listing.get(0, 'end')!r}")
+                        self.assertEqual(title.get(), title_expected)
+                        self.assertEqual(listing.curselection(), (1,) if case == "packaged-default" else (0,))
+                        self.assertEqual(listing.get(0, "end"), ("Unbroken Frontier", "Platform Check"))
+                        if case == "packaged-default":
+                            panel = listing.master.grid_slaves(row=4, column=0)[0]
+                            self.assertTrue(panel.winfo_viewable())
+                            self.assertTrue(panel.nametowidget("install_a").instate(["!disabled"]))
+                            self.assertTrue(panel.nametowidget("launch_installed").instate(["disabled"]))
+                            listing.selection_clear(0, "end")
+                            listing.selection_set(0)
+                            listing.event_generate("<<ListboxSelect>>")
+                            root.update()
+                            self.assertEqual(title.get(), "Unbroken Frontier")
+                        self.assertFalse(profile.exists())
+                        prepare.assert_not_called()
+                    finally:
+                        for root, *_ in observed:
+                            self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 
