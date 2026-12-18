@@ -1969,19 +1969,25 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(list(library.iterdir()), [])
         self.assertEqual(damaged.read_bytes(), b"not ZIP data")
 
-    def test_bad_package_clears_old_play_and_share_targets(self):
+    def test_bad_package_preserves_old_local_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)
         with patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)):
             ui.open_button.invoke()
         self.assertTrue(ui.share_button.instate(["!disabled"]))
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        prior_preview = ui.saved_preview
+        prior_bytes = self.parent.read_bytes()
         bad = self.child.with_name("bad.mira-assembly.zip")
         bad.write_bytes(b"not a work package")
         with patch("tkinter.filedialog.askopenfilename", return_value=str(bad)):
             ui.open_button.invoke()
         self.assertIn("未打开作品包", ui.status.get())
-        self.assertTrue(ui.share_button.instate(["disabled"]))
-        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertEqual(ui.parent_path, self.parent)
+        self.assertEqual(ui.saved_preview, prior_preview)
+        self.assertEqual(self.parent.read_bytes(), prior_bytes)
+        self.assertTrue(ui.share_button.instate(["!disabled"]))
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
 
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)
