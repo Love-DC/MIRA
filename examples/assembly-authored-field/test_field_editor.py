@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tkinter as tk
+import time
 import unittest
 from unittest.mock import patch
 
@@ -58,6 +59,50 @@ class FieldEditorTest(unittest.TestCase):
         self.assertEqual(tool.field.bytes(), repaired)
         self.assertIsNone(tool.saved)
         print("MIRA_AUTHORED_CONNECTIVITY sealed=1 opened=1 overlay_only=1", flush=True)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_actual_failed_player_exit_exposes_a_safe_retry(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        folder = Path(self.enterContext(TemporaryDirectory(prefix="mira-private-test-")))
+        saved = folder / "private-map.txt"
+        bad_executable = folder / "not-godot.exe"
+        bad_executable.write_bytes(b"This is not an executable.")
+        with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(saved)):
+            tool.save_button.invoke()
+        original = saved.read_bytes()
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(bad_executable)):
+            tool.play_button.invoke()
+        running = tool.player
+        self.assertIsNotNone(running)
+        self.addCleanup(self._stop_if_running, running)
+        self.assertIn("正在等进程结果", tool.player_status.get())
+        deadline = time.monotonic() + 10
+        while tool._player_watch is not None and time.monotonic() < deadline:
+            root.update()
+            time.sleep(0.025)
+        detail = tool.player_status.get()
+        self.assertIn("退出码 1", detail)
+        self.assertIn("重新选择", detail)
+        self.assertNotIn(str(folder), detail)
+        self.assertNotIn(saved.name, detail)
+        self.assertNotIn(bad_executable.name, detail)
+        self.assertEqual(running.returncode, 1)
+        self.assertEqual(saved.read_bytes(), original)
+        with patch.object(editor.filedialog, "askopenfilename", return_value="") as retry:
+            tool.play_button.invoke()
+            retry.assert_called_once()
+        self.assertIs(tool.player, running)
+        self.assertEqual(saved.read_bytes(), original)
+        print("MIRA_AUTHORED_PLAYER_EXIT failed=1 retry_choice=1 path_hidden=1 unchanged=1", flush=True)
+
+    @staticmethod
+    def _stop_if_running(proc):
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_paint_and_save_real_map_before_explicit_play(self):
