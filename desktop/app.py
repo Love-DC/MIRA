@@ -759,10 +759,17 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if catalog_header is not None:
         lookup = ttk.Frame(shell, name="inline_lookup")
         lookup.columnconfigure(0, weight=1)
+        search_row = ttk.Frame(lookup)
+        search_row.grid(row=0, column=0, sticky="ew")
+        search_row.columnconfigure(0, weight=1)
+        options_row = ttk.Frame(lookup)
+        options_row.grid(row=1, column=0, sticky="ew")
+        options_row.columnconfigure(0, weight=1)
         query = ttk.Entry(lookup, width=16, name="app_query")
-        query.grid(row=0, column=0, sticky="ew")
-        notice = ttk.Label(lookup, name="lookup_result")
-        notice.grid(row=0, column=3, sticky="w", padx=(4, 0))
+        query.grid(in_=search_row, row=0, column=0, sticky="ew")
+        notice = ttk.Label(lookup, name="lookup_result", justify="left", wraplength=1)
+        notice.grid(row=2, column=0, sticky="ew")
+        lookup.bind("<Configure>", lambda event: notice.configure(wraplength=max(1, event.width)))
         labels = [label.casefold() for label in listing.get(0, "end")]
         app_ids = [row["app_id"].casefold() for row in rows]
         available_only = tk.BooleanVar(master=root, value=False)
@@ -820,12 +827,12 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
         ttk.Button(catalog_header, text="查找", width=5, command=open_lookup, name="open_library_lookup").pack(side="right")
         find_button = ttk.Button(lookup, text="查找下一项", command=run_lookup, name="find_next")
-        find_button.grid(row=0, column=1, padx=4)
+        find_button.grid(in_=search_row, row=0, column=1, padx=(4, 0))
         close_button = ttk.Button(lookup, text="关闭", width=5, command=close_lookup, name="close_lookup")
-        close_button.grid(row=0, column=2)
+        close_button.grid(in_=options_row, row=0, column=1, padx=(4, 0))
         only = ttk.Checkbutton(lookup, text="只找可安装或启动", name="only_managed_entries",
                                variable=available_only, command=lambda: notice.configure(text=""))
-        only.grid(row=1, column=0, columnspan=4, sticky="w")
+        only.grid(in_=options_row, row=0, column=0, sticky="w")
         for control in (query, find_button, close_button, only):
             control.bind("<Escape>", close_lookup)
         query.bind("<Return>", run_lookup)
