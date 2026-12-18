@@ -20,10 +20,10 @@ class ReceivedAdapterRecordTests(unittest.TestCase):
         self.declaration.write_text(json.dumps({
             "id": "friend_routes", "contract": 1, "capability": "routes.cardinal", "script": "adapter.gd",
         }), encoding="utf-8")
-        self.adapter.write_text(
-            "extends RefCounted\n"
-            "func find_route(a: Vector2i, b: Vector2i, c: Vector2i, d: Dictionary) -> Array[Vector2i]:\n"
-            "    assert(false, \"candidate must not run\")\n    return []\n", encoding="utf-8")
+        self.adapter.write_bytes(
+            b"extends RefCounted\n"
+            b"func find_route(a: Vector2i, b: Vector2i, c: Vector2i, d: Dictionary) -> Array[Vector2i]:\n"
+            b"    assert(false, \"candidate must not run\")\n    return []\n")
         self.record = {
             "schema": 1, "kind": "local-byte-match",
             "upstream": {
@@ -64,6 +64,27 @@ class ReceivedAdapterRecordTests(unittest.TestCase):
         changed = self.check()
         self.assertEqual(changed.returncode, 1)
         self.assertIn("record does not match", changed.stderr)
+
+    def test_lf_and_crlf_have_same_shape_but_different_exact_hashes(self):
+        lf = self.adapter.read_bytes()
+        self.assertEqual(self.check().returncode, 0)
+        crlf = lf.replace(b"\n", b"\r\n")
+        self.adapter.write_bytes(crlf)
+        self.assertNotEqual(sha256(crlf).hexdigest(), self.record["candidate"]["script_sha256"])
+        stale = self.check()
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn("record does not match", stale.stderr)
+        self.record["candidate"]["script_sha256"] = sha256(crlf).hexdigest()
+        self.assertEqual(self.check().returncode, 0)
+        self.assertEqual(self.adapter.read_bytes(), crlf)
+
+    def test_a_matching_digest_does_not_make_an_invalid_windows_script_valid(self):
+        bad = self.adapter.read_bytes().replace(b"extends RefCounted", b"extends Node").replace(b"\n", b"\r\n")
+        self.adapter.write_bytes(bad)
+        self.record["candidate"]["script_sha256"] = sha256(bad).hexdigest()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("expected a top-level extends RefCounted", result.stderr)
 
     def test_received_check_cannot_be_misrepresented_as_original_source_verification(self):
         mixed = self.check("--source", "anonymous.py", "--license", "LICENSE")
