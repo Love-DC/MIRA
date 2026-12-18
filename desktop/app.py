@@ -91,12 +91,15 @@ def _format_disk_space(free_bytes):
 
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
                 fixture_download=None, bundled_unavailable=False, open_creator=None,
-                local_windows_test_launch=None, prepare_private_mod_parent=None):
+                local_windows_test_launch=None, prepare_private_mod_parent=None, build_revision=None):
     import tkinter as tk
     from tkinter import ttk
     from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
 
     windows_library = is_windows()
+    known_revision = (type(build_revision) is str and len(build_revision) == 40
+                      and all(ch in "0123456789abcdef" for ch in build_revision))
+    build_label = build_revision[:12] if known_revision else "未标注"
     root = tk.Tk()
     root.title("MIRA · 应用库")
     root.geometry("780x520" if open_creator is not None else "780x440")
@@ -280,6 +283,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             storage_button.state(["disabled"])
             storage_button.grid_remove()
         title.set("预览说明")
+        if windows_library:
+            root.title(f"MIRA · 预览说明 · 构建 {build_label}")
         copy_id_button.state(["disabled"])
         if support_button is not None:
             support_button.state(["disabled"])
@@ -287,7 +292,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             folder_button.state(["disabled"])
         clipboard_notice.set("")
         show_detail(
-            "不安装任何游戏也可以使用 MIRA。\n\n"
+            (f"构建基准：{build_label}（仅用于核对，不代表是否为最新版本）。\n\n" if windows_library else "")
+            + "不安装任何游戏也可以使用 MIRA。\n\n"
             "Unbroken Frontier 目前只展示信息，不能通过 MIRA 安装。\n"
             "要体验安装和切换版本，请在应用库选择「Platform Check」，"
             "并使用该条目下方的测试面板（如有）。\n\n"
@@ -297,6 +303,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         )
         body.focus_set()
 
+    def keyboard_preview_help(_event):
+        if not help_open:
+            toggle_preview_help()
+        return "break"
+
+    if windows_library:
+        root.bind("<F1>", keyboard_preview_help)
     help_button = ttk.Button(shell, text="预览说明", command=toggle_preview_help, name="preview_help")
     help_button.grid(row=2, column=0, sticky="w")
     ttk.Label(shell, text=("签名目录已验证 · 仅测试面板允许安装已知制品" if trusted else
@@ -479,6 +492,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     def refresh(_=None, *, preserve_help=False):
         nonlocal help_open, rollback_shown, install_shown, uninstall_shown, support_snapshot
         if not preserve_help or not help_open:
+            if windows_library and help_open:
+                root.title("MIRA · 应用库")
             help_open = False
             help_button.configure(text="预览说明")
         picked = listing.curselection()
@@ -639,7 +654,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
 
 def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_fixture_unavailable=False,
-         open_creator=None, local_windows_test_launch=None, prepare_private_mod_parent=None):
+         open_creator=None, local_windows_test_launch=None, prepare_private_mod_parent=None, build_revision=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--catalog", type=Path, help="读取本地离线预览目录")
@@ -703,7 +718,7 @@ def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_f
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
                                platform_check_dir=fixture_dir, fixture_download=fixture_download,
                                open_creator=open_creator, local_windows_test_launch=local_windows_test_launch,
-                               prepare_private_mod_parent=prepare_private_mod_parent,
+                               prepare_private_mod_parent=prepare_private_mod_parent, build_revision=build_revision,
                                bundled_unavailable=(default_fixture_unavailable and fixture_dir is None
                                                     and not trusted and args.catalog is None))
         root.mainloop()
