@@ -105,6 +105,15 @@ class AssemblyModExportPanelTests(unittest.TestCase):
                 export_mod(package, "studio.test", 1, "../path_external.gd", None)
             self.assertFalse(package.exists())
 
+    def test_export_preflight_checks_identity_and_version_before_file_selection(self):
+        validate_fields = exports["export_fields"]
+        self.assertEqual(validate_fields(" studio.ridge ", "7", "外部 GridSearch", "关闭迷雾"),
+                         ("studio.ridge", 7, "external", None))
+        for bad_id, bad_version in (("uf.reserved", "1"), ("../path", "1"), ("studio.safe", "0"),
+                                    ("studio.safe", "2147483648"), ("studio.safe", "version")):
+            with self.subTest(mod_id=bad_id, version=bad_version), self.assertRaises(ValueError):
+                validate_fields(bad_id, bad_version, "外部 GridSearch", "关闭迷雾")
+
     @unittest.skipUnless(sys.platform == "win32" and os.environ.get("MIRA_TEST_ASSEMBLY_MOD_TK") == "1",
                          "requires native Windows Tk opt-in")
     def test_native_tk_opens_visible_panel_and_exports(self):
@@ -135,6 +144,25 @@ class AssemblyModExportPanelTests(unittest.TestCase):
                     self.assertEqual([item.cget("text") for item in buttons], ["导出 MOD ZIP…"])
                     self.assertTrue(buttons[0].winfo_viewable(), "export button did not become visible")
                     self.assertTrue(buttons[0].instate(["!disabled"]), "export button was disabled")
+                    controls = [item for frame in root.winfo_children() for item in frame.winfo_children()]
+                    entries = [item for item in controls if isinstance(item, ttk.Entry)
+                               and not isinstance(item, ttk.Combobox)]
+                    labels = [item for item in controls if isinstance(item, ttk.Label)]
+                    self.assertEqual(len(entries), 2)
+                    entries[0].delete(0, "end")
+                    entries[0].insert(0, "uf.reserved")
+                    buttons[0].invoke()
+                    picker.assert_not_called()
+                    self.assertIn("uf. 前缀", labels[-1].cget("text"))
+                    entries[0].delete(0, "end")
+                    entries[0].insert(0, "studio.ridge")
+                    entries[1].delete(0, "end")
+                    entries[1].insert(0, "invalid")
+                    buttons[0].invoke()
+                    picker.assert_not_called()
+                    self.assertIn("整数版本", labels[-1].cget("text"))
+                    entries[1].delete(0, "end")
+                    entries[1].insert(0, "7")
                     buttons[0].invoke()
                 except Exception as error:
                     failures.append(error)
@@ -149,5 +177,8 @@ class AssemblyModExportPanelTests(unittest.TestCase):
                 if failures:
                     raise failures[0]
                 picker.assert_called_once()
-            self.assertEqual(import_package(output, library)["id"], "studio.clear_route")
+                self.assertEqual(picker.call_args.kwargs["initialfile"], "assembly-studio.ridge-v7.zip")
+                self.assertFalse(picker.call_args.kwargs["confirmoverwrite"])
+            imported = import_package(output, library)
+            self.assertEqual((imported["id"], imported["version"]), ("studio.ridge", 7))
             print("MIRA_NATIVE_ASSEMBLY_MOD_TK visible=true export=true picker=simulated")
