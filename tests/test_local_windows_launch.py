@@ -736,6 +736,52 @@ class LocalWindowsLaunchTest(TestCase):
                     root.after_cancel(callback)
                 root.destroy()
 
+    def test_existing_window_opens_only_the_selected_verified_install_folder(self):
+        import tkinter as tk
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        opened = []
+        fake_windows = SimpleNamespace(name="nt", startfile=lambda path, verb: opened.append((path, verb)))
+        with (patch.object(installer, "os", fake_windows),
+              patch.object(installer, "verify_installer", side_effect=self.signed_fixture),
+              patch.object(installer.subprocess, "Popen") as start,
+              patch("tkinter.messagebox.showerror") as error):
+            root, listing, _, _ = make_window([self.other, self.row], local_windows_test_launch=self.config)
+            self.addCleanup(root.destroy)
+            detail = listing.master.grid_slaves(row=1, column=1)[0]
+            folder = detail.grid_slaves(row=1, column=0)[0].nametowidget("open_approved_install_folder")
+            self.assertTrue(folder.instate(["disabled"]))
+            folder.invoke()
+            self.assertEqual(opened, [])
+            listing.selection_clear(0)
+            listing.selection_set(1)
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            self.assertFalse(folder.instate(["disabled"]))
+            self.assertEqual(opened, [])
+            listing.master.nametowidget("preview_help").invoke()
+            self.assertTrue(folder.instate(["disabled"]))
+            folder.invoke()
+            self.assertEqual(opened, [])
+            listing.master.nametowidget("preview_help").invoke()
+            self.assertFalse(folder.instate(["disabled"]))
+            folder.invoke()
+            expected = self.tree
+            self.assertEqual(opened, [(str(expected), "open")])
+            error.assert_not_called()
+            (expected / "game.exe").write_bytes(b"tampered")
+            folder.invoke()
+            self.assertEqual(opened, [(str(expected), "open")])
+            error.assert_called_once()
+            start.assert_not_called()
+
     def test_existing_window_button_only_for_selected_opt_in_version(self):
         import tkinter as tk
         gc.collect()
