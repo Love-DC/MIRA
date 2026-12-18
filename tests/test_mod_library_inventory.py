@@ -25,9 +25,9 @@ class ModLibraryInventoryTests(unittest.TestCase):
             self.assertEqual(import_package(package, library), descriptor)
             saved = library / (descriptor["sha256"] + ".json")
             before = saved.read_bytes()
-            self.assertEqual(read_library(parent), ([("maker.test", 1)], 0, False))
+            self.assertEqual(read_library(parent), ([("maker.test", 1, descriptor["sha256"])], 0, False))
             # A new inventory request reads the same persisted data from disk.
-            self.assertEqual(read_library(Path(str(parent))), ([("maker.test", 1)], 0, False))
+            self.assertEqual(read_library(Path(str(parent))), ([("maker.test", 1, descriptor["sha256"])], 0, False))
             self.assertEqual(list(library.iterdir()), [saved])
             self.assertEqual(saved.read_bytes(), before)
 
