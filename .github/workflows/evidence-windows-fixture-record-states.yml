@@ -1,0 +1,26 @@
+name: Exact Windows three Platform Check install states
+on:
+  push:
+    branches: ['evidence/windows-fixture-three-record-states-b8e004c']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b8e004c477870c03b885d73bc62aa0dd59f10aee
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-release.txt
+      - name: Verify one native Windows witness for three fixture states
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne 'b8e004c477870c03b885d73bc62aa0dd59f10aee') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k fixture_distinguishes_empty_damaged_files_and_unknown_record -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
