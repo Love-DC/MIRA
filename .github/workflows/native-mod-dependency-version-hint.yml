@@ -1,0 +1,39 @@
+name: Exact native Tk selected MOD dependency correction
+on:
+  push:
+    branches: [evidence/native-mod-dependency-version-hint]
+permissions:
+  contents: read
+jobs:
+  native-mod-version-hint:
+    name: Exact native Tk selected MOD dependency correction
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7c439b677ed37ccb3c8720137262efd91f2e2f8f
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - name: Install existing preview test dependencies
+        run: python -m pip install -r requirements-release.txt
+      - name: Verify the exact selected dependency correction in native Tk
+        shell: pwsh
+        env:
+          MIRA_TEST_TK: '1'
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne '7c439b677ed37ccb3c8720137262efd91f2e2f8f') { throw 'Unexpected selected dependency source ref' }
+          if ((git hash-object desktop/mod_import_ui.py) -ne '8f953c82186fe05f19fe9edbcfda5969756d0aa4' -or
+              (git hash-object tests/test_mod_import_ui.py) -ne '1166174c5521282ec4b84177ce802c555faf4c23') {
+            throw 'Unexpected selected dependency source blobs'
+          }
+          $named = 'test_library_exports_a_reopenable_preset_without_enabling_mods'
+          $test = python -m unittest discover -s tests -p test_mod_import_ui.py -k $named -v 2>&1
+          $code = $LASTEXITCODE
+          $test | ForEach-Object { "$_" }
+          if ($code -ne 0 -or @($test | Where-Object { "$_" -match "^$named .* \.\.\. ok$" }).Count -ne 1) {
+            throw 'Exact named native Tk dependency correction was not proved'
+          }
+          Write-Output 'MIRA_GUI selected_mod_dependency_wrong_version=passed exact_head=verified native_tk=1'
