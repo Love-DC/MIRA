@@ -275,9 +275,16 @@ class LocalModDialog(simpledialog.Dialog):
         hint = ("只核验依赖，不启用其内容；应用只改组装选项。" if self.choose_dependency
                 else "这里只列已导入版本，不代表已启用或使用。应用只改变草稿。")
         ttk.Label(master, text=hint).pack(anchor="w", padx=8, pady=(4, 8))
+        self._visible_choices = self.choices
+        self.search = None
+        if not self.choose_dependency and len(self.choices) >= 8:
+            ttk.Label(master, text="按 MOD ID、版本或指纹搜索").pack(anchor="w", padx=8)
+            self.search = tk.StringVar(master=master)
+            self.search_entry = ttk.Entry(master, name="mod_search", textvariable=self.search)
+            self.search_entry.pack(fill="x", padx=8, pady=(2, 6))
         self.selector = ttk.Combobox(master, state="readonly", width=42, values=self._choice_labels())
         self.selector.pack(fill="x", padx=8, pady=(0, 6))
-        if not self.choose_dependency:
+        if not self.choose_dependency and self.search is None:
             self.selector.current(0)
         self.copy_status = tk.StringVar(master=master)
         self.effect = tk.StringVar(master=master)
@@ -289,10 +296,26 @@ class LocalModDialog(simpledialog.Dialog):
             self.import_support_button.pack(anchor="w", padx=8, pady=(4, 0))
         self.selector.bind("<<ComboboxSelected>>", self.refresh_effect)
         self.refresh_effect()
+        if self.search is not None:
+            self.search.trace_add("write", self._filter_choices)
+            return self.search_entry
         return self.selector
 
     def _choice_labels(self):
-        return tuple(f"{choice.mod_id}  {choice.version}  ·  {choice.sha256[:12]}" for choice in self.choices)
+        return tuple(f"{choice.mod_id}  {choice.version}  ·  {choice.sha256[:12]}"
+                     for choice in self._visible_choices)
+
+    def _filter_choices(self, *_args):
+        terms = self.search.get().casefold().split()
+        self._visible_choices = [
+            choice for choice in self.choices
+            if all(term in f"{choice.mod_id} {choice.version} {choice.sha256}".casefold() for term in terms)
+        ]
+        self.selector.configure(values=self._choice_labels(), state="readonly" if self._visible_choices else "disabled")
+        self.selector.set("")
+        self.refresh_effect()
+        if hasattr(self, "copy_dependency_button"):
+            self._show_dependency_copy()
 
     def import_support(self):
         try:
@@ -306,6 +329,7 @@ class LocalModDialog(simpledialog.Dialog):
         if receipt is None:
             return
         self.choices = sorted({*self.choices, receipt}, key=lambda pin: pin.sha256)
+        self._visible_choices = self.choices
         self.selector.configure(values=self._choice_labels())
         self.selector.set("")
         self.refresh_effect()
@@ -314,15 +338,18 @@ class LocalModDialog(simpledialog.Dialog):
     def refresh_effect(self, _event=None):
         self.copy_status.set("")
         index = self.selector.current()
-        if not 0 <= index < len(self.choices):
-            self.effect.set("还没有可选支持包。可导入这个依赖的 ZIP。"
-                            if not self.choices and self.receive_support is not None
-                            else "请选择要预览的版本。")
+        if not 0 <= index < len(self._visible_choices):
+            if self.search is not None and not self._visible_choices:
+                self.effect.set("没有匹配的 MOD。请改用其他 ID、版本或指纹。")
+            else:
+                self.effect.set("还没有可选支持包。可导入这个依赖的 ZIP。"
+                                if not self.choices and self.receive_support is not None
+                                else "请选择要预览的版本。")
             return
         try:
-            text = self.preview_effect(self.choices[index])
+            text = self.preview_effect(self._visible_choices[index])
             if self.choose_dependency:
-                digest = self.choices[index].sha256
+                digest = self._visible_choices[index].sha256
                 text = f"{text}\n依赖 SHA-256：{digest[:32]}\n{digest[32:]}"
             self.effect.set(text)
         except (OSError, ValueError, RuntimeError, KeyError):
@@ -330,10 +357,10 @@ class LocalModDialog(simpledialog.Dialog):
 
     def copy_version_reference(self, _event=None):
         index = self.selector.current()
-        if not 0 <= index < len(self.choices):
+        if not 0 <= index < len(self._visible_choices):
             self.copy_status.set("请先选择一个版本。")
             return "break"
-        choice = self.choices[index]
+        choice = self._visible_choices[index]
         reference = f"id={choice.mod_id}\nversion={choice.version}\nsha256={choice.sha256}"
         try:
             self.clipboard_clear()
@@ -346,10 +373,10 @@ class LocalModDialog(simpledialog.Dialog):
 
     def _dependency_request(self):
         index = self.selector.current()
-        if self.choose_dependency or not 0 <= index < len(self.choices):
+        if self.choose_dependency or not 0 <= index < len(self._visible_choices):
             return None
         try:
-            return self.parent._mod_adapter().dependency_request(self.parent.mod_library, self.choices[index])
+            return self.parent._mod_adapter().dependency_request(self.parent.mod_library, self._visible_choices[index])
         except (ImportError, OSError, ValueError, RuntimeError, KeyError):
             return None
 
@@ -392,13 +419,14 @@ class LocalModDialog(simpledialog.Dialog):
             self._show_dependency_copy()
 
     def validate(self):
-        if 0 <= self.selector.current() < len(self.choices):
+        if 0 <= self.selector.current() < len(self._visible_choices):
             return True
-        self.effect.set("请明确选取一个依赖指纹；没有默认项。")
+        self.effect.set("请明确选取一个依赖指纹；没有默认项。" if self.choose_dependency
+                        else "请先手动选择要应用的 MOD 版本。")
         return False
 
     def apply(self):
-        self.result = self.choices[self.selector.current()]
+        self.result = self._visible_choices[self.selector.current()]
 
 
 class Composer(ttk.Frame):
