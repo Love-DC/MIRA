@@ -503,6 +503,84 @@ class LocalWindowsLaunchTest(TestCase):
             finally:
                 root.destroy()
 
+    def test_existing_window_button_inline_find_jumps_to_exact_library_row(self):
+        import tkinter as tk
+
+        gc.collect()
+        rows = [{"app_id": f"fixture-{i:02d}", "channel": "preview"} for i in range(36)]
+        rows.extend([self.row, dict(self.row, channel="stable")])
+        with (
+            patch("desktop.steam_shortcuts.is_windows", return_value=True),
+            patch.object(installer, "os", SimpleNamespace(name="nt")),
+            patch.object(installer.subprocess, "Popen") as launch,
+        ):
+            try:
+                root, listing, _, actions = make_window(rows, local_windows_test_launch=self.config)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.geometry("545x400")
+                root.update()
+                shell = listing.master
+                open_button = shell.nametowidget("catalog_header.open_library_lookup")
+                lookup = shell.nametowidget("inline_lookup")
+                query = lookup.nametowidget("app_query")
+                find = lookup.nametowidget("find_next")
+                result = lookup.nametowidget("lookup_result")
+                detail = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+
+                def click(button):
+                    self.assertTrue(button.winfo_viewable())
+                    x, y = button.winfo_width() // 2, button.winfo_height() // 2
+                    button.event_generate("<Enter>", x=x, y=y)
+                    button.event_generate("<ButtonPress-1>", x=x, y=y)
+                    root.update()
+                    button.event_generate("<ButtonRelease-1>", x=x, y=y)
+                    root.update()
+
+                listing.focus_force()
+                root.update()
+                self.assertFalse(lookup.winfo_ismapped())
+                click(open_button)
+                self.assertTrue(lookup.winfo_viewable())
+                self.assertIs(root.focus_get(), query)
+                self.assertIsNone(root.grab_current())
+                query.insert(0, " MIRA-TEST-GAME ")
+                click(find)
+                self.assertEqual(listing.curselection(), (36,))
+                self.assertIn("渠道：测试渠道", detail.get("1.0", "end"))
+                self.assertIsNotNone(listing.bbox(36))
+                self.assertTrue(actions[1].instate(["!disabled"]))
+                self.assertEqual(result.cget("text"), "1/2")
+                query.event_generate("<Return>")
+                root.update()
+                self.assertEqual(listing.curselection(), (37,))
+                self.assertIn("渠道：稳定渠道", detail.get("1.0", "end"))
+                self.assertTrue(actions[1].instate(["disabled"]))
+                self.assertEqual(result.cget("text"), "2/2")
+
+                query.delete(0, "end")
+                query.insert(0, "absent game")
+                click(find)
+                self.assertEqual(result.cget("text"), "未找到")
+                self.assertEqual(listing.curselection(), (37,))
+                query.event_generate("<Escape>")
+                root.update()
+                self.assertFalse(lookup.winfo_ismapped())
+                self.assertIs(root.focus_get(), listing)
+                self.assertEqual(listing.curselection(), (37,))
+                listing.event_generate("<Control-f>")
+                root.update()
+                self.assertTrue(lookup.winfo_viewable())
+                self.assertIs(root.focus_get(), query)
+                self.assertEqual(listing.size(), len(rows))
+                self.assertEqual(self.store.state()["current"], self.zip_record)
+                launch.assert_not_called()
+            finally:
+                root.destroy()
+
     def test_existing_window_button_catalog_scrollbar_reaches_last_preview_entry(self):
         import tkinter as tk
 
