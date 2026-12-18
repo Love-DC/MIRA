@@ -55,7 +55,7 @@ def check(directory):
         raise ValueError("script must be adapter.gd")
 
     source = read_text(entries["adapter.gd"])
-    if not re.search(r"^extends[ \t]+RefCounted[ \t]*(?:#.*)?$", source, re.M):
+    if not re.search(r"^extends[ \t]+RefCounted[ \t]*(?:#[^\r\n]*)?\r?$", source, re.M):
         raise ValueError("expected a top-level extends RefCounted")
     signatures = re.findall(r"^func[ \t]+(\w+\([^)]*\)\s*->[^:\n]+:)", source, re.M)
     if not any(re.fullmatch(SIGNATURES[capability], re.sub(r"\s+", "", sig))
