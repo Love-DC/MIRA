@@ -581,6 +581,68 @@ class LocalWindowsLaunchTest(TestCase):
             finally:
                 root.destroy()
 
+    def test_existing_window_button_library_page_keys_move_selection_and_details(self):
+        import tkinter as tk
+
+        gc.collect()
+        rows = [{"app_id": f"fixture-{i:02d}", "channel": "preview"} for i in range(36)]
+        rows.extend([self.row, dict(self.row, channel="stable")])
+        with (
+            patch("desktop.steam_shortcuts.is_windows", return_value=True),
+            patch.object(installer, "os", SimpleNamespace(name="nt")),
+            patch.object(installer.subprocess, "Popen") as launch,
+        ):
+            try:
+                root, listing, title, actions = make_window(rows, local_windows_test_launch=self.config)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.geometry("545x400")
+                root.update()
+                listing.focus_force()
+                root.update()
+                page = sum(listing.bbox(i) is not None for i in range(listing.size()))
+                self.assertGreater(page, 1)
+                self.assertLess(page, listing.size() - 1)
+
+                def key(name, expected):
+                    listing.event_generate(f"<{name}>")
+                    root.update()
+                    self.assertEqual(listing.curselection(), (expected,))
+                    self.assertEqual(listing.index("active"), expected)
+                    self.assertIsNotNone(listing.bbox(expected))
+                    self.assertIs(root.focus_get(), listing)
+                    self.assertEqual(title.get(), rows[expected]["app_id"])
+
+                key("Next", page)
+                key("Prior", 0)
+                key("Prior", 0)
+                key("End", len(rows) - 1)
+                body = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                self.assertIn("渠道：稳定渠道", body.get("1.0", "end"))
+                self.assertTrue(actions[1].instate(["disabled"]))
+                key("Next", len(rows) - 1)
+                key("Up", len(rows) - 2)  # Native one-row keys still work.
+                self.assertIn("渠道：测试渠道", body.get("1.0", "end"))
+                self.assertTrue(actions[1].instate(["!disabled"]))
+                key("Home", 0)
+                listing.event_generate("<Control-f>")
+                root.update()
+                query = listing.master.nametowidget("inline_lookup.app_query")
+                self.assertIs(root.focus_get(), query)
+                query.insert(0, "fixture")
+                query.icursor("end")
+                query.event_generate("<Home>")
+                root.update()
+                self.assertEqual(query.index("insert"), 0)
+                self.assertEqual(listing.curselection(), (0,))
+                self.assertEqual(self.store.state()["current"], self.zip_record)
+                launch.assert_not_called()
+            finally:
+                root.destroy()
+
     def test_existing_window_button_catalog_scrollbar_reaches_last_preview_entry(self):
         import tkinter as tk
 
