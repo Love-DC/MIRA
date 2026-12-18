@@ -521,13 +521,14 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(listing.curselection(), ())
         export = view.nametowidget("library.actions.export_preset")
         self.assertTrue(export.instate(["disabled"]))
-        listing.selection_set(0, "end")
+        loom = next(index for index, row in enumerate(listing.get(0, "end")) if "studio.loom" in row)
+        listing.selection_set(loom)
         listing.event_generate("<<ListboxSelect>>")
         root.update()
         destination = parent / "我的预设.json"
         with patch("tkinter.filedialog.asksaveasfilename", return_value=str(destination)):
             export.invoke()
-        self.assertEqual(json.loads(destination.read_bytes()), {"schema": 1, "pins": pins})
+        self.assertEqual(json.loads(destination.read_bytes()), {"schema": 1, "pins": {"studio.loom": pins["studio.loom"]}})
         self.assertIn("未启用", view.nametowidget("library.status").cget("text"))
         self.assertEqual(set(file.name for file in library.iterdir()),
                          {pin["sha256"] + ".json" for pin in pins.values()})
