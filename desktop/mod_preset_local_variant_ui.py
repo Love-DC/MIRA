@@ -1,9 +1,46 @@
 """Create a new preset with one explicit local version swap; never activate MODs."""
-from pathlib import Path
+import os
+from pathlib import Path, PureWindowsPath
+from string import ascii_letters
+import stat
 
 from mods import profile
 from mods.library_profiles import _validated_pins, plan_library_selection
 from tools.mod_creator import canonical
+
+
+def _local_windows_volume(anchor):
+    import ctypes
+
+    drive_type = ctypes.WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+    drive_type.argtypes = (ctypes.c_wchar_p,)
+    drive_type.restype = ctypes.c_uint
+    return drive_type(anchor) in (2, 3, 5, 6)  # removable, fixed, optical, RAM; never remote.
+
+
+def checked_local_json(value, *, existing):
+    """Reject UNC/device aliases before filesystem I/O, then avoid redirected paths."""
+    raw = os.fspath(value)
+    win_drive = PureWindowsPath(raw).drive
+    profile.need(not raw.startswith((chr(92), "//"))
+                 and (not win_drive or (len(win_drive) == 2 and win_drive[0] in ascii_letters
+                                        and win_drive[1] == ":")), "请选择本机文件")
+    path = Path(raw)
+    profile.need(path.is_absolute() and path.suffix.lower() == ".json" and ".." not in path.parts,
+                 "需要本机 JSON 文件的完整路径")
+    if os.name == "nt":
+        profile.need(_local_windows_volume(path.anchor), "不接受网络或不可用的驱动器")
+    for directory in reversed(path.parents):
+        info = directory.lstat()
+        profile.need(stat.S_ISDIR(info.st_mode)
+                     and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                     "不接受重定向的目录")
+    if existing:
+        info = path.lstat()
+        profile.need(stat.S_ISREG(info.st_mode)
+                     and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                     "只接受普通本机文件")
+    return path
 
 
 def alternate_versions(missing, records):
@@ -31,9 +68,8 @@ def save_variant(window, library, source_path, missing, options):
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
 
-    source_path = Path(source_path)
     try:
-        profile.need(not str(source_path).startswith("\\\\\\\\"), "请选择本机预设")
+        source_path = checked_local_json(source_path, existing=True)
         original, original_digest = profile.read(source_path)
     except (OSError, ValueError, RecursionError):
         messagebox.showerror("无法读取原预设", "请重新打开原预设。没有更改本地记录。", parent=window)
@@ -96,10 +132,9 @@ def save_variant(window, library, source_path, missing, options):
     if not selected:
         return None
     try:
-        target = Path(selected)
-        profile.need(not str(target).startswith("\\\\\\\\") and target.suffix.lower() == ".json"
-                     and not target.parent.resolve().is_relative_to(Path(library).resolve()), "请选择库外的新本地 JSON")
-        _, current_digest = profile.read(source_path)
+        target = checked_local_json(selected, existing=False)
+        profile.need(not target.parent.resolve().is_relative_to(Path(library).resolve()), "请选择库外的新本地 JSON")
+        _, current_digest = profile.read(checked_local_json(source_path, existing=True))
         profile.need(current_digest == original_digest, "原预设在另存期间变化")
         candidate = derive_preset(library, original, missing, replacement)
         with target.open("xb") as stream:

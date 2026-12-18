@@ -349,6 +349,36 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(original.read_bytes(), original_bytes)
         self.assertEqual(listing.curselection(), (0, 1))
 
+    def test_preset_version_replacement_rejects_network_and_device_paths_before_io(self):
+        from desktop.mod_preset_local_variant_ui import checked_local_json
+
+        slash = chr(92)
+        cases = [
+            slash * 2 + slash.join(("nonexistent.invalid", "other-account", "preset.json")),
+            "//nonexistent.invalid/other-account/preset.json",
+            slash * 2 + slash.join(("?", "UNC", "nonexistent.invalid", "other-account", "preset.json")),
+            slash * 2 + slash.join(("?", "C:", "somewhere", "preset.json")),
+        ]
+        with (patch.object(Path, "lstat") as io, patch("desktop.mod_preset_local_variant_ui._local_windows_volume") as drive):
+            for path in cases:
+                for existing in (False, True):
+                    with self.subTest(path=path, existing=existing), self.assertRaises(ValueError):
+                        checked_local_json(path, existing=existing)
+            io.assert_not_called()
+            drive.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires a native Windows path parser")
+    def test_preset_version_replacement_rejects_mapped_network_drive_before_io(self):
+        from desktop.mod_preset_local_variant_ui import checked_local_json
+
+        with (patch.object(Path, "lstat") as io,
+              patch("desktop.mod_preset_local_variant_ui._local_windows_volume", return_value=False) as drive):
+            for existing in (False, True):
+                with self.assertRaises(ValueError):
+                    checked_local_json("X:/network/preset.json", existing=existing)
+            self.assertEqual(drive.call_count, 2)
+            io.assert_not_called()
+
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_saves_a_new_preset_with_an_explicit_local_version_replacement(self):
         import tkinter as tk
