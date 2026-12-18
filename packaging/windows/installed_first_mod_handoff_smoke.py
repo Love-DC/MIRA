@@ -77,6 +77,7 @@ def known_parent():
 def dialog_button(handle, control_id):
     user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
     user.GetDlgItem.restype = W.HWND
+    user.IsWindowEnabled.argtypes = (W.HWND,)
     button = user.GetDlgItem(handle, control_id)
     if not button or not user.IsWindowEnabled(button) or not user.PostMessageW(button, 0x00F5, 0, 0):
         raise RuntimeError("Native confirmation button unavailable")
@@ -211,8 +212,14 @@ def main():
                 clipboard.update()
                 click(library, first_row, "select actual imported line")
                 click(library, copy_offset, "copy exact imported digest")
-                wait_for(lambda: (clipboard.update() is None) and clipboard.clipboard_get() == digest,
-                         "exact digest can be copied from installed library")
+                def exact_clipboard():
+                    clipboard.update()
+                    try:
+                        return clipboard.clipboard_get() == digest
+                    except tk.TclError:
+                        return False
+
+                wait_for(exact_clipboard, "exact digest can be copied from installed library")
             finally:
                 clipboard.destroy()
             if set(vault.iterdir()) != {record} or record.read_bytes() != payload:
