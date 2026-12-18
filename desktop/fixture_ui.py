@@ -67,12 +67,15 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     )
     responses = SimpleQueue()
     controls = {}
-    name = "platform-check.exe" if platform.system() == "Windows" else "platform-check"
+    windows_fixture = platform.system() == "Windows"
+    name = "platform-check.exe" if windows_fixture else "platform-check"
     root = default_store()
+    shown_slot = None
     retry_uninstall = False
     busy = False
 
     def refresh(message="", *, failed_switch=False, lock_busy=False):
+        nonlocal shown_slot
         try:
             view = fixture_status(root)
             active, previous = view["current"], view["previous"]
@@ -83,14 +86,15 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             if not lock_busy:
                 info += "\n" + _next_action(active, previous, bundled=fixture_dir is not None,
                                              online=download is not None, failed_switch=failed_switch)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError):
             active = previous = None
-            info = f"无法读取安装状态：{error}"
+            info = "无法读取测试应用安装状态。"
         status.set(f"{message}\n{info}" if message else info)
+        active_ok = active is not None and active["verified"]
+        previous_ok = previous is not None and previous["verified"]
+        shown_slot = active["slot"] if active_ok else None
         for action, button in controls.items():
-            active_ok = active is not None and active["verified"]
-            previous_ok = previous is not None and previous["verified"]
-            if action == "launch":
+            if action in ("launch", "open-folder"):
                 enabled = active_ok
             elif action == "rollback":
                 enabled = previous_ok
@@ -116,6 +120,9 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
         nonlocal busy
         if busy:
             return
+        expected_slot = shown_slot
+        if action == "open-folder" and expected_slot is None:
+            return
         if action.startswith("download-") and not messagebox.askyesno(
             "从可信源下载并安装测试版",
             f"仅安装 Platform Check 测试版本 {action[-1]}（需匹配签名目录和内置摘要）。不会启动应用。",
@@ -137,8 +144,11 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
 
         def worker():
             try:
-                store = FixtureStore(root)
-                if action == "launch":
+                store = FixtureStore(root, create=False) if action == "open-folder" else FixtureStore(root)
+                if action == "open-folder":
+                    store.open_install_folder(expected_slot)
+                    message = "已请求打开测试应用安装文件夹；没有启动测试应用。"
+                elif action == "launch":
                     message = f"测试应用已退出（状态 {store.launch()}）。"
                 elif action == "rollback":
                     message = f"已回退到测试版本 {store.rollback()}。"
@@ -154,7 +164,8 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             except FixtureBusyError as error:
                 responses.put((f"本次操作未执行：{error}", None, False, True))
             except (OSError, ValueError) as error:
-                message = f"操作未完成：{error}"
+                message = ("无法打开测试应用安装文件夹。请检查当前版本状态。"
+                           if action == "open-folder" else f"操作未完成：{error}")
                 responses.put((message, True if action == "uninstall" else None, is_switch, False))
             else:
                 responses.put((message, False if action == "uninstall" else None, False, False))
@@ -175,6 +186,8 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
         ("launch", "启动已安装版本", "launch_installed"), ("rollback", "回退上个版本", "rollback"),
         ("uninstall", "卸载测试应用", "uninstall"),
     ]
+    if windows_fixture:
+        buttons.append(("open-folder", "打开安装文件夹", "open_fixture_folder"))
     for i, (action, label, widget) in enumerate(buttons):
         button = ttk.Button(frame, text=label, command=lambda v=action: click(v), name=widget)
         button.grid(row=i // 2, column=i % 2, padx=(0, 8), sticky="w")
