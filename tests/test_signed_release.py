@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -121,13 +121,14 @@ class SignedReleaseTests(unittest.TestCase):
         newest, two = self.fixture(sequence=2, windows_candidate=True)
         pin = "a" * 64
 
-        def install(files, approved, approved_sha, sidecar_sequence):
+        def install(files, approved, approved_sha, sidecar_sequence, on_stage=None):
             fetcher = LocalFixture(files)
             updater = self.updater(files, fetcher=fetcher)
             action = install_approved_windows_app(
                 updater, store, platform="windows", arch="x86_64",
                 approved_sequence=approved, approved_sha256=approved_sha,
-                publisher_sha256=pin, entrypoint="test.exe", sidecars={"readme.txt": hashlib.sha256(
+                publisher_sha256=pin, entrypoint="test.exe", on_local_verification=on_stage,
+                sidecars={"readme.txt": hashlib.sha256(
                     f"Independent fixture {sidecar_sequence}; no executable.".encode()).hexdigest()})
             return action, fetcher
 
@@ -140,7 +141,8 @@ class SignedReleaseTests(unittest.TestCase):
             signer.reset_mock()
 
             for seq, pin_digest in ((3, hashlib.sha256(two).hexdigest()), (2, "0" * 64)):
-                action, seen = install(newest, seq, pin_digest, 2)
+                rejected = Mock()
+                action, seen = install(newest, seq, pin_digest, 2, rejected)
                 with self.subTest(sequence=seq, digest=pin_digest[:5]):
                     with self.assertRaisesRegex(ValueError, "独立批准不一致；未下载"):
                         asyncio.run(action)
@@ -151,9 +153,19 @@ class SignedReleaseTests(unittest.TestCase):
                     self.assertEqual(after, before)
                     self.assertEqual(store.state()["current"], previous.record)
                     signer.assert_not_called()
+                    rejected.assert_not_called()
 
-            install_next, seen = install(newest, 2, hashlib.sha256(two).hexdigest(), 2)
+            stage_calls = []
+
+            def stage():
+                self.assertIn("/targets/" + PACKAGE, seen.requests)
+                self.assertEqual(store.state()["current"], previous.record)
+                signer.assert_not_called()
+                stage_calls.append("verified-download")
+
+            install_next, seen = install(newest, 2, hashlib.sha256(two).hexdigest(), 2, stage)
             current = asyncio.run(install_next)
+            self.assertEqual(stage_calls, ["verified-download"])
             self.assertIn("/targets/" + PACKAGE, seen.requests)
             self.assertEqual(current.record, store.verified_state()["current"])
             self.assertEqual((current.directory / "test.exe").read_bytes(), b"test-only bytes; mock native verification")
