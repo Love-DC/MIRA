@@ -219,6 +219,98 @@ class PreviewDetailTkTests(unittest.TestCase):
                 finally:
                     self._close_window(root)
 
+    @unittest.skipUnless(os.name == "nt", "Windows Tk 150 percent layout witness")
+    def test_windows_150_search_notice_cannot_cover_query_or_close(self):
+        from tkinter import Tk, font
+        from unittest.mock import Mock
+
+        def scaled():
+            window = Tk()
+            window.tk.call("tk", "scaling", 2.0)
+            return window
+
+        rows = [{"app_id": f"catalog-{i:02d}", "channel": "preview"} for i in range(30)]
+        prepare = Mock()
+        with patch("tkinter.Tk", side_effect=scaled):
+            root, listing, title, _ = make_window(rows, prepare_private_mod_parent=prepare)
+        try:
+            root.geometry("545x400")
+            root.update()
+            listing.focus_force()
+            root.update()
+            listing.event_generate("<Control-f>")
+            root.update()
+            lookup = listing.master.nametowidget("inline_lookup")
+            query = lookup.nametowidget("app_query")
+            close = lookup.nametowidget("close_lookup")
+            find = lookup.nametowidget("find_next")
+            notice = lookup.nametowidget("lookup_result")
+            eligible = lookup.nametowidget("only_managed_entries")
+
+            def measure(control):
+                x = control.winfo_rootx() - root.winfo_rootx()
+                y = control.winfo_rooty() - root.winfo_rooty()
+                width, height = control.winfo_width(), control.winfo_height()
+                hit = root.winfo_containing(control.winfo_rootx() + width // 2,
+                                            control.winfo_rooty() + height // 2)
+                return x, y, width, height, hit is control
+
+            def hit_click(control):
+                self.assertTrue(measure(control)[4], control.winfo_name())
+                x, y = control.winfo_width() // 2, control.winfo_height() // 2
+                control.event_generate("<Enter>", x=x, y=y)
+                control.event_generate("<ButtonPress-1>", x=x, y=y)
+                root.update()
+                control.event_generate("<ButtonRelease-1>", x=x, y=y)
+                root.update()
+
+            eligible.invoke()
+            query.focus_set()
+            query.insert(0, "catalog-17")
+            query.event_generate("<Return>")
+            root.update()
+            self.assertEqual(notice.cget("text"), "未找到可安装或启动的条目")
+            self.assertEqual(listing.curselection(), (0,))
+            minimum = font.nametofont("TkDefaultFont").measure("catalog-17") + 12
+            bounds = {control.winfo_name(): measure(control)
+                      for control in (query, find, close, notice, eligible)}
+            print(f"MIRA_SEARCH_150 window={(root.winfo_width(), root.winfo_height())} "
+                  f"min_query={minimum} bounds={bounds!r}")
+            for control in (query, find, close, eligible):
+                x, y, width, height, hit = bounds[control.winfo_name()]
+                self.assertTrue(hit, control.winfo_name())
+                needed = minimum if control is query else control.winfo_reqwidth()
+                self.assertGreaterEqual(width, needed, control.winfo_name())
+                self.assertGreaterEqual(x, 0)
+                self.assertGreaterEqual(y, 0)
+                self.assertLessEqual(x + width, root.winfo_width())
+                self.assertLessEqual(y + height, root.winfo_height())
+            x, y, width, height, _ = bounds[notice.winfo_name()]
+            self.assertLessEqual(x + width, root.winfo_width())
+            self.assertLessEqual(y + height, root.winfo_height())
+            self.assertGreaterEqual(y, bounds[query.winfo_name()][1] + bounds[query.winfo_name()][3])
+
+            listing.focus_set()
+            root.update()
+            hit_click(query)
+            self.assertIs(root.focus_get(), query)
+            query.selection_clear()
+            query.icursor("end")
+            query.event_generate("<BackSpace>")
+            query.event_generate("<KeyPress-8>")
+            root.update()
+            self.assertEqual(query.get(), "catalog-18")
+            hit_click(eligible)
+            hit_click(find)
+            self.assertEqual(listing.curselection(), (18,))
+            hit_click(close)
+            self.assertFalse(lookup.winfo_ismapped())
+            self.assertEqual(title.get(), "catalog-18")
+            self.assertEqual(listing.curselection(), (18,))
+            prepare.assert_not_called()
+        finally:
+            self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 
