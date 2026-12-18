@@ -45,7 +45,9 @@ def run(argv):
             raise SystemExit("Missing or invalid bundled Platform Check preview fixtures")
         print("Bundled Platform Check A/B pins verified")
         return
-    options = {"build_revision": build_revision}
+    options = {}
+    if build_revision is not None:
+        options["build_revision"] = build_revision
     if frozen_root is not None:
         from desktop.bundled_creator import _verified as verified_creator, creator_action
         try:
