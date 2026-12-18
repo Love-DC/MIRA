@@ -2200,6 +2200,9 @@ class ComposerTest(unittest.TestCase):
         with patch("tkinter.filedialog.askopenfilename", return_value=str(package)):
             ui.open_button.invoke()
         self.assertNotIn("相对原作", ui.preview.get())
+        self.assertFalse(ui.copy_changes_button.winfo_ismapped())
+        root.clipboard_clear()
+        root.clipboard_append("clipboard sentinel")
 
         def select(control, label):
             control.current(list(control["values"]).index(label))
@@ -2209,9 +2212,18 @@ class ComposerTest(unittest.TestCase):
         select(ui.routes, "grid_astar")
         self.assertIn("相对原作：寻路 GridSearch→原生 A*", ui.preview.get())
         self.assertTrue(ui.preview_label.winfo_ismapped())
+        self.assertTrue(ui.copy_changes_button.winfo_ismapped())
+        self.assertEqual(root.clipboard_get(), "clipboard sentinel")
+        ui.copy_changes_button.invoke()
+        copied = "草稿玩法改动（相对当前打开的作品，尚未保存）：寻路 GridSearch→原生 A*"
+        self.assertEqual(root.clipboard_get(), copied)
+        self.assertIn("没有保存或发送", ui.status.get())
         self.assertIsNone(ui.saved_preview)
         select(ui.routes, "external")
         self.assertNotIn("相对原作", ui.preview.get())
+        self.assertFalse(ui.copy_changes_button.winfo_ismapped())
+        ui.copy_changes_button.invoke()
+        self.assertEqual(root.clipboard_get(), copied)
         self.assertEqual(ui.saved_preview[1]["routes"], "external")
         select(ui.relay_site, "分站值守")
         select(ui.fog, NO_FOG)
@@ -2241,6 +2253,18 @@ class ComposerTest(unittest.TestCase):
                              {**value, "schema": 2, "fog": None, "relay_site": "split_relay"})
         self.assertEqual(package.read_bytes(), before)
         self.assertNotIn("相对原作", ui.preview.get())
+        root.update()
+        self.assertFalse(ui.copy_changes_button.winfo_ismapped())
+        ui.copy_changes_button.invoke()
+        self.assertEqual(root.clipboard_get(), copied)
+
+        recipient_root, recipient = self.make_window(paired_root=bundle)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(mine)):
+            recipient.open_button.invoke()
+        recipient_root.update()
+        self.assertIsNotNone(recipient.import_origin.declared_upstream)
+        self.assertNotIn("相对原作", recipient.preview.get())
+        self.assertFalse(recipient.copy_changes_button.winfo_ismapped())
 
     def test_same_window_switches_save_format_only_after_valid_open_or_new(self):
         from share_assembly import SUFFIX, pack
