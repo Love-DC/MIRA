@@ -254,8 +254,18 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     buttons.grid(row=2, column=1, sticky="w")
     actions = [ttk.Button(buttons, text=t, state="disabled", name=n)
                for n, t in [("install", "安装"), ("launch", "启动")]]
-    for control in actions:
-        control.pack(side="left", padx=(0, 10))
+    compact_lifecycle = (local_windows_test_launch is not None
+                         and open_creator is None and mod_import_root is None)
+
+    def place_lifecycle(control, row, column):
+        if compact_lifecycle:
+            control.grid(row=row, column=column, sticky="ew",
+                         padx=(0, 8) if column == 0 else 0, pady=(4, 0) if row else 0)
+        else:
+            control.pack(side="left", padx=(0, 10) if row == 0 else 0)
+
+    for column, control in enumerate(actions):
+        place_lifecycle(control, 0, column)
     if mod_import_root is not None:
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
@@ -283,9 +293,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         verify_install_button.grid_remove()
         rollback_button = ttk.Button(buttons, text="回退已批准版本", state="disabled",
                                      name="rollback_approved_test")
-        rollback_button.pack(side="left")
+        place_lifecycle(rollback_button, 1, 0)
         uninstall_button = ttk.Button(buttons, text="卸载测试版", state="disabled", name="uninstall_approved_test")
-        uninstall_button.pack(side="left")
+        place_lifecycle(uninstall_button, 1, 1)
     help_open = False
 
     def toggle_preview_help():
