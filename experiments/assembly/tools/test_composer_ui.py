@@ -425,6 +425,33 @@ class ComposerTest(unittest.TestCase):
         self.assertTrue(ui.winfo_viewable())
         return root, ui
 
+    def test_save_and_share_start_beside_the_visible_work_not_the_extracted_recipe(self):
+        from share_assembly import SUFFIX, pack
+
+        _root, ui = self.make_window()
+        with patch("tkinter.filedialog.asksaveasfilename", return_value="") as dialog:
+            ui.save_button.invoke()
+        self.assertEqual(dialog.call_args.kwargs["initialdir"], str(self.parent.parent))
+
+        received_folder = self.parent.parent / "received"
+        received_folder.mkdir()
+        package = pack(self.parent, received_folder / ("friend" + SUFFIX))
+        before = package.read_bytes()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(package)):
+            ui.open_button.invoke()
+        self.assertNotEqual(ui.parent_path.parent, received_folder)
+        for button in (ui.save_button, ui.share_button):
+            with patch("tkinter.filedialog.asksaveasfilename", return_value="") as dialog:
+                button.invoke()
+            self.assertEqual(dialog.call_args.kwargs["initialdir"], str(received_folder))
+        self.assertEqual(package.read_bytes(), before)
+        self.assertEqual(list(received_folder.iterdir()), [package])
+
+        ui.new_button.invoke()
+        with patch("tkinter.filedialog.asksaveasfilename", return_value="") as dialog:
+            ui.save_button.invoke()
+        self.assertIsNone(dialog.call_args.kwargs["initialdir"])
+
     def test_window_close_protects_unsaved_draft_without_writing_files(self):
         from unittest.mock import patch
 
