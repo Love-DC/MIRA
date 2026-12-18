@@ -1,0 +1,27 @@
+name: Windows Platform Check preview entry evidence
+on:
+  push:
+    branches: [evidence/windows-platform-check-entry-958dc89]
+permissions:
+  contents: read
+jobs:
+  windows-preview-entry:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 958dc895e27b9b27cf550f574912844853abe77a
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - run: python -m pip install -r requirements-release.txt
+      - name: Exercise the visible Windows Platform Check entry
+        env:
+          MIRA_TEST_TK: '1'
+        shell: pwsh
+        run: |
+          $checked = git rev-parse HEAD
+          if ($checked -cne '958dc895e27b9b27cf550f574912844853abe77a') { throw 'Unexpected checkout' }
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k ready_windows_preview_clicks_exact_fixture -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
