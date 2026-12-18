@@ -261,6 +261,24 @@ def show_library(root, parent):
         remove_button = ttk.Button(body, text="移除本地记录…", name="remove_local_record",
                                    command=remove_selected_record, state="disabled")
         remove_button.grid(row=7, columnspan=2, sticky="w", pady=(6, 0))
+
+    def locate_exact_record():
+        from desktop.mod_reference_ui import choose_exact_visible_index, exact_visible_index
+
+        index = choose_exact_visible_index(window, lambda text: exact_visible_index(
+            Path(parent) / LIBRARY_NAME, records, listing.curselection(), text,
+        ))
+        if index is None:
+            return
+        listing.selection_set(index)
+        listing.activate(index)
+        listing.see(index)
+        listing.focus_set()
+        refresh_selection()
+        status.configure(text="已定位并选中精确记录。没有导入、启用或导出任何 MOD。")
+
+    ttk.Button(body, text="按版本标识定位…", name="locate_exact_record",
+               command=locate_exact_record).grid(row=7, columnspan=2, sticky="e", pady=(6, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
