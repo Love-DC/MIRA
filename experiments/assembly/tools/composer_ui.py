@@ -689,9 +689,11 @@ class Composer(ttk.Frame):
             self._remember_saved(path, self.parent_value, names)
             self.import_origin, self.active_package = receipt, package
             if receipt:
+                # The source belongs to the opened work, not to the latest action message.
+                self.parent_label.set(title + "\n" + self._receipt_hint())
                 self.save_button.configure(text="另存作品包…")
                 title = "共享作品已打开，可直接试玩。" if self.preview_configured else "共享作品已打开。"
-                self.status.set(title + "改动请另存，原包不变。\n" + self._receipt_hint())
+                self.status.set(title + "改动请另存，原包不变。")
             elif self.preview_configured:
                 self.status.set("姓名附件无效，试玩将忽略它；原件未改。"
                                 if invalid_names else "原件已打开，可直接试玩。想改就另存自己的副本。")
@@ -1036,7 +1038,7 @@ class Composer(ttk.Frame):
             return
         self._forget_mod_trial()
         if self._open_package(destination):
-            self.status.set(f"你的作品包已另存：{destination.name}。未启动试玩。\n" + self._receipt_hint())
+            self.status.set(f"你的作品包已另存：{destination.name}。未启动试玩。")
         else:
             self.status.set(f"作品包已另存：{destination.name}。请重新打开它。")
 
