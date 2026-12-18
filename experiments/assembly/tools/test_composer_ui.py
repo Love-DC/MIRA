@@ -1416,6 +1416,41 @@ class ComposerTest(unittest.TestCase):
         self.assertFalse(self.child.exists())
         self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
 
+    def test_creator_explains_an_exact_but_incompatible_two_selection_preset(self):
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+
+        library = self.parent.parent / "locally exact mods"
+        library.mkdir(mode=0o700)
+        pins = {}
+        for identifier, selection in (("example.external", {"routes": "external"}),
+                                      ("example.nofog", {"fog": None})):
+            package = self.parent.with_name(identifier + ".zip")
+            export_assembly_mod(package, identifier, 1, selection)
+            pin = import_assembly_mod(package, library)
+            pins[pin.mod_id] = {"version": pin.version, "sha256": pin.sha256, "enabled": True}
+        preset = self.parent.with_name("两套组装选项.json")
+        preset.write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+        preset_bytes = preset.read_bytes()
+        library_bytes = {file: file.read_bytes() for file in library.iterdir()}
+        root, ui = self.make_window(godot=self.engine, mod_library=library)
+        root.update()
+        before = ui._draft_selection()
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(preset)),
+              patch("tkinter.messagebox.askokcancel") as confirm,
+              patch("tkinter.messagebox.askyesno") as offer_missing,
+              patch("composer_ui.subprocess.Popen") as player):
+            ui.preset_trial_button.invoke()
+            self.assertIn("本地 MOD 已齐", ui.status.get())
+            self.assertIn("另导出一份只选一套组装选项", ui.status.get())
+            self.assertNotIn("先导入", ui.status.get())
+            self.assertEqual(ui._draft_selection(), before)
+            confirm.assert_not_called()
+            offer_missing.assert_not_called()
+            player.assert_not_called()
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertEqual(preset.read_bytes(), preset_bytes)
+        self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
+
     def test_missing_preset_pin_can_copy_exact_reference_without_changing_draft(self):
         root, ui = self.make_window(mod_library=self.parent.parent)
         before = ui._draft_selection()
