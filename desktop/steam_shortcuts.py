@@ -137,8 +137,11 @@ def _show_panel(root, path):
     app.grid(row=2, column=1, sticky="ew")
     listing = tk.Listbox(panel, width=38, height=6, name="steam_games", exportselection=False)
     listing.grid(row=3, column=0, columnspan=3, sticky="nsew", pady=8)
+    ttk.Label(panel, text="所选快捷方式的名称").grid(row=4, column=0, sticky="w")
+    rename = ttk.Entry(panel, name="rename_steam_title", state="disabled")
+    rename.grid(row=4, column=1, sticky="ew")
     status = ttk.Label(panel, name="steam_status", wraplength=390)
-    status.grid(row=5, column=0, columnspan=3, sticky="w")
+    status.grid(row=6, column=0, columnspan=3, sticky="w")
     row_ids = []
 
     def selected():
@@ -146,15 +149,27 @@ def _show_panel(root, path):
         return row_ids[pick[0]] if pick else None
 
     def refresh_buttons(_event=None):
-        state = "normal" if selected() is not None else "disabled"
+        app_id = selected()
+        state = "normal" if app_id is not None else "disabled"
         launch.configure(state=state)
         remove.configure(state=state)
+        rename_button.configure(state=state)
+        rename.configure(state="normal")
+        rename.delete(0, "end")
+        if app_id is not None:
+            rename.insert(0, entries[app_id])
+        rename.configure(state=state)
 
-    def refresh_rows():
+    def refresh_rows(keep_selected=None):
         row_ids[:] = sorted(entries, key=lambda app_id: (entries[app_id].casefold(), int(app_id)))
         listing.delete(0, "end")
         for app_id in row_ids:
             listing.insert("end", f"{entries[app_id]} · {app_id}")
+        if keep_selected in row_ids:
+            index = row_ids.index(keep_selected)
+            listing.selection_set(index)
+            listing.activate(index)
+            listing.see(index)
         refresh_buttons()
 
     def add():
@@ -176,6 +191,33 @@ def _show_panel(root, path):
         app.delete(0, "end")
         refresh_rows()
         status.configure(text="已添加快捷方式，未打开 Steam。")
+
+    def rename_selected():
+        nonlocal entries
+        app_id = selected()
+        if app_id is None:
+            return
+        try:
+            name = _title(rename.get())
+        except ValueError as error:
+            status.configure(text=str(error))
+            return
+        try:
+            latest = _load(path)
+            if latest.get(app_id) != entries[app_id]:
+                status.configure(text="此快捷方式已在别处修改，请重新打开列表。")
+                return
+            if latest[app_id] == name:
+                status.configure(text="名称未改变。")
+                return
+            latest[app_id] = name
+            _save(path, latest)
+            entries = latest
+        except (OSError, ValueError, RecursionError):
+            status.configure(text="无法保存新名称，未更改快捷方式。")
+            return
+        refresh_rows(keep_selected=app_id)
+        status.configure(text="已更改显示名称，Steam AppID 不变。")
 
     def open_selected():
         app_id = selected()
@@ -207,10 +249,12 @@ def _show_panel(root, path):
         status.configure(text="已移除快捷方式，未卸载游戏或修改存档。")
 
     ttk.Button(panel, name="add_steam_game", text="添加快捷方式", command=add).grid(row=2, column=2, padx=(6, 0))
+    rename_button = ttk.Button(panel, name="rename_steam_game", text="保存名称", command=rename_selected)
+    rename_button.grid(row=4, column=2, sticky="e", padx=(6, 0))
     launch = ttk.Button(panel, name="open_steam_game", text="通过 Steam 打开", command=open_selected)
-    launch.grid(row=4, column=0, sticky="w")
+    launch.grid(row=5, column=0, sticky="w", pady=(8, 0))
     remove = ttk.Button(panel, name="remove_steam_game", text="移除快捷方式", command=remove_selected)
-    remove.grid(row=4, column=2, sticky="e")
+    remove.grid(row=5, column=2, sticky="e", pady=(8, 0))
     listing.bind("<<ListboxSelect>>", refresh_buttons)
     refresh_rows()
     return window
