@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 83d11165d28c5e49920d8bfad96bdb9b2055a71f
+          ref: d61938a5929c8b99e14600aa43a2dd3f32c4faf2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with: {python-version: '3.12', architecture: x64}
@@ -23,7 +23,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $checked = git rev-parse HEAD
-          if ($checked -cne '83d11165d28c5e49920d8bfad96bdb9b2055a71f') { throw 'Unexpected checkout' }
+          if ($checked -cne 'd61938a5929c8b99e14600aa43a2dd3f32c4faf2') { throw 'Unexpected checkout' }
           $env:MIRA_PINNED_FIXTURES = Join-Path $env:RUNNER_TEMP 'mira-shortcut-fixtures'
           python fixtures/windows-app/build.py --target windows --output $env:MIRA_PINNED_FIXTURES
           if ($LASTEXITCODE -ne 0) { throw 'Windows fixtures did not build' }
