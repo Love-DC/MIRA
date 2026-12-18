@@ -47,6 +47,9 @@ def download_fixture_into_store(store, slot, *, feed, root, cache):
     from tuf.api.exceptions import DownloadError, RepositoryError
     from platform_core.fixture_download import stage_fixture
 
+    # Recheck the small activation record before opening a source. A window
+    # may have displayed a valid record before another instance changed it.
+    store.state()
     try:
         with TemporaryDirectory(prefix="mira-fixture-download-") as work:
             with trusted_updater(feed, root, cache) as updater:
@@ -776,9 +779,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
         def has_lifecycle_entry(index):
             if index == fixture_index and fixture_panel is not None:
-                if test_panel and not bundled_unavailable:
-                    return True
-                return fixture_panel.nametowidget("launch_installed").instate(["!disabled"])
+                names = ("install_a", "install_b", "download_a", "download_b", "launch_installed")
+                return any(fixture_panel.children[name].instate(["!disabled"])
+                           for name in names if name in fixture_panel.children)
             host = local_windows_test_launch
             return host is not None and (host.available(rows[index])
                                         or host.install_candidate(rows[index]) is not None)
