@@ -165,6 +165,60 @@ class PreviewDetailTkTests(unittest.TestCase):
                         for root, *_ in observed:
                             self._close_window(root)
 
+    @unittest.skipUnless(os.name == "nt", "Windows keyboard guidance routing")
+    def test_windows_escape_returns_from_search_or_help_after_focus_moved(self):
+        rows = [{"app_id": f"catalog-{i}", "channel": "preview"} for i in range(10)]
+        for mode in ("search", "help"):
+            with self.subTest(mode=mode):
+                root, listing, title, _ = make_window(rows)
+                try:
+                    root.update()
+                    shell = listing.master
+                    lookup = shell.nametowidget("inline_lookup")
+                    query = lookup.nametowidget("app_query")
+                    body = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                    help_button = shell.nametowidget("preview_help")
+
+                    listing.focus_force()
+                    root.update()
+                    listing.event_generate("<Control-f>")
+                    root.update()
+                    self.assertTrue(lookup.winfo_viewable())
+                    self.assertIs(root.focus_get(), query)
+                    if mode == "search":
+                        _, y, _, height = listing.bbox(1)
+                        listing.event_generate("<ButtonPress-1>", x=10, y=y + height // 2)
+                        listing.event_generate("<ButtonRelease-1>", x=10, y=y + height // 2)
+                        root.update()
+                        self.assertEqual(listing.curselection(), (1,))
+                        self.assertIs(root.focus_get(), listing)
+                        listing.event_generate("<Escape>")
+                        root.update()
+                        print(f"MIRA_RETURN mode=search visible={bool(lookup.winfo_viewable())} "
+                              f"target={title.get()!r} focus={root.focus_get()}")
+                        self.assertFalse(lookup.winfo_ismapped())
+                        self.assertEqual(title.get(), "catalog-1")
+                    else:
+                        query.event_generate("<F1>")
+                        root.update()
+                        self.assertEqual(title.get(), "预览说明")
+                        self.assertIs(root.focus_get(), body)
+                        lookup_over_help = bool(lookup.winfo_viewable())
+                        help_button.focus_set()
+                        root.update()
+                        self.assertIs(root.focus_get(), help_button)
+                        help_button.event_generate("<Escape>")
+                        root.update()
+                        print(f"MIRA_RETURN mode=help lookup_over_help={lookup_over_help} "
+                              f"target={title.get()!r} focus={root.focus_get()}")
+                        self.assertFalse(lookup_over_help)
+                        self.assertEqual(title.get(), "catalog-0")
+                        self.assertEqual(listing.curselection(), (0,))
+                    self.assertIs(root.focus_get(), listing)
+                    self.assertIn("ID：catalog-", body.get("1.0", "end"))
+                finally:
+                    self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 

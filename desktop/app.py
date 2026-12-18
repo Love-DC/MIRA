@@ -303,12 +303,15 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         uninstall_button = ttk.Button(buttons, text="卸载测试版", state="disabled", name="uninstall_approved_test")
         place_lifecycle(uninstall_button, 1, 1)
     help_open = False
+    lookup = None
 
     def toggle_preview_help():
         nonlocal help_open
         if help_open:
             refresh()
             return
+        if lookup is not None and lookup.winfo_manager() == "grid":
+            close_lookup()
         help_open = True
         help_button.configure(text="返回")
         if storage_button is not None:
@@ -838,9 +841,15 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             body.focus_set()
         return "break"
 
-    def keyboard_return_to_library(_event):
+    def keyboard_return_to_library(event):
+        if event.widget.winfo_toplevel() is not root or root.grab_current() is not None:
+            return None
         if help_open:
             refresh()
+        elif lookup is not None and lookup.winfo_manager() == "grid":
+            return close_lookup()
+        elif event.widget is not body:
+            return None
         listing.focus_set()
         return "break"
 
@@ -875,7 +884,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             listing.bind(f"<{key}>", keyboard_navigate_library)
         listing.bind("<Return>", keyboard_show_selected_detail)
         listing.bind("<KP_Enter>", keyboard_show_selected_detail)
+        # Handle list Escape before Tk's ordinary selection-cancel binding.
+        # The handler opts out when no temporary page is open.
+        listing.bind("<Escape>", keyboard_return_to_library)
         body.bind("<Escape>", keyboard_return_to_library)
+        root.bind("<Escape>", keyboard_return_to_library)
     if rows and not listing.curselection():
         # Initial selection only; catalogue ordering and later selections stay intact.
         show_fixture = (prefer_bundled_preview_fixture and windows_library and open_creator is None
