@@ -220,6 +220,7 @@ def show_library(root, parent):
 
 
 def choose_preset_preview(root, parent):
+    import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
     selected = filedialog.askopenfilename(parent=root, title="打开 MOD 预设（只读）",
@@ -251,7 +252,23 @@ def choose_preset_preview(root, parent):
     window, panel = _read_only_preview(root, "MOD 预设（只读预览）", "preset_preview", heading, rows)
     actions = ttk.Frame(panel, name="actions")
     actions.grid(row=2, columnspan=2, sticky="ew")
-    if not missing and review["plan"]["ordered"]:
+    if missing:
+        copy_status = ttk.Label(panel, name="copy_missing_status", text="", wraplength=460)
+        copy_status.grid(row=3, columnspan=2, sticky="w")
+        references = "\n\n".join(rows)
+
+        def copy_missing_references():
+            try:
+                window.clipboard_clear()
+                window.clipboard_append(references)
+            except tk.TclError:
+                copy_status.configure(text="未能复制缺失 MOD 的精确引用。")
+            else:
+                copy_status.configure(text=f"已复制 {len(missing)} 个缺失 MOD 的精确引用。未导入任何文件。")
+
+        ttk.Button(actions, name="copy_missing", text="复制缺失 MOD 清单",
+                   command=copy_missing_references).pack(side="left")
+    elif review["plan"]["ordered"]:
         ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
                    command=lambda: choose_handoff(window, library, selected)).pack(side="left")
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
