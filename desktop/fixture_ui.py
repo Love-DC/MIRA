@@ -5,7 +5,7 @@ import platform
 from queue import Empty, SimpleQueue
 from threading import Thread
 
-from platform_core.fixture_install import FixtureBusyError, FixtureStore
+from platform_core.fixture_install import FixtureBusyError, FixtureSelectionChanged, FixtureStore
 from platform_core.fixture_status import fixture_status, fixture_version
 
 
@@ -123,7 +123,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
         if busy:
             return
         expected_slot = shown_slot
-        if action == "open-folder" and expected_slot is None:
+        if action in ("launch", "open-folder") and expected_slot is None:
             return
         expected_rollback = shown_rollback
         if action == "rollback":
@@ -166,7 +166,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                     store.open_install_folder(expected_slot)
                     message = "已请求打开测试应用安装文件夹；没有启动测试应用。"
                 elif action == "launch":
-                    message = f"测试应用已退出（状态 {store.launch()}）。"
+                    message = f"测试应用已退出（状态 {store.launch(expected_slot=expected_slot)}）。"
                 elif action == "rollback":
                     message = f"已回退到测试版本 {store.rollback(expected_state=expected_rollback)}。"
                 elif action == "uninstall":
@@ -178,6 +178,8 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                 else:
                     store.install(action, fixture_dir / action / name)
                     message = f"已安装测试版本 {action}。"
+            except FixtureSelectionChanged:
+                responses.put(("未启动：当前测试版本已改变。请核对下方版本后再次点击启动。", None, False, False))
             except FixtureBusyError as error:
                 responses.put((f"本次操作未执行：{error}", None, False, True))
             except (OSError, ValueError) as error:
