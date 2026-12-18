@@ -24,6 +24,19 @@ class DependencyNotSelected(Invalid):
         super().__init__(f"{module_id}: enable dependency {dependency_id} at version {version}")
 
 
+class DependencyVersionMismatch(Invalid):
+    """The dependency is selected, but not at the exact required version."""
+
+    def __init__(self, module_id, dependency_id, required_version, selected_version):
+        self.module_id = module_id
+        self.dependency_id = dependency_id
+        self.required_version = required_version
+        self.selected_version = selected_version
+        super().__init__(
+            f"{module_id}: {dependency_id} must be version {required_version} (selected {selected_version})"
+        )
+
+
 def need(ok, label):
     if not ok:
         raise Invalid(label)
@@ -103,7 +116,9 @@ def plan(root):
         for other, exact in sorted(spec["requires"].items()):
             if other not in enabled:
                 raise DependencyNotSelected(name, other, exact)
-            need(modules[other]["version"] == exact, f"{name}: {other} must be version {exact}")
+            actual = modules[other]["version"]
+            if actual != exact:
+                raise DependencyVersionMismatch(name, other, exact, actual)
         edges[name] = set(spec["requires"])
     ordered = []
     while edges:

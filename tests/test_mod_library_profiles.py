@@ -5,6 +5,9 @@ import sys
 import tempfile
 import unittest
 
+from mods.library_profiles import plan_library_selection
+from mods.profile import DependencyNotSelected, DependencyVersionMismatch
+
 
 class ModLibraryProfilesTests(unittest.TestCase):
     def run_cli(self, *args, ok=True):
@@ -45,7 +48,21 @@ class ModLibraryProfilesTests(unittest.TestCase):
             self.assertEqual([item["version"] for item in b["ordered"]], [2])
             self.assertEqual(b["disabled"], ["studio.loom"])
             self.assertEqual(json.loads(self.run_cli("mods.library_profiles", library, first)), a)
-            self.assertFalse(plan(second, {"studio.flax": flax2, "studio.loom": loom}, ok=False))
+            wrong = {"schema": 1, "pins": {"studio.flax": flax2, "studio.loom": loom}}
+            with self.assertRaises(DependencyVersionMismatch) as issue:
+                plan_library_selection(library, wrong)
+            error = issue.exception
+            self.assertEqual((error.module_id, error.dependency_id, error.required_version, error.selected_version),
+                             ("studio.loom", "studio.flax", 1, 2))
+            self.assertNotIn(str(library), str(error))
+            with self.assertRaises(DependencyNotSelected):
+                plan_library_selection(library, {"schema": 1, "pins": {"studio.loom": loom}})
+            second.write_text(json.dumps(wrong))
+            result = subprocess.run([sys.executable, "-m", "mods.library_profiles", str(library), str(second)],
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("studio.loom: studio.flax must be version 1 (selected 2)", result.stderr)
             self.assertFalse(plan(second, {"studio.flax": dict(flax2, version=3)}, ok=False))
             self.assertEqual(before, {p.name: p.read_bytes() for p in library.iterdir()})
             target = library / (flax1["sha256"] + ".json")
