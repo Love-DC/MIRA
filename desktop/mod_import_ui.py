@@ -97,6 +97,7 @@ def show_library(root, parent):
     status.grid(row=4, columnspan=2, sticky="w")
     actions = ttk.Frame(body, name="actions")
     actions.grid(row=5, columnspan=2, sticky="ew", pady=(6, 0))
+    remove_button = None
 
     def selected_digest():
         selected = listing.curselection()
@@ -106,6 +107,8 @@ def show_library(root, parent):
         digest = selected_digest()
         digest_detail.configure(text=f"清单 SHA-256：{digest}" if digest else "")
         copy_button.configure(state="normal" if digest else "disabled")
+        if remove_button is not None:
+            remove_button.configure(state="normal" if digest else "disabled")
         chosen_state = "normal" if listing.curselection() else "disabled"
         check_button.configure(state=chosen_state)
         export_button.configure(state=chosen_state)
@@ -227,6 +230,20 @@ def show_library(root, parent):
                )).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
     ttk.Button(body, text="导入单个 MOD ZIP…", name="import_single_zip",
                command=import_one_zip).grid(row=6, columnspan=2, sticky="e", pady=(8, 0))
+    if os.name == "nt":
+        def remove_selected_record():
+            from desktop.mod_library_manage_ui import confirm_remove_local_record
+
+            selected = listing.curselection()
+            if len(selected) != 1:
+                return
+            if confirm_remove_local_record(window, Path(parent) / LIBRARY_NAME, records[selected[0]]):
+                refresh_library(keep_selection=True)
+                status.configure(text="已移除一条本地记录。预设、原始 ZIP 和游戏存档未修改。")
+
+        remove_button = ttk.Button(body, text="移除本地记录…", name="remove_local_record",
+                                   command=remove_selected_record, state="disabled")
+        remove_button.grid(row=7, columnspan=2, sticky="w", pady=(6, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
