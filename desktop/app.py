@@ -47,6 +47,9 @@ def download_fixture_into_store(store, slot, *, feed, root, cache):
     from tuf.api.exceptions import DownloadError, RepositoryError
     from platform_core.fixture_download import stage_fixture
 
+    # Recheck the small activation record before opening a source. A window
+    # may have displayed a valid record before another instance changed it.
+    store.state()
     try:
         with TemporaryDirectory(prefix="mira-fixture-download-") as work:
             with trusted_updater(feed, root, cache) as updater:
