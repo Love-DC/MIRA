@@ -147,9 +147,7 @@ def copy_work(package, destination, *, fingerprint):
     return destination
 
 
-def open_work(package, destination):
-    """Read one package and bind its fingerprint to the exact validated bytes."""
-    raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
+def _decode_work(raw):
     members = {}
     with ZipFile(io.BytesIO(raw)) as archive:
         entries = archive.infolist()
@@ -167,13 +165,43 @@ def open_work(package, destination):
                 raise ValueError("Assembly package size mismatch")
     if RECIPE not in members or raw != _archive(members):
         raise ValueError("not a canonical Assembly work package")
-    _validate(members)
+    recipe, _ = _validate(members)
     declared_upstream = None
     if LINEAGE in members:
         record = _json(members.pop(LINEAGE))
         if not isinstance(record, dict) or set(record) != {"upstream_sha256"}:
             raise ValueError("lineage must contain only upstream_sha256")
         declared_upstream = _fingerprint(record["upstream_sha256"])
+    return members, recipe, declared_upstream
+
+
+class WorkFingerprintMismatch(ValueError):
+    """The selected local archive is not the declared upstream bytes."""
+
+
+def read_matching_work(package, *, fingerprint):
+    """Validate an exact local work archive in memory without extracting it."""
+    package = _package_path(package)
+    if not package.is_absolute() or package.as_posix().startswith("//"):
+        raise ValueError("请选择本地磁盘上的作品包")
+    if os.name == "nt":
+        from ctypes import windll
+
+        if windll.kernel32.GetDriveTypeW(str(package.anchor)) not in (2, 3, 5, 6):
+            raise ValueError("请选择本地磁盘上的作品包")
+    if package.resolve(strict=True) != package:
+        raise ValueError("请选择非链接的本地作品包")
+    raw = _read_regular(package, PACKAGE_LIMIT)
+    if sha256(raw).hexdigest() != _fingerprint(fingerprint):
+        raise WorkFingerprintMismatch("所选文件与声明的上游指纹不一致")
+    _, recipe, _ = _decode_work(raw)
+    return recipe
+
+
+def open_work(package, destination):
+    """Read one package and bind its fingerprint to the exact validated bytes."""
+    raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
+    members, _, declared_upstream = _decode_work(raw)
     destination = Path(destination)
     destination.mkdir()
     try:
