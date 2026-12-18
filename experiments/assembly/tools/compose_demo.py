@@ -27,6 +27,14 @@ class ComponentUnavailable(ValueError):
         self.slot = slot
 
 
+class ComponentIncompatible(ValueError):
+    """A known provider cannot fulfill this composition slot's contract."""
+
+    def __init__(self, slot, description):
+        super().__init__(description)
+        self.slot = slot
+
+
 def _read_with_schemas(path, allowed):
     value = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] not in allowed:
@@ -90,8 +98,8 @@ def _check(root, providers, composition):
             raise ComponentUnavailable(slot, f"{slot}: unknown provider {provider_id!r}; {suggestion}")
         info = providers[provider_id]
         if (info["capability"], info["contract"]) != (capability, CONTRACT):
-            raise ValueError(
-                f"{slot}: {provider_id!r} declares {info['capability']} contract {info['contract']}; "
+            raise ComponentIncompatible(
+                slot, f"{slot}: {provider_id!r} declares {info['capability']} contract {info['contract']}; "
                 f"expected {capability} contract {CONTRACT}; {suggestion}"
             )
         if not _available(root, info):

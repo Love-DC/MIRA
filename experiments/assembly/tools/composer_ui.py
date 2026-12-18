@@ -1,6 +1,7 @@
 """Offline Assembly Field composer with an opt-in local preview engine."""
 
 import argparse
+import json
 from contextlib import redirect_stderr, redirect_stdout
 from importlib import import_module
 from io import StringIO
@@ -82,12 +83,19 @@ def dependency_hint(error):
 
 
 def open_problem(label, error):
-    if isinstance(error, compose.ComponentUnavailable):
+    if isinstance(error, (compose.ComponentUnavailable, compose.ComponentIncompatible)):
         component = {"terrain": "地图", "orders": "单位指挥", "routes": "寻路",
                      "fog": "战争迷雾", "snapshot": "存档"}[error.slot]
+        if isinstance(error, compose.ComponentIncompatible):
+            return (f"未打开{label}：所选组件不能作为{component}使用。"
+                    "请作者为这个位置选择匹配的组件，再重新导出。"
+                    f"当前草稿未改动。\n技术详情：{error}")
         return (f"未打开{label}：当前创作者版本无法使用所需的{component}组件。"
                 "请从可信来源获取与作者相同的完整创作者版本，或请作者用内置组件另存一份。"
                 f"当前草稿未改动。\n技术详情：{error}")
+    if isinstance(error, (json.JSONDecodeError, UnicodeError, RecursionError)):
+        return (f"未打开{label}：组合数据格式无效。"
+                "这不是可用的组合 JSON；请作者从创作器重新导出。当前草稿未改动。")
     return f"未打开{label}：{error}"
 
 
@@ -696,7 +704,7 @@ class Composer(ttk.Frame):
     def _load(self, path, *, opened=False, package=None, receipt=None, confirm_replace=False):
         try:
             selection = inspect(path)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             self.status.set(open_problem("组合", exc))
             return False
         names, invalid_names = load_display_names(path)
@@ -1394,8 +1402,10 @@ class Composer(ttk.Frame):
                 raise ValueError("姓名附件已变化，请重新打开或另存后再试玩。")
             args = preview_args(self.godot, *self.saved_preview, paired_root=self.paired_root)
             self._start_preview(args, self.saved_preview[0])
-        except (OSError, ValueError) as exc:
-            self.status.set(f"未启动试玩：{exc}")
+        except (OSError, ValueError, RecursionError) as exc:
+            self.status.set(open_problem("试玩组合", exc) if isinstance(
+                exc, (json.JSONDecodeError, UnicodeError, RecursionError, compose.ComponentIncompatible,
+                      compose.ComponentUnavailable)) else f"未启动试玩：{exc}")
         else:
             pending = "已请求启动组装实验。"
             self.status.set(pending)
