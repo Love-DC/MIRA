@@ -1,0 +1,25 @@
+name: Exact Windows standard toolbar hit areas
+on:
+  push:
+    branches: ['evidence/windows-standard-footer-overlap-baseline-410ef0f']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 461edbd908ab163e152686c4802a0e6067940a96
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify actual standard UI hit areas and actions
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '461edbd908ab163e152686c4802a0e6067940a96') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k standard_windows_footer_has_independent -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
