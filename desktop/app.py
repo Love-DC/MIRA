@@ -179,7 +179,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     install_shown = None
     uninstall_shown = None
     pending_operation = None
-    operation_notice = None
+    operation_notices = {}
     operation_responses = SimpleQueue() if local_windows_test_launch is not None else None
     if local_windows_test_launch is not None:
         rollback_button = ttk.Button(buttons, text="回退已批准版本", state="disabled",
@@ -228,26 +228,26 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         add_steam_shortcuts_button(shell, root).grid(row=5, column=0, sticky="w", pady=(6, 0))
 
     def poll_test_operation():
-        nonlocal pending_operation, operation_notice, local_windows_test_launch
+        nonlocal pending_operation, local_windows_test_launch
         try:
             target, updated, notice = operation_responses.get_nowait()
         except Empty:
             root.after(100, poll_test_operation)
             return
         pending_operation = None
-        operation_notice = (target, notice)
+        operation_notices[target] = notice
         if updated is not None:
             local_windows_test_launch = updated
         refresh(preserve_help=True)
 
     def do_test_operation(row, operation, *, progress, failed):
-        nonlocal pending_operation, operation_notice
+        nonlocal pending_operation
         from zipfile import BadZipFile
         from tuf.api.exceptions import DownloadError, RepositoryError
 
         target = row["app_id"], row["channel"]
         pending_operation = (target, progress)
-        operation_notice = None
+        operation_notices.pop(target, None)
 
         def worker():
             try:
@@ -262,7 +262,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             Thread(target=worker, daemon=True).start()
         except RuntimeError:
             pending_operation = None
-            operation_notice = (target, "未能开始此次测试操作。")
+            operation_notices[target] = "未能开始此次测试操作。"
             refresh()
             return
         root.after(100, poll_test_operation)
@@ -391,8 +391,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                     hint = pending_operation[1] + "你可以继续浏览其他条目。"
                 elif globally_busy:
                     hint += "\n另一个版本操作正在进行，完成后可继续。"
-                if operation_notice is not None and operation_notice[0] == identity:
-                    hint = f"{operation_notice[1]}\n{hint}"
+                if identity in operation_notices:
+                    hint = f"{operation_notices[identity]}\n{hint}"
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
         else:
             title.set("空应用库")

@@ -536,6 +536,84 @@ class LocalWindowsLaunchTest(TestCase):
             self.assertFalse(actions[1].instate(["disabled"]))
             start.assert_not_called()
 
+    def test_existing_window_button_retains_failed_install_until_explicit_retry(self):
+        import tkinter as tk
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        host = replace(config, sequence=1, install_sequence=2, open_updater=nullcontext)
+        other = {"app_id": "independent-test-fixture", "channel": "preview"}
+        original_candidate = LocalWindowsTestLaunch.install_candidate
+        attempts = []
+
+        def candidate(current, row):
+            if row == other:
+                return SimpleNamespace(sequence=4)
+            return original_candidate(current, row)
+
+        async def simulated_install(current, row, offer):
+            attempts.append((row["app_id"], offer.sequence))
+            if row == other:
+                return current
+            if attempts.count((self.row["app_id"], 2)) == 1:
+                raise OSError("disposable install failure")
+            self.set_active(records[2])
+            return replace(current, sequence=2)
+
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(LocalWindowsTestLaunch, "install_candidate", new=candidate),
+              patch.object(LocalWindowsTestLaunch, "install", new=simulated_install),
+              patch.object(installer.subprocess, "Popen") as launch):
+            root, listing, _, actions = make_window([self.row, other], local_windows_test_launch=host)
+            try:
+                body = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+
+                def select(i):
+                    listing.selection_clear(0, "end")
+                    listing.selection_set(i)
+                    listing.event_generate("<<ListboxSelect>>")
+                    root.update()
+
+                def wait_for_text(expected):
+                    deadline = monotonic() + 3
+                    while monotonic() < deadline:
+                        root.update()
+                        if expected in body.get("1.0", "end"):
+                            return
+                        sleep(0.01)
+                    self.fail(f"version status not shown: {expected}")
+
+                actions[0].invoke()
+                wait_for_text("此次安装未确认完成")
+                self.assertEqual(self.store.state()["current"], records[1])
+                self.assertTrue(actions[0].instate(["!disabled"]))
+                select(1)
+                self.assertNotIn("此次安装未确认完成", body.get("1.0", "end"))
+                actions[0].invoke()
+                wait_for_text("已安装批准版本，未启动")
+                select(0)
+                self.assertIn("此次安装未确认完成", body.get("1.0", "end"))
+                self.assertTrue(actions[0].instate(["!disabled"]))
+                self.assertEqual(len(attempts), 2)
+                actions[0].invoke()
+                wait_for_text("已安装批准版本，未启动")
+                self.assertNotIn("此次安装未确认完成", body.get("1.0", "end"))
+                self.assertEqual(attempts, [(self.row["app_id"], 2), (other["app_id"], 4), (self.row["app_id"], 2)])
+                self.assertEqual(self.store.state()["current"], records[2])
+                launch.assert_not_called()
+            finally:
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
     def test_existing_window_button_hosts_install_without_blocking_other_rows(self):
         import tkinter as tk
         gc.collect()
