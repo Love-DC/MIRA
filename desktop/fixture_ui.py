@@ -70,7 +70,7 @@ def default_store() -> Path:
     return home / "MIRA" / "platform-check"
 
 
-def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
+def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None, on_busy_changed=None):
     from tkinter import StringVar, messagebox, ttk
 
     frame = ttk.LabelFrame(parent, text="Platform Check（仅测试）", padding=8)
@@ -135,6 +135,8 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
         if retry is not None:
             retry_uninstall = retry
         busy = False
+        if on_busy_changed is not None:
+            on_busy_changed(False)
         refresh(message, failed_switch=failed_switch, lock_busy=lock_busy)
 
     def click(action):
@@ -184,6 +186,8 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             if busy or shown_state != expected_uninstall:
                 return
         busy = True
+        if on_busy_changed is not None:
+            on_busy_changed(True)
         for button in controls.values():
             button.state(["disabled"])
         status.set("正在处理测试应用…")
