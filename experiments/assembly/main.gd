@@ -460,7 +460,8 @@ func _load() -> void:
 	_orders.call("reset", cells)
 	_target = Vector2i(-1, -1)
 	_update_vision()
-	_status = "Checkpoint restored."
+	_status = ("Previous checkpoint restored. Current file was not changed."
+		if packet.get("recovered", false) else "Checkpoint restored.")
 
 func relay_center() -> Vector2i:
 	return _relay_zones[0].get_center()
