@@ -27,6 +27,34 @@ class ModImportUITests(unittest.TestCase):
             self.assertIn("未启用", info.call_args.args[1])
             self.assertEqual((parent / "frontier-hub-mod-preview" / (entry["sha256"] + ".json")).read_bytes(), payload)
 
+    def test_library_single_zip_receipt_distinguishes_new_from_existing(self):
+        with TemporaryDirectory() as tmp:
+            parent = Path(tmp)
+            source = parent / "source.json"
+            package = parent / "好友传来的模组.zip"
+            source.write_text('{"schema":1,"id":"maker.test","version":1,"default_enabled":false,"provider":"content"}')
+            payload, entry = validate(source)
+            original_package = archive(payload, entry)
+            package.write_bytes(original_package)
+            library = parent / LIBRARY_NAME
+            target = library / (entry["sha256"] + ".json")
+            with (patch("tkinter.filedialog.askopenfilename", return_value=str(package)),
+                  patch("tkinter.messagebox.showerror") as error,
+                  patch("tkinter.messagebox.showinfo") as info):
+                choose_and_import(None, parent)
+                self.assertEqual(info.call_args.args[0], "MOD 已导入预览库")
+                self.assertIn("新增一条", info.call_args.args[1])
+                original_record = target.stat()
+                choose_and_import(None, parent)
+                self.assertEqual(info.call_args.args[0], "此 MOD 已在预览库")
+                self.assertIn("未重复导入", info.call_args.args[1])
+                self.assertIn("未启用", info.call_args.args[1])
+                error.assert_not_called()
+            self.assertTrue(os.path.samestat(original_record, target.stat()))
+            self.assertEqual(list(library.iterdir()), [target])
+            self.assertEqual(target.read_bytes(), payload)
+            self.assertEqual(package.read_bytes(), original_package)
+
     def test_cancel_creates_nothing(self):
         with TemporaryDirectory() as tmp:
             with patch("tkinter.filedialog.askopenfilename", return_value=""):
