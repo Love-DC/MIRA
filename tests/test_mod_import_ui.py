@@ -475,6 +475,84 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual((library / (desc["sha256"] + ".json")).read_bytes(), payload)
         self.assertEqual(package.read_bytes(), original)
 
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("MIRA_TEST_TK") == "1",
+                         "requires native Windows Tk and local file handles")
+    def test_library_removes_only_exact_record_after_windows_confirmation(self):
+        import tkinter as tk
+        from desktop.mod_import_ui import choose_preset_preview
+
+        parent, library, folder, pins = self._received_pair()
+        for index in range(2):
+            import_package(folder / f"{index}.zip", library)
+        preset = folder / "preset.json"
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
+        target = library / (pins["studio.loom"]["sha256"] + ".json")
+        other = library / (pins["studio.flax"]["sha256"] + ".json")
+        exact, other_bytes = target.read_bytes(), other.read_bytes()
+        save = parent / "isolated-player-save.json"
+        save.write_text("existing save", encoding="utf-8")
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        listing = view.nametowidget("library.records")
+        button = view.nametowidget("library.remove_local_record")
+        self.assertTrue(button.winfo_viewable())
+        self.assertTrue(button.instate(["disabled"]))
+        listing.selection_set(0, "end")
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        self.assertTrue(button.instate(["disabled"]))
+        listing.selection_clear(0, "end")
+        index = next(i for i, row in enumerate(listing.get(0, "end")) if "studio.loom" in row)
+        listing.selection_set(index)
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        self.assertTrue(button.instate(["!disabled"]))
+
+        def cancel_with_rename_attempt(_title, prompt, **_kwargs):
+            self.assertIn("引用它的预设会显示缺少", prompt)
+            self.assertIn("原始 ZIP 或游戏存档", prompt)
+            with self.assertRaises(OSError):
+                library.rename(parent / "moved-during-confirmation")
+            return False
+
+        with (patch("tkinter.messagebox.askyesno", side_effect=cancel_with_rename_attempt) as confirm,
+              patch("tkinter.messagebox.showerror") as error):
+            button.invoke()
+            confirm.assert_called_once()
+            error.assert_not_called()
+        self.assertTrue(library.is_dir())
+        self.assertEqual(target.read_bytes(), exact)
+
+        target.write_bytes(exact + b" ")
+        with (patch("tkinter.messagebox.askyesno") as confirm, patch("tkinter.messagebox.showerror") as error):
+            button.invoke()
+            confirm.assert_not_called()
+            error.assert_called_once()
+        self.assertEqual(target.read_bytes(), exact + b" ")
+        target.write_bytes(exact)
+
+        with (patch("tkinter.messagebox.askyesno", return_value=True) as confirm,
+              patch("tkinter.messagebox.showerror") as error):
+            button.invoke()
+            confirm.assert_called_once()
+            error.assert_not_called()
+        root.update()
+        self.assertFalse(target.exists())
+        self.assertEqual(other.read_bytes(), other_bytes)
+        self.assertEqual(listing.size(), 1)
+        self.assertIn("studio.flax", listing.get(0))
+        self.assertEqual(save.read_text(encoding="utf-8"), "existing save")
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(preset)):
+            choose_preset_preview(view, parent)
+        root.update()
+        preview = next(w for w in view.winfo_children() if isinstance(w, tk.Toplevel))
+        self.assertIn("本地库缺少", preview.nametowidget("preset_preview.heading").cget("text"))
+        self.assertIn(pins["studio.loom"]["sha256"], preview.nametowidget("preset_preview.result").get("1.0", "end"))
+
     def _received_pair(self):
         parent = Path(self.enterContext(TemporaryDirectory()))
         library = parent / LIBRARY_NAME
