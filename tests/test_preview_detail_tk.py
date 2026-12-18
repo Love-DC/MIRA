@@ -37,6 +37,59 @@ class PreviewDetailTkTests(unittest.TestCase):
             root.tk.call("after", "cancel", callback)
         root.destroy()
 
+    @unittest.skipUnless(os.name == "nt", "Windows standard startup selection")
+    def test_default_windows_startup_selects_bundled_preview_only_when_available(self):
+        from tkinter import Tk
+        from unittest.mock import Mock
+
+        from desktop import app
+
+        catalog = Path(__file__).resolve().parents[1] / "fixtures" / "preview"
+        with TemporaryDirectory() as work:
+            profile = Path(work) / "isolated-fixture-store"
+            bundle = Path(work) / "trusted-packaged-fixture-location"
+            cases = (
+                ("packaged-default", [], {"default_fixture_dir": bundle}, "Platform Check"),
+                ("explicit-catalog", ["--catalog", str(catalog)], {"default_fixture_dir": bundle},
+                 "Unbroken Frontier"),
+                ("manual-fixture", ["--platform-check-dir", str(bundle)], {"default_fixture_dir": bundle},
+                 "Unbroken Frontier"),
+                ("missing-bundle", [], {"default_fixture_unavailable": True}, "Unbroken Frontier"),
+                ("creator-edition", [], {"default_fixture_dir": bundle, "open_creator": Mock()},
+                 "Unbroken Frontier"),
+            )
+            for case, argv, options, title_expected in cases:
+                with self.subTest(case=case), patch("desktop.fixture_ui.default_store", return_value=profile):
+                    observed = []
+
+                    def capture(*args, **kwargs):
+                        window = make_window(*args, **kwargs)
+                        observed.append(window)
+                        return window
+
+                    prepare = Mock()
+                    try:
+                        with patch.object(app, "make_window", side_effect=capture), patch.object(Tk, "mainloop"):
+                            app.main(argv, default_catalog=catalog, prepare_private_mod_parent=prepare, **options)
+                        self.assertEqual(len(observed), 1)
+                        root, listing, title, _ = observed[0]
+                        root.update()
+                        print(f"MIRA_STANDARD_START case={case} selected={title.get()!r} "
+                              f"entries={listing.get(0, 'end')!r}")
+                        self.assertEqual(title.get(), title_expected)
+                        self.assertEqual(listing.curselection(), (1,) if case == "packaged-default" else (0,))
+                        self.assertEqual(listing.get(0, "end"), ("Unbroken Frontier", "Platform Check"))
+                        if case == "packaged-default":
+                            panel = listing.master.grid_slaves(row=4, column=0)[0]
+                            self.assertTrue(panel.winfo_viewable())
+                            self.assertTrue(panel.nametowidget("install_a").instate(["!disabled"]))
+                            self.assertTrue(panel.nametowidget("launch_installed").instate(["disabled"]))
+                        self.assertFalse(profile.exists())
+                        prepare.assert_not_called()
+                    finally:
+                        for root, *_ in observed:
+                            self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 
