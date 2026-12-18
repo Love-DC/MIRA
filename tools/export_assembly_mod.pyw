@@ -7,6 +7,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from experiments.assembly.tools.assembly_mod_profile import export_assembly_mod
+from mods import profile
 
 ROUTES = {"原生 A*": "grid_astar", "外部 GridSearch": "external"}
 FOG = {"普通迷雾": "simple_fog", "遮挡迷雾": "shadow_fog", "关闭迷雾": None}
@@ -38,13 +39,24 @@ def main():
     status = tk.StringVar(value="只导出数据 MOD ZIP，不是作品包。不运行游戏，不联网。")
 
     def save():
-        mod_id, version, route, fog = (field[1].get() for field in fields)
+        mod_id, raw_version, route, fog = (field[1].get() for field in fields)
+        mod_id = mod_id.strip()
+        if not profile.identity(mod_id):
+            status.set("请先填写有效的 MOD ID（例如 studio.clear_route）。未导出文件。")
+            return
+        try:
+            version = int(raw_version)
+        except ValueError:
+            version = None
+        if not profile.version(version):
+            status.set("请先填写有效的版本（1–2147483647 的整数）。未导出文件。")
+            return
         path = filedialog.asksaveasfilename(parent=root, title="导出 MOD ZIP", defaultextension=".zip",
-                                            initialfile="assembly-mod.zip", filetypes=[("MOD ZIP", "*.zip")])
+                                            initialfile=f"mod-{mod_id}-v{version}.zip", filetypes=[("MOD ZIP", "*.zip")])
         if not path:
             return
         try:
-            export_mod(path, mod_id.strip(), int(version), ROUTES[route], FOG[fog])
+            export_mod(path, mod_id, version, ROUTES[route], FOG[fog])
         except FileExistsError:
             status.set("文件已存在，未覆盖。请换一个文件名。")
         except (OSError, ValueError, KeyError) as error:
