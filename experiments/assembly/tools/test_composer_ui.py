@@ -419,6 +419,50 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(self.parent.read_bytes(), original)
         self.assertFalse(self.child.exists())
 
+    def test_open_validates_before_prompting_and_keeps_dirty_draft_on_cancel(self):
+        from share_assembly import SUFFIX, pack
+
+        root, ui = self.make_window()
+        self.child.write_bytes(self.original)
+        work = self.child.with_name("friend" + SUFFIX)
+        pack(self.child, work)
+        bad_work = self.child.with_name("broken" + SUFFIX)
+        bad_work.write_bytes(b"not a work package")
+        bad_json = self.child.with_name("invalid.json")
+        bad_json.write_bytes(b"not JSON")
+        originals = {p: p.read_bytes() for p in (self.parent, self.child, work, bad_work, bad_json)}
+        ui.fog.set(NO_FOG)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        dirty = ui._draft_state()
+        imports = dict(ui._imports)
+
+        def open_path(path):
+            with patch("composer_ui.filedialog.askopenfilename", return_value=str(path)):
+                ui.open_button.invoke()
+
+        with patch("composer_ui.messagebox.askokcancel", return_value=False) as confirm:
+            for bad in (bad_work, bad_json):
+                open_path(bad)
+                self.assertIn("未打开", ui.status.get())
+                confirm.assert_not_called()
+                self.assertEqual(ui._draft_state(), dirty)
+            for good in (work, self.child):
+                open_path(good)
+                self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+                self.assertIn("当前草稿保留", ui.status.get())
+                self.assertEqual(ui.parent_path, self.parent)
+                self.assertEqual(ui._draft_state(), dirty)
+                self.assertEqual(ui._imports, imports)
+            self.assertEqual(confirm.call_count, 2)
+            confirm.reset_mock(return_value=True)
+            confirm.return_value = True
+            open_path(work)
+            confirm.assert_called_once()
+            self.assertEqual(ui.active_package, work)
+            self.assertEqual(ui._draft_state(), ui._clean_draft)
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+
     def test_new_creator_explains_active_components_without_inferring_unused_sources(self):
         root, ui = self.make_window()
         root.geometry("481x439")
@@ -675,7 +719,8 @@ class ComposerTest(unittest.TestCase):
         errors = []
 
         def open_friend():
-            with patch("composer_ui.filedialog.askopenfilename", return_value=str(package)):
+            with (patch("composer_ui.filedialog.askopenfilename", return_value=str(package)),
+                  patch("composer_ui.messagebox.askokcancel", return_value=True)):
                 ui.open_button.invoke()
             root.update()
             self.assertEqual(ui._draft_selection(), original)
