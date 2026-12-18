@@ -40,9 +40,10 @@ def _validated_pins(selected):
     return pins
 
 
-def review_library_preset(library, selection, *, include_disabled_details=False):
+def review_library_preset(library, selection, *, include_disabled_details=False, expected_digest=None):
     """Report exact missing pins, or a plan with optional read-only disabled-pin details."""
-    selected, _ = profile.read(Path(selection))
+    selected, digest = profile.read(Path(selection))
+    profile.need(expected_digest is None or digest == expected_digest, "上次收到的预设文件已变化")
     pins = _validated_pins(selected)
     try:
         library = private_library(library)
