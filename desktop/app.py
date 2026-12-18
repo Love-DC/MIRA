@@ -259,6 +259,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             "并使用该条目下方的测试面板（如有）。\n\n"
             "如果应用库为空，Windows 用户可从开始菜单打开「MIRA Preview」，"
             "查看预览版自带的应用目录。可用 Alt+F4 关闭窗口。"
+            + ("\n按 Ctrl+F 可在应用库中按名称或 ID 查找。" if windows_library else "")
         )
         body.focus_set()
 
@@ -277,7 +278,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
     from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
-    if is_windows():
+    windows_library = is_windows()
+    if windows_library:
         add_steam_shortcuts_button(shell, root).grid(row=5, column=0, sticky="w", pady=(6, 0))
 
     def poll_test_operation():
@@ -516,7 +518,40 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             channel_hint = "测试" if row["channel"] == "preview" else "稳定"
             label = f"{label}（{channel_hint}）"
         listing.insert("end", label)
+    def find_application(_event=None):
+        from tkinter import messagebox, simpledialog
+
+        if root.grab_current() is not None:
+            return "break"
+        previous_focus = root.focus_get()
+        query = simpledialog.askstring("查找应用", "输入应用名称或 ID。重复查找可跳到下一匹配项。", parent=root)
+        query = query.strip().casefold() if query is not None else ""
+        if query:
+            identifiers = [row["app_id"].casefold() for row in rows]
+            titles = [label.casefold() for label in display_titles]
+            visible = [label.casefold() for label in listing.get(0, "end")]
+            exact_ids = [i for i, identifier in enumerate(identifiers) if identifier == query]
+            matches = exact_ids or [i for i, identifier in enumerate(identifiers)
+                                    if query in identifier or query in titles[i] or query in visible[i]]
+            if matches:
+                picked = listing.curselection()
+                current = picked[0] if picked else -1
+                target = next((i for i in matches if i > current), matches[0])
+                listing.selection_clear(0, "end")
+                listing.selection_set(target)
+                listing.activate(target)
+                listing.see(target)
+                refresh()
+                listing.focus_set()
+                return "break"
+            messagebox.showinfo("未找到应用", "当前应用库没有匹配项。", parent=root)
+        if previous_focus is not None and previous_focus.winfo_exists():
+            previous_focus.focus_set()
+        return "break"
+
     listing.bind("<<ListboxSelect>>", refresh)
+    if rows and windows_library:
+        root.bind("<Control-f>", find_application)
     if rows:
         listing.selection_set(0)
         refresh()
