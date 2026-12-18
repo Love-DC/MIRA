@@ -55,8 +55,9 @@ jobs:
   windows-preview:
     needs: checks
     env:
-      MIRA_PACK_CREATOR: ${{ (inputs.with_creator || contains(github.event.pull_request.labels.*.name, 'windows-with-creator') || contains(github.event.pull_request.labels.*.name, 'windows-creator-preset-proof')) && '1' || '0' }}
+      MIRA_PACK_CREATOR: ${{ (inputs.with_creator || contains(github.event.pull_request.labels.*.name, 'windows-with-creator') || contains(github.event.pull_request.labels.*.name, 'windows-creator-preset-proof') || contains(github.event.pull_request.labels.*.name, 'windows-creator-direct-preset-proof')) && '1' || '0' }}
       MIRA_CREATOR_PRESET_PROOF: ${{ contains(github.event.pull_request.labels.*.name, 'windows-creator-preset-proof') && '1' || '0' }}
+      MIRA_CREATOR_DIRECT_PRESET_PROOF: ${{ contains(github.event.pull_request.labels.*.name, 'windows-creator-direct-preset-proof') && '1' || '0' }}
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
@@ -239,7 +240,11 @@ jobs:
           $apps = $output | ConvertFrom-Json
           if ($apps.Count -ne 2 -or ($apps.app_id -join ",") -ne "unbroken-frontier,platform-check" -or @($apps | Where-Object { $_.installable -or $_.launchable }).Count -ne 0) { throw "Unexpected installed preview state" }
           $output | Set-Content (Join-Path $work 'launch.json') -Encoding UTF8
-          if ($env:MIRA_CREATOR_PRESET_PROOF -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
+          if ($env:MIRA_CREATOR_DIRECT_PRESET_PROOF -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
+            $env:PYTHONPATH = $PWD.Path
+            python packaging/windows/creator_preset_smoke.py $installed $work --direct
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Creator direct preset proof failed' }
+          } elseif ($env:MIRA_CREATOR_PRESET_PROOF -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
             $env:PYTHONPATH = $PWD.Path
             python packaging/windows/creator_preset_smoke.py $installed $work
             if ($LASTEXITCODE -ne 0) { throw 'Installed Creator preset proof failed' }

@@ -16,7 +16,7 @@ from creator_visible_smoke import (
 )
 
 
-def inspect_native_creator(handle, expected_status):
+def inspect_native_creator(handle, expected_status, button_caption="试用本地 MOD 预设…"):
     """Consult HWND-rooted UI Automation; do not print names, paths, or rectangles."""
     command = r"""
 $ErrorActionPreference = 'Stop'
@@ -50,7 +50,7 @@ if ($null -ne $button) {
                                 capture_output=True, timeout=8, check=True, env={
                                     **os.environ, "MIRA_PROBE_HWND": str(handle),
                                     "MIRA_PROBE_STATUS": expected_status,
-                                    "MIRA_PROBE_BUTTON": "试用本地 MOD 预设…",
+                                    "MIRA_PROBE_BUTTON": button_caption,
                                 })
         state = json.loads(result.stdout)
         return {key: bool(state.get(key)) for key in
@@ -100,16 +100,36 @@ def diagnostic(stage, state):
           flush=True)
 
 
+def dialog_has_expected_text(handle, fragments):
+    labels = []
+    callback = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+
+    @callback
+    def collect(child, _data):
+        value = ctypes.create_unicode_buffer(2048)
+        user.GetWindowTextW(child, value, len(value))
+        labels.append(value.value)
+        return True
+
+    user.EnumChildWindows.argtypes = (W.HWND, callback, W.LPARAM)
+    user.GetWindowTextW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+    user.EnumChildWindows(handle, collect, 0)
+    return all(fragment in "\n".join(labels) for fragment in fragments)
+
+
 def main():
     import tkinter as tk
 
+    direct = sys.argv[3:] == ["--direct"]
+    if len(sys.argv) > 3 and not direct:
+        raise ValueError("Unsupported installed Creator smoke option")
     install, work = (Path(argument).resolve() for argument in sys.argv[1:3])
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
     from assembly_mod_profile import export_assembly_mod, import_assembly_mod
     from composer_ui import Composer, compose
 
-    fixture = work / "creator-preset-proof"
+    fixture = work / ("creator-direct-preset-proof" if direct else "creator-preset-proof")
     fixture.mkdir()
     library = fixture / "library"
     profile = fixture / "profile"
@@ -133,8 +153,9 @@ def main():
     title = "MIRA · 组装实验"
     game_title = "MIRA Assembly Field"
     folder_title = "选择本地 MOD 库"
-    preset_title = "试用本地 MOD 预设"
-    confirm_title = "只改当前草稿？"
+    button_caption = "直接试玩预设…" if direct else "试用本地 MOD 预设…"
+    preset_title = "选择要直接试玩的 MOD 预设" if direct else "试用本地 MOD 预设"
+    confirm_title = "只临时试玩这份预设？" if direct else "只改当前草稿？"
     root = tk.Tk()
     try:
         layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
@@ -145,9 +166,10 @@ def main():
         with patch("composer_ui.filedialog.askdirectory", return_value=str(library)):
             layout._choose_mod_library()
         root.update()
-        if layout.mod_library != library or layout.preset_trial_button.instate(["disabled"]):
+        preset_button = layout.direct_preset_button if direct else layout.preset_trial_button
+        if layout.mod_library != library or preset_button.instate(["disabled"]):
             raise RuntimeError("Source layout could not bind the fixture library")
-        preset_hops = tab_hops(chooser, layout.preset_trial_button)
+        preset_hops = tab_hops(chooser, preset_button)
         layout.status.set("已应用到草稿，尚未保存或启用 MOD。" + layout._mod_draft_preview_hint())
         draft_offset = button_offset(root, layout.draft_play_button)
     finally:
@@ -174,34 +196,59 @@ def main():
         wait_for(lambda: not owned(folder_title), "visit vault and close picker")
         foreground(app, "Creator after choosing vault")
         expected_status = "已选本地 MOD 库：library。仅本次会话使用，不会启用 MOD。"
-        diagnostic("before_click", inspect_native_creator(app, expected_status))
-        # Native folder selection restores focus to the chooser. Traverse the
-        # actual window with desktop keys, as in the installed local ZIP proof.
-        tab_through(app, preset_hops)
-        diagnostic("keyboard_target", inspect_native_creator(app, expected_status))
-        foreground(app, "Creator remains foreground before opening preset")
-        space()
-        try:
-            dialog = wait_for(lambda: owned(preset_title), "native preset file picker")
-        except RuntimeError:
-            diagnostic("picker_failed_uia", inspect_native_creator(app, expected_status))
-            diagnostic("picker_failed_native", creator_dialog_flags(app, preset_title))
-            raise
-        diagnostic("picker_ready_native", creator_dialog_flags(app, preset_title))
-        fill_save_dialog(dialog, preset)
-        confirm = wait_for(lambda: owned(confirm_title), "explicit draft-only confirmation")
-        user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
-        user.GetDlgItem.restype = W.HWND
-        ok = user.GetDlgItem(confirm, 1)  # IDOK of the owned native dialog.
-        if not ok or not user.PostMessageW(ok, 0x00F5, 0, 0):  # BM_CLICK
-            raise RuntimeError("Could not explicitly accept the Creator preset trial")
-        wait_for(lambda: not owned(confirm_title), "confirm draft-only application")
-        if window(game_title) or list(temporary.glob("mira-assembly-draft-*")):
-            raise RuntimeError("Preset application implicitly launched Player")
-        print("MIRA_GUI installed_preset=confirmed_without_launch", flush=True)
+        diagnostic("before_click", inspect_native_creator(app, expected_status, button_caption))
 
-        foreground(app, "Creator after preset confirmation")
-        click(app, draft_offset, "explicitly play the unsaved preset draft")
+        def open_confirmation():
+            # Traverse the installed dialog from the known chooser, as in the standalone proof.
+            tab_through(app, preset_hops)
+            diagnostic("keyboard_target", inspect_native_creator(app, expected_status, button_caption))
+            foreground(app, "Creator remains foreground before opening preset")
+            space()
+            try:
+                dialog = wait_for(lambda: owned(preset_title), "native preset file picker")
+            except RuntimeError:
+                diagnostic("picker_failed_uia", inspect_native_creator(app, expected_status, button_caption))
+                diagnostic("picker_failed_native", creator_dialog_flags(app, preset_title))
+                raise
+            diagnostic("picker_ready_native", creator_dialog_flags(app, preset_title))
+            fill_save_dialog(dialog, preset)
+            return wait_for(lambda: owned(confirm_title), "explicit preset confirmation")
+
+        def choose_confirmation(confirm, button_id):
+            user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
+            user.GetDlgItem.restype = W.HWND
+            button = user.GetDlgItem(confirm, button_id)
+            if not button or not user.PostMessageW(button, 0x00F5, 0, 0):  # BM_CLICK
+                raise RuntimeError("Could not choose the explicit native preset confirmation")
+            wait_for(lambda: not owned(confirm_title), "close native preset confirmation")
+
+        confirm = open_confirmation()
+        if direct:
+            matches = ("studio.installed_preset · 版本 1", pin.sha256, "GridSearch", "本次战争迷雾：关闭")
+            if not dialog_has_expected_text(confirm, matches):
+                raise RuntimeError("Installed confirmation did not show the exact pins and effects")
+            choose_confirmation(confirm, 2)  # IDCANCEL.
+            if window(game_title) or list(temporary.glob("mira-assembly-draft-*")):
+                raise RuntimeError("Cancelling the direct preset launched Player or created a recipe")
+            print("MIRA_GUI installed_direct_preset=cancelled_without_launch", flush=True)
+            # Re-establish the exact original keyboard focus by explicitly reopening the same folder.
+            foreground(app, "Creator after cancelling direct preset")
+            click(app, choose_offset, "return to the same pre-seeded private library")
+            folder = wait_for(lambda: owned(folder_title), "native vault chooser after cancel")
+            enter_exact_folder(folder, library)
+            wait_for(lambda: not owned(folder_title), "restore vault-chooser keyboard focus")
+            foreground(app, "Creator after reselecting the vault")
+            confirm = open_confirmation()
+            if not dialog_has_expected_text(confirm, matches):
+                raise RuntimeError("Repeated direct confirmation did not show the same validated input")
+        choose_confirmation(confirm, 1)  # IDOK.
+        if not direct:
+            if window(game_title) or list(temporary.glob("mira-assembly-draft-*")):
+                raise RuntimeError("Preset application implicitly launched Player")
+            print("MIRA_GUI installed_preset=confirmed_without_launch", flush=True)
+
+            foreground(app, "Creator after preset confirmation")
+            click(app, draft_offset, "explicitly play the unsaved preset draft")
         handle = wait_for(lambda: window(game_title), "same-install paired Player window")
         if process_path(handle) != player:
             raise RuntimeError("Unexpected Player executable")
@@ -217,7 +264,8 @@ def main():
                 or set(library.iterdir()) != set(unchanged) - {archive, preset}
                 or list(profile.rglob("selection-v1-*.json"))):
             raise RuntimeError("Installed preset proof mutated fixture inputs or a checkpoint")
-        print("MIRA_GUI installed_preset=exact_routes_and_fog paired_player=explicit cleanup=passed", flush=True)
+        marker = "installed_direct_preset" if direct else "installed_preset"
+        print(f"MIRA_GUI {marker}=exact_routes_and_fog paired_player=explicit cleanup=passed", flush=True)
     finally:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
