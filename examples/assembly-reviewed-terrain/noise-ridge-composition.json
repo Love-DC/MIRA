@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "terrain": "reviewed_noise_ridge",
+  "orders": "rts_units",
+  "routes": "external",
+  "fog": null,
+  "snapshot": "local_json"
+}
