@@ -344,6 +344,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_ESCAPE:
+				if _dragging:
+					_dragging = false
+					_status = "Selection canceled. Previous selection kept."
+					get_viewport().set_input_as_handled()
 			KEY_F:
 				if _fog != null:
 					_fog = null
@@ -480,7 +485,7 @@ func _draw() -> void:
 	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
 	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
 		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "",
-		"CONTROLS", "Drag: select", "Right click: move", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")), "",
+		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")), "",
 		"Selected: %d" % selected_count()]
 	for i in range(rows.size()):
 		draw_string(font, Vector2(x, 125 + 24 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))
