@@ -1,0 +1,26 @@
+name: Exact Windows high-scale search UI hit areas
+on:
+  push:
+    branches: ['evidence/windows-150-search-reachable-query-e19312d']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e19312df1b5ccc89874cce8ecc81d2ba4871ab9c
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify corrected hit areas and keyword editing at the one measured Tk scale
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne 'e19312df1b5ccc89874cce8ecc81d2ba4871ab9c') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          $env:PYTHONIOENCODING = 'utf-8'
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k windows_150_search_notice_cannot_cover -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
