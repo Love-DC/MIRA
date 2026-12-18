@@ -55,7 +55,7 @@ class FixtureInstallUi(unittest.TestCase):
             self.assertEqual([call.args for call in store.install.call_args_list],
                              [("A", Path("fixture/A/platform-check.exe")),
                               ("B", Path("fixture/B/platform-check.exe"))])
-            store.launch.assert_called_once_with()
+            store.launch.assert_called_once_with(expected_slot="B")
             store.rollback.assert_called_once_with(expected_state=("B", "A"))
             self.assertIn("当前：A（0.1.0）；可回退：B（0.2.0）", status.set.call_args.args[0])
             self.assertIn("回退到：A（0.1.0）", ask.call_args_list[0].args[1])

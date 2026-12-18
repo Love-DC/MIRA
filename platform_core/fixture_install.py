@@ -66,6 +66,10 @@ class FixtureBusyError(FileExistsError):
     """The fixture operation could not acquire the existing store lock."""
 
 
+class FixtureSelectionChanged(ValueError):
+    """The active slot no longer matches the version the player selected."""
+
+
 class FixtureStore:
     """Caller supplies a user-private local app directory, not a shared folder."""
 
@@ -171,9 +175,11 @@ class FixtureStore:
                 raise ValueError("测试安装文件夹已经改变")
             os.startfile(str(self.root), "open")
 
-    def launch(self, *, action="display", state_dir=None):
+    def launch(self, *, action="display", state_dir=None, expected_slot=None):
         with self._locked():
             active, _ = self.state()
+            if expected_slot is not None and expected_slot != active:
+                raise FixtureSelectionChanged("当前测试版本已改变")
             if active is None:
                 raise ValueError("尚未安装测试版本")
             path = self._binary(active)
