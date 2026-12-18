@@ -16,7 +16,8 @@ from .version_store import CachedRelease, VersionStore, activation_identity
 from .windows_game_install import (WindowsUninstallApproval, _approved_policy, _sha256,
                                    _windows_launch_supported, launch_approved_windows_app,
                                    install_approved_windows_app, rollback_approved_windows_app,
-                                   open_approved_windows_install_folder, uninstall_approved_windows_app)
+                                   open_approved_windows_install_folder, uninstall_approved_windows_app,
+                                   verify_approved_windows_launch)
 
 _SCOPE = "mira-local-windows-test"
 
@@ -152,6 +153,13 @@ class LocalWindowsTestLaunch:
     def start(self, row) -> None:
         launch_approved_windows_app(self.store, **self._options(row))
 
+
+    def verify_installation(self, row) -> str:
+        """Run the same approval/publisher/file verification without granting launch."""
+        if not _windows_launch_supported():
+            raise OSError("检查已安装测试版本仅支持 Windows")
+        result = verify_approved_windows_launch(self.store, **self._options(row))
+        return result["version"]
 
     def open_install_folder(self, row) -> None:
         open_approved_windows_install_folder(self.store, **self._options(row))
