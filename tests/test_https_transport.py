@@ -1,3 +1,4 @@
+import socket
 import ssl
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -6,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 try:
     from tuf.api.exceptions import DownloadError, DownloadHTTPError
-    from platform_core.https_transport import SameOriginHTTPSFetcher, build_https_updater
+    from platform_core.https_transport import ReleaseSourceUnavailable, SameOriginHTTPSFetcher, build_https_updater
 except ImportError:
     SameOriginHTTPSFetcher = None
 
@@ -67,6 +68,7 @@ class HttpsTransportTests(unittest.TestCase):
             with self.assertRaises(DownloadHTTPError) as raised:
                 list(self.fetcher._fetch(URL))
             self.assertEqual(raised.exception.status_code, 404)
+            self.assertNotIsInstance(raised.exception, ReleaseSourceUnavailable)
             self.make_response(mock, encoding="gzip")
             with self.assertRaisesRegex(DownloadError, "Content-Encoding"):
                 list(self.fetcher._fetch(URL))
@@ -75,9 +77,24 @@ class HttpsTransportTests(unittest.TestCase):
         with patch(MODULE + ".http.client.HTTPSConnection") as mock:
             link = self.make_response(mock)
             link.request.side_effect = ssl.SSLCertVerificationError("test invalid certificate")
-            with self.assertRaises(DownloadError):
+            with self.assertRaises(DownloadError) as raised:
                 list(self.fetcher._fetch(URL))
+            self.assertNotIsInstance(raised.exception, ReleaseSourceUnavailable)
             link.close.assert_called_once()
+
+    def test_only_explicit_connection_and_temporary_server_failures_are_unavailable(self):
+        with patch(MODULE + ".http.client.HTTPSConnection") as mock:
+            for error in (TimeoutError(), ConnectionRefusedError(), socket.gaierror()):
+                with self.subTest(error=type(error)):
+                    link = self.make_response(mock)
+                    link.request.side_effect = error
+                    with self.assertRaises(ReleaseSourceUnavailable):
+                        list(self.fetcher.fetch(URL))
+            link.request.side_effect = None
+            for status in (502, 503, 504):
+                with self.subTest(status=status), self.assertRaises(ReleaseSourceUnavailable):
+                    self.make_response(mock, status)
+                    list(self.fetcher.fetch(URL))
 
     def test_private_sources_have_separate_cache(self):
         with TemporaryDirectory() as directory, patch(MODULE + ".Updater") as create:
