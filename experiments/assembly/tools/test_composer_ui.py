@@ -2459,6 +2459,31 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(self.parent.read_bytes(), self.original)
             launch.assert_not_called()
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows Explorer action")
+    def test_can_reveal_the_last_explicit_share_without_opening_its_archive(self):
+        from share_assembly import SUFFIX
+
+        _, ui = self.make_window()
+        root = ui.winfo_toplevel()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)):
+            ui.open_button.invoke()
+        destination = self.parent.with_name("shared" + SUFFIX)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(destination)), \
+             patch("os.startfile") as launch:
+            ui.share_button.invoke()
+            launch.assert_not_called()
+            self.assertTrue(destination.is_file())
+            self.assertIn("Ctrl+Shift+E", ui.status.get())
+            self.assertTrue(root.bind("<Control-Shift-KeyPress-E>"))
+            saved = ui.saved_preview
+            self.assertEqual(ui._reveal_shared_folder(), "break")
+            launch.assert_called_once_with(str(destination.parent), "open")
+            self.assertIs(ui.saved_preview, saved)
+            destination.unlink()
+            self.assertEqual(ui._reveal_shared_folder(), "break")
+            self.assertIn("未打开文件夹", ui.status.get())
+            launch.assert_called_once()
+
     def test_bad_package_preserves_old_local_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)

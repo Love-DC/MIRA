@@ -421,6 +421,7 @@ class Composer(ttk.Frame):
         self.preview_configured = self.godot is not None or self.paired_root is not None
         self.saved_preview = None
         self.saved_names = ()
+        self._shared_result = None
         self._last_saved_recipe = None
         self.active_package = None
         self.import_origin = None
@@ -538,6 +539,8 @@ class Composer(ttk.Frame):
         else:
             self._load(parent)
         self.winfo_toplevel().protocol("WM_DELETE_WINDOW", self._request_close)
+        if os.name == "nt":
+            master.bind("<Control-Shift-KeyPress-E>", self._reveal_shared_folder, add="+")
 
     def _draft_state(self):
         terrain = self._terrain_id()
@@ -631,6 +634,7 @@ class Composer(ttk.Frame):
         self._forget_mod_trial()
         self._forget_mod_export()
         self._clear_play_selection()
+        self._shared_result = None
         self._last_saved_recipe = None
         try:
             selection = inspect_selection(compose.new_selection())
@@ -799,6 +803,7 @@ class Composer(ttk.Frame):
 
     def _show_selection(self, selection, path, label, *, names=()):
         # Switch save format only after a new selection has been validated.
+        self._shared_result = None
         self._forget_mod_trial()
         self._forget_mod_export()
         self.active_package = self.import_origin = None
@@ -1370,7 +1375,31 @@ class Composer(ttk.Frame):
         except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
             self.status.set(f"未生成作品包：{exc}")
         else:
-            self.status.set(f"已生成作品包：{package.name}。只需分享这一个文件。")
+            self._shared_result = None
+            hint = ""
+            if os.name == "nt":
+                try:
+                    self._shared_result = (package, package.lstat())
+                except OSError:
+                    pass
+                else:
+                    hint = "按 Ctrl+Shift+E 可打开所在文件夹。"
+            self.status.set(f"已生成作品包：{package.name}。只需分享这一个文件。{hint}")
+
+    def _reveal_shared_folder(self, _event=None):
+        if self._shared_result is None:
+            return "break"
+        if __package__:
+            from .creator_shared_folder import reveal_shared_folder
+        else:
+            from creator_shared_folder import reveal_shared_folder
+        try:
+            reveal_shared_folder(*self._shared_result)
+        except (OSError, ValueError):
+            self.status.set("未打开文件夹。请确认作品包仍在刚才分享的位置。")
+        else:
+            self.status.set("已打开作品包所在文件夹。没有打开或发送作品。")
+        return "break"
 
     def _preview_running(self):
         if self.preview_process is not None and self.preview_process.poll() is None:
