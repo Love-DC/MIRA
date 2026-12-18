@@ -846,6 +846,100 @@ class ModImportUITests(unittest.TestCase):
                          {pin["sha256"] + ".json" for pin in pins.values()})
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_restores_only_confirmed_exact_missing_zip_and_reopens_preset(self):
+        import tkinter as tk
+        from zipfile import ZipFile
+
+        if os.name != "nt":
+            self.skipTest("requires Windows atomic no-replace publication")
+        parent, library, folder, pins = self._received_pair()
+        library.rmdir()
+        preset = folder / "preset.json"
+        zip0, zip1 = folder / "0.zip", folder / "1.zip"
+        initial = {file: file.read_bytes() for file in folder.iterdir()}
+        wrong_manifest = parent / "wrong.json"
+        wrong_manifest.write_text(json.dumps({
+            "schema": 1, "id": "studio.loom", "version": 1, "default_enabled": False,
+            "provider": "content", "work_time_factor": 2,
+        }), encoding="utf-8")
+        payload, descriptor = validate(wrong_manifest)
+        wrong = parent / "wrong.zip"
+        wrong.write_bytes(archive(payload, descriptor))
+        extra = parent / "extra.zip"
+        extra.write_bytes(initial[zip0])
+        with ZipFile(extra, "a") as handle:
+            handle.writestr("unlisted.json", "{}")
+        save = parent / "isolated-game-save"
+        save.write_bytes(b"do not change")
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        listing = view.nametowidget("library.records")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(preset)):
+            view.nametowidget("library.actions.open_preset").invoke()
+
+        def preview():
+            root.update()
+            return next(w for w in view.winfo_children() if isinstance(w, tk.Toplevel))
+
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=[str(wrong), str(extra), str(zip0)]),
+              patch("tkinter.messagebox.askyesno", return_value=False) as confirm,
+              patch("tkinter.messagebox.showerror") as error):
+            action = preview().nametowidget("preset_preview.actions.restore_missing")
+            self.assertTrue(action.winfo_viewable())
+            action.invoke()
+            action.invoke()
+            self.assertEqual(error.call_count, 2)
+            confirm.assert_not_called()
+            self.assertFalse(library.exists())
+            action.invoke()
+            confirm.assert_called_once()
+            self.assertIn(pins["studio.loom"]["sha256"], confirm.call_args.args[1])
+            self.assertFalse(library.exists())
+            self.assertEqual(listing.size(), 0)
+
+        def changed_after_approval(*_args, **_kwargs):
+            # The ZIP still parses with the same manifest after this trailing
+            # change; the original archive byte identity must still be checked.
+            zip0.write_bytes(initial[zip0] + b"changed since approval")
+            return True
+
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(zip0)),
+              patch("tkinter.messagebox.askyesno", side_effect=changed_after_approval),
+              patch("tkinter.messagebox.showerror") as error):
+            preview().nametowidget("preset_preview.actions.restore_missing").invoke()
+            error.assert_called_once()
+        self.assertFalse(library.exists())
+        zip0.write_bytes(initial[zip0])
+
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=[str(zip0), str(zip1)]) as picker,
+              patch("tkinter.messagebox.askyesno", return_value=True) as confirm,
+              patch("tkinter.messagebox.showerror") as error):
+            first_view = preview()
+            first_view.nametowidget("preset_preview.actions.restore_missing").invoke()
+            reopened = preview()
+            self.assertIsNot(reopened, first_view)
+            text = reopened.nametowidget("preset_preview.result").get("1.0", "end")
+            self.assertIn("studio.flax", text)
+            self.assertNotIn("studio.loom", text)
+            self.assertEqual(listing.size(), 1)
+            self.assertEqual({file.name for file in library.iterdir()}, {pins["studio.loom"]["sha256"] + ".json"})
+            reopened.nametowidget("preset_preview.actions.restore_missing").invoke()
+            ready = preview()
+            self.assertIn("校验通过", ready.nametowidget("preset_preview.heading").cget("text"))
+            self.assertIn("未加入预览顺序：studio.flax", ready.nametowidget("preset_preview.result").get("1.0", "end"))
+            self.assertEqual(listing.size(), 2)
+            self.assertEqual(listing.curselection(), ())
+            self.assertEqual(picker.call_count, 2)  # Never reask for the already open preset.
+            self.assertEqual(confirm.call_count, 2)
+            error.assert_not_called()
+        self.assertEqual({file.name for file in library.iterdir()}, {p["sha256"] + ".json" for p in pins.values()})
+        self.assertEqual({file: file.read_bytes() for file in folder.iterdir()}, initial)
+        self.assertEqual(save.read_bytes(), b"do not change")
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_preset_copies_all_missing_exact_references_only_after_click(self):
         import tkinter as tk
         from desktop.mod_import_ui import choose_preset_preview
