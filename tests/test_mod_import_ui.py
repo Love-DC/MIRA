@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from desktop.mod_import_ui import LIBRARY_NAME, choose_and_import, show_library
 from mods.import_package import import_package
+from mods.library_profiles import plan_library
 from tools.mod_creator import archive, validate
 
 
@@ -99,3 +100,83 @@ class ModImportUITests(unittest.TestCase):
             self.assertEqual(root.clipboard_get(), digest)
 
         self.assertEqual({path.name: path.read_bytes() for path in library.iterdir()}, before)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_exports_a_reopenable_preset_without_enabling_mods(self):
+        import json
+        import tkinter as tk
+
+        def click(widget, index=None, state=0):
+            widget.update()
+            self.assertTrue(widget.winfo_ismapped())
+            if index is None:
+                x, y = 8, 8
+            else:
+                left, top, _, height = widget.bbox(index)
+                x, y = left + 2, top + height // 2
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                widget.event_generate(event, x=x, y=y, state=state)
+                widget.update()
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        lib = parent / LIBRARY_NAME
+        lib.mkdir(mode=0o700)
+        digests = {}
+        for name, version, deps in [
+            ("maker.a_loom", 1, {"maker.z_flax": 1}),
+            ("maker.z_flax", 1, {}),
+            ("maker.z_flax", 2, {}),
+        ]:
+            source = parent / "source.json"
+            source.write_text(json.dumps({"schema": 1, "id": name, "version": version,
+                                          "default_enabled": False, "provider": "content",
+                                          "requires": deps}), encoding="utf-8")
+            payload, descriptor = validate(source)
+            package = parent / "source.zip"
+            package.write_bytes(archive(payload, descriptor))
+            import_package(package, lib)
+            digests[name, version] = descriptor["sha256"]
+
+        before = {path.name: path.read_bytes() for path in lib.iterdir()}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        body = window.nametowidget("library")
+        listing = body.nametowidget("records")
+        export = body.nametowidget("actions.export_preset")
+        status = body.nametowidget("status")
+        destination = parent / "my-preset.json"
+        self.assertTrue(export.instate(["disabled"]))
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(destination)) as picker:
+            click(listing, 0)
+            click(export)
+            self.assertIn("maker.z_flax", status.cget("text"))
+            picker.assert_not_called()
+
+            click(listing, 1, state=0x4)
+            click(listing, 2, state=0x4)
+            self.assertEqual(listing.curselection(), (0, 1, 2))
+            click(export)
+            self.assertIn("只能选择一个", status.cget("text"))
+            picker.assert_not_called()
+
+            click(listing, 2, state=0x4)
+            self.assertEqual(listing.curselection(), (0, 1))
+            click(export)
+            picker.assert_called_once()
+            self.assertIn("未启用", status.cget("text"))
+            result = plan_library(lib, destination)
+            self.assertEqual(
+                [(row["id"], row["sha256"]) for row in result["ordered"]],
+                [(name, digests[name, 1]) for name in ("maker.z_flax", "maker.a_loom")],
+            )
+            previous = destination.read_bytes()
+            click(export)
+            self.assertIn("未覆盖", status.cget("text"))
+            self.assertEqual(destination.read_bytes(), previous)
+            picker.return_value = str(lib / "not-inside.json")
+            click(export)
+            self.assertFalse((lib / "not-inside.json").exists())
+        self.assertEqual({path.name: path.read_bytes() for path in lib.iterdir()}, before)

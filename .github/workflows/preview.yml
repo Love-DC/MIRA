@@ -124,10 +124,10 @@ jobs:
           python -m unittest discover -s tests -p test_run_local_windows_preview.py -k uses_exact_approved -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p test_steam_shortcuts.py -k windows_mouse -v
-      - name: Verify native Windows MOD preview digest selection
+      - name: Verify native Windows MOD preview library actions
         env:
           MIRA_TEST_TK: '1'
-        run: python -m unittest discover -s tests -p test_mod_import_ui.py -k exact_selected_manifest_digest -v
+        run: python -m unittest discover -s tests -p test_mod_import_ui.py -k test_library_ -v
       - name: Build optional same-checkout Assembly Creator and player
         if: env.MIRA_PACK_CREATOR == '1'
         shell: pwsh
