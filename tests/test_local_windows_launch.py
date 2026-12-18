@@ -325,6 +325,31 @@ class LocalWindowsLaunchTest(TestCase):
             process.assert_not_called()
         self.assertEqual(self.save.read_text(), "preserve")
 
+    def test_existing_window_button_disambiguates_catalog_channels(self):
+        import tkinter as tk
+
+        rows = [{"app_id": "unbroken-frontier", "channel": channel} for channel in ("stable", "preview")]
+        try:
+            root, listing, title, actions = make_window(rows)
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        try:
+            root.update()
+            self.assertEqual(listing.get(0, "end"), ("Unbroken Frontier（稳定）", "Unbroken Frontier（测试）"))
+            description = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+            for index, channel in enumerate(("稳定渠道", "测试渠道")):
+                listing.selection_clear(0, "end")
+                listing.selection_set(index)
+                listing.event_generate("<<ListboxSelect>>")
+                root.update()
+                self.assertEqual(title.get(), "Unbroken Frontier")
+                self.assertIn("渠道：" + channel, description.get("1.0", "end"))
+                self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+        finally:
+            root.destroy()
+
     def test_existing_window_button_catalog_scrollbar_reaches_last_preview_entry(self):
         import tkinter as tk
 

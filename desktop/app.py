@@ -375,8 +375,14 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     minimum = root if open_creator is not None else shell
     root.minsize(max(545, minimum.winfo_reqwidth()), max(400, minimum.winfo_reqheight()))
 
-    for row in rows:
-        listing.insert("end", details(row)[0])
+    from collections import Counter
+    display_titles = [details(row)[0] for row in rows]
+    title_counts = Counter(display_titles)
+    for row, label in zip(rows, display_titles):
+        if title_counts[label] > 1:
+            channel_hint = "测试" if row["channel"] == "preview" else "稳定"
+            label = f"{label}（{channel_hint}）"
+        listing.insert("end", label)
     listing.bind("<<ListboxSelect>>", refresh)
     if rows:
         listing.selection_set(0)
