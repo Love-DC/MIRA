@@ -138,6 +138,58 @@ class PreviewDetailTkTests(unittest.TestCase):
                 finally:
                     self._close_window(root)
 
+    def test_missing_bundle_omits_shortcut_and_ready_windows_preview_clicks_exact_fixture(self):
+        rows = [
+            {"app_id": "unbroken-frontier", "channel": "preview"},
+            {"app_id": "platform-check", "channel": "stable"},
+            {"app_id": "platform-check", "channel": "preview"},
+        ]
+
+        with (
+            TemporaryDirectory() as home,
+            patch("desktop.steam_shortcuts.is_windows", return_value=True),
+            patch("desktop.fixture_ui.default_store", return_value=Path(home) / "store"),
+            patch("desktop.fixture_ui.FixtureStore", side_effect=AssertionError("selection must not mutate the store"))
+            as store,
+        ):
+            for compatible in ({}, {"bundled_unavailable": True}, {
+                "platform_check_dir": Path(home) / "bundled", "open_creator": lambda: None
+            }):
+                root, listing, _, _ = make_window(rows, **compatible)
+                try:
+                    root.update()
+                    self.assertNotIn("show_fixture_entry", listing.master.children)
+                finally:
+                    self._close_window(root)
+
+            root, listing, _, actions = make_window(rows, platform_check_dir=Path(home) / "bundled")
+            try:
+                root.geometry("545x400")
+                root.update()
+                shell = listing.master
+                shortcut = shell.nametowidget("show_fixture_entry")
+                self.assertTrue(shortcut.winfo_viewable())
+                self.assertEqual(listing.curselection(), (0,))
+                self.assertFalse(shell.grid_slaves(row=4, column=0))
+                x, y = shortcut.winfo_width() // 2, shortcut.winfo_height() // 2
+                shortcut.event_generate("<Enter>", x=x, y=y)
+                shortcut.event_generate("<ButtonPress-1>", x=x, y=y)
+                root.update()
+                shortcut.event_generate("<ButtonRelease-1>", x=x, y=y)
+                root.update()
+                self.assertEqual(listing.curselection(), (2,))
+                detail = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                self.assertIn("渠道：测试渠道", detail.get("1.0", "end"))
+                panel = shell.grid_slaves(row=4, column=0)[0]
+                self.assertTrue(panel.winfo_viewable())
+                self.assertIn("install_a", panel.children)
+                self.assertFalse(shortcut.winfo_ismapped())
+                self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+                self.assertFalse((Path(home) / "store").exists())
+                store.assert_not_called()
+            finally:
+                self._close_window(root)
+
     def test_missing_bundle_and_empty_library_offer_keyboard_help(self):
         root, listing, _, actions = make_window([])
         self.addCleanup(self._close_window, root)
