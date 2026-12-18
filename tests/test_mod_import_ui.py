@@ -13,6 +13,57 @@ from tools.mod_creator import archive, validate
 
 
 class ModImportUITests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_inspects_one_zip_before_import_without_creating_any_vault(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        source = parent / "author-private-name.json"
+        source.write_text(json.dumps({
+            "schema": 1, "id": "studio.loom", "version": 2, "default_enabled": False,
+            "provider": "content", "requires": {"studio.flax": 1},
+            "plants": [{"private_leaf": "never print nested content"}],
+        }), encoding="utf-8")
+        payload, descriptor = validate(source)
+        valid = parent / "朋友发来的工作坊.zip"
+        invalid = parent / "坏包.zip"
+        valid.write_bytes(archive(payload, descriptor))
+        invalid.write_bytes(b"not a ZIP")
+        original = {p.name: p.read_bytes() for p in parent.iterdir()}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        button = window.nametowidget("library.inspect_single_zip")
+        self.assertTrue(button.winfo_viewable())
+        self.assertFalse((parent / LIBRARY_NAME).exists())
+
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=["", str(invalid), str(valid)]),
+              patch("tkinter.messagebox.showerror") as error):
+            button.invoke()
+            error.assert_not_called()
+            self.assertFalse(any(isinstance(w, tk.Toplevel) for w in window.winfo_children()))
+            button.invoke()
+            error.assert_called_once()
+            self.assertFalse(any(isinstance(w, tk.Toplevel) for w in window.winfo_children()))
+            button.invoke()
+
+        root.update()
+        preview = next(w for w in window.winfo_children() if isinstance(w, tk.Toplevel))
+        panel = preview.nametowidget("zip_preview")
+        visible = panel.nametowidget("result").get("1.0", "end")
+        self.assertIn("studio.loom · 版本 2", visible)
+        self.assertIn(descriptor["sha256"], visible)
+        self.assertIn("声明依赖：studio.flax 版本 1", visible)
+        self.assertNotIn(str(parent), visible)
+        self.assertNotIn(valid.name, visible)
+        self.assertNotIn("never print", visible)
+        self.assertIn("未导入或启用", panel.nametowidget("heading").cget("text"))
+        self.assertEqual(window.nametowidget("library.records").size(), 0)
+        self.assertFalse((parent / LIBRARY_NAME).exists())
+        self.assertEqual({p.name: p.read_bytes() for p in parent.iterdir()}, original)
+
     def test_dialog_selection_reaches_real_import(self):
         with TemporaryDirectory() as tmp:
             parent = Path(tmp)
