@@ -84,7 +84,7 @@ def installation_hint(row, *, trusted=False, test_panel=False, bundled_unavailab
 
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
                 fixture_download=None, bundled_unavailable=False, open_creator=None,
-                local_windows_test_launch=None):
+                local_windows_test_launch=None, prepare_private_mod_parent=None):
     import tkinter as tk
     from tkinter import ttk
 
@@ -190,6 +190,31 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     body.bind("<Shift-Tab>", lambda event: move_detail_focus(event, backward=True))
     empty_detail = "未加载应用目录。Windows 用户可从开始菜单打开「MIRA Preview」，查看随预览版提供的应用目录。"
     show_detail(empty_detail)
+    if prepare_private_mod_parent is not None and mod_import_root is None:
+        def open_installed_mod_library():
+            from tkinter import messagebox
+            from desktop.mod_import_ui import show_library
+
+            if not messagebox.askokcancel(
+                "打开本地 MOD 库？",
+                "如尚未建立，MIRA 会在当前 Windows 账户的本地应用数据中创建一个专用目录。\n"
+                "只管理本地数据 MOD，不会启用 MOD、启动游戏或上传文件。",
+                parent=root, default=messagebox.CANCEL,
+            ):
+                return
+            try:
+                parent = prepare_private_mod_parent()
+            except (OSError, ValueError):
+                messagebox.showerror(
+                    "无法打开本地 MOD 库",
+                    "无法安全创建或验证当前账户的专用目录。现有文件未被迁移，访问权限未被放宽。",
+                    parent=root,
+                )
+                return
+            show_library(root, parent)
+
+        ttk.Button(shell, text="本地 MOD 库…", name="open_installed_mod_library",
+                   command=open_installed_mod_library).grid(row=2, column=0, sticky="w", padx=(0, 8))
     buttons = ttk.Frame(shell)
     buttons.grid(row=2, column=1, sticky="w")
     actions = [ttk.Button(buttons, text=t, state="disabled", name=n)
@@ -481,7 +506,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
 
 def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_fixture_unavailable=False,
-         open_creator=None, local_windows_test_launch=None):
+         open_creator=None, local_windows_test_launch=None, prepare_private_mod_parent=None):
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--catalog", type=Path, help="读取本地离线预览目录")
@@ -545,6 +570,7 @@ def main(argv=None, *, default_catalog=None, default_fixture_dir=None, default_f
         root, *_ = make_window(rows, trusted=trusted, mod_import_root=args.mod_import_root,
                                platform_check_dir=fixture_dir, fixture_download=fixture_download,
                                open_creator=open_creator, local_windows_test_launch=local_windows_test_launch,
+                               prepare_private_mod_parent=prepare_private_mod_parent,
                                bundled_unavailable=(default_fixture_unavailable and fixture_dir is None
                                                     and not trusted and args.catalog is None))
         root.mainloop()

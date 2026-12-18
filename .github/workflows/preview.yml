@@ -70,6 +70,10 @@ jobs:
         env:
           MIRA_REQUIRE_COMPOSER_DISPLAY: '1'
         run: python -m unittest discover -s experiments/assembly/tools -p test_composer_ui.py -v
+      - name: Verify Windows opt-in MOD directory and private access
+        env:
+          MIRA_TEST_TK: '1'
+        run: python -m unittest discover -s tests -p test_windows_private_mod_library.py -v
       - name: Verify standalone MOD export panel with native Windows Tk
         env:
           MIRA_TEST_ASSEMBLY_MOD_TK: '1'
