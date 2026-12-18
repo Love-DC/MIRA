@@ -265,12 +265,14 @@ func path_provider() -> String:
 func fog_enabled() -> bool:
 	return _fog != null
 
+func _field_contains(cell: Vector2i) -> bool:
+	return _terrain != null and Rect2i(Vector2i.ZERO, _terrain.get("bounds")).has_point(cell)
+
 func is_walkable(cell: Vector2i) -> bool:
-	if _terrain == null:
+	if not _field_contains(cell):
 		return false
-	var region := Rect2i(Vector2i.ZERO, _terrain.get("bounds"))
 	var blocked: Dictionary = _terrain.get("blocked")
-	return region.has_point(cell) and not blocked.has(cell)
+	return not blocked.has(cell)
 
 func _is_relay_destination(cell: Vector2i, zone: Rect2i) -> bool:
 	return zone.has_point(cell) and is_walkable(cell)
@@ -315,6 +317,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var pos: Vector2 = event.position
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if event.pressed:
+				# The title, status and controls panel are not part of the map.
+				if not _field_contains(_cell(pos)):
+					return
 				_drag_start = pos
 				_drag_end = pos
 				_dragging = true
@@ -325,8 +330,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			var goal := _cell(pos)
+			if not _field_contains(goal):
+				return
 			if not is_walkable(goal):
-				_status = "That tile is blocked or outside the map."
+				_status = "That tile is blocked."
 			elif selected_count() == 0:
 				_status = "Select a scout or drag around the squad first."
 			else:
