@@ -244,6 +244,94 @@ def check_draft(player, title, creator_window, offsets, temporary, profile, env,
           flush=True)
 
 
+def check_installed_authored_map(player, title, creator, creator_window, offset, temporary, profile, work):
+    """Use the installed dialog, then look at the real Player framebuffer."""
+    wall_cells = ((5, 4), (5, 5))
+    first, second = (3, 4), (10, 5)
+    board = [list("." * 32) for _ in range(24)]
+    for x, y in wall_cells:
+        board[y][x] = "#"
+    for (x, y), name in ((first, "A"), (second, "B")):
+        board[y][x] = name
+    original = ("\r\n".join("".join(row) for row in board) + "\r\n").encode("ascii")
+    source = work / "authored field.txt"
+    source.write_bytes(original)
+    def snapshots():
+        return {p.relative_to(profile): (p.stat().st_mtime_ns, sha256(p.read_bytes()).hexdigest())
+                for p in profile.rglob("selection-v1-*.json") if p.is_file()}
+
+    protected = snapshots()
+    if len(protected) != 1 or window(title):
+        raise RuntimeError("Need the earlier ordinary checkpoint and no open Player")
+    click(creator_window, offset, "installed Creator authored map button")
+    dialog_title = "选择本机自绘地图"
+    dialog = wait_for(lambda: window(dialog_title), "installed Creator native authored map picker")
+    if process_path(dialog) != creator:
+        raise RuntimeError("Authored-map picker is not owned by the installed Creator executable")
+    fill_save_dialog(dialog, source)
+    wait_for(lambda: not window(dialog_title), "authored map picker closes")
+    handle = wait_for(lambda: window(title), "installed paired Player displays authored map")
+    if process_path(handle) != player:
+        raise RuntimeError("Authored map did not open the same installed Player")
+    recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
+                      "live volatile authored map recipe")
+    if json.loads(recipe.read_bytes())["fog"] is not None:
+        raise RuntimeError("Authored map did not keep the explicitly selected no-fog component")
+
+    user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+    user.GetDC.argtypes = (W.HWND,)
+    user.GetDC.restype = W.HDC
+    user.ReleaseDC.argtypes = (W.HWND, W.HDC)
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi.GetPixel.argtypes = (W.HDC, ctypes.c_int, ctypes.c_int)
+    gdi.GetPixel.restype = W.DWORD
+
+    def visible_authored_tiles():
+        if user.GetForegroundWindow() != handle:
+            return False
+        rect = W.RECT()
+        if not user.GetClientRect(handle, ctypes.byref(rect)):
+            return False
+        scale = min(rect.right / 960, rect.bottom / 660)
+        margins = ((rect.right - 960 * scale) / 2, (rect.bottom - 660 * scale) / 2)
+        desktop = user.GetDC(None)
+        if not desktop:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            # Check actual pixels in the hardware-rendered client. Include the
+            # adjacent open tile so a uniformly colored region cannot pass.
+            samples = [*((cell, (139, 105, 84)) for cell in wall_cells),
+                       ((6, 4), (59, 100, 100)),
+                       (first, (255, 211, 140)), (second, (165, 233, 242))]
+            for (x, y), rgb in samples:
+                point = W.POINT(round(margins[0] + (24 + 24 * x + 12) * scale),
+                                round(margins[1] + (64 + 24 * y + 12) * scale))
+                if not user.ClientToScreen(handle, ctypes.byref(point)):
+                    return False
+                color = gdi.GetPixel(desktop, point.x, point.y)
+                if color == 0xFFFFFFFF or any(abs(((color >> (8 * c)) & 255) - wanted) > 8
+                                              for c, wanted in enumerate(rgb)):
+                    return False
+            return True
+        finally:
+            user.ReleaseDC(None, desktop)
+
+    foreground(handle, "installed authored field paints its exact visible tiles")
+    wait_for(visible_authored_tiles, "authored walls, open tile and both actual scouts rendered", timeout=8)
+    keypress(0x78)  # F9 – should not move the authored scouts to old checkpoint cells.
+    time.sleep(0.3)
+    keypress(0x74)  # F5 – should not write or replace any checkpoint.
+    time.sleep(0.3)
+    wait_for(visible_authored_tiles, "F9/F5 leave authored scout and terrain pixels unchanged", timeout=4)
+    if not user.PostMessageW(handle, 0x0010, 0, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    wait_for(lambda: not window(title) and not recipe.parent.parent.exists(), "authored Player and draft close")
+    if source.read_bytes() != original or snapshots() != protected:
+        raise RuntimeError("Authored preview changed the original map or a checkpoint")
+    print("MIRA_GUI authored_map=installed native_picker=creator owned_player=verified "
+          "walls_floor_and_spawns=rendered F9_F5=unchanged cleanup=passed", flush=True)
+
+
 def main():
     from desktop.app import load_catalog, make_window
     repo = Path(__file__).resolve().parents[2]
@@ -302,6 +390,7 @@ def main():
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     draft_offset = button_offset(root, layout.draft_play_button)
+    authored_offset = button_offset(root, layout.authored_map_button)
     layout._new()
     if not layout._open_package(source.package):
         raise RuntimeError("Source Tk could not calibrate the loaded fixture")
@@ -317,6 +406,14 @@ def main():
     fog_to_save = tab_hops(layout.fog, layout.save_button)
     print(f"MIRA_GUI work_source_geometry old_save={before_offset} edited_save={after_offset} "
           f"open_to_fog={open_to_fog} fog_to_save={fog_to_save}", flush=True)
+    # Separate bounds/hit evidence at the earlier compact Creator dimensions.
+    root.geometry("481x519")
+    root.update()
+    bx, by = button_offset(root, layout.authored_map_button)
+    hit = root.winfo_containing(root.winfo_rootx() + bx, root.winfo_rooty() + by)
+    if not (0 <= bx < root.winfo_width() and 0 <= by < root.winfo_height()) or hit is not layout.authored_map_button:
+        raise RuntimeError("Compact Creator did not expose the actual authored map button")
+    print("MIRA_GUI authored_button=hit window=481x519", flush=True)
     root.destroy()
 
     destination = work / "B.mira-assembly.zip"
@@ -359,6 +456,8 @@ def main():
 
         check_draft(player, player_title, composer_window, (new_offset, fog_offset, draft_offset),
                     temporary, profile, isolated(profile, temporary), work)
+        check_installed_authored_map(player, player_title, creator, composer_window, authored_offset,
+                                     temporary, profile, work)
 
         open_title = "打开组合或作品包"
         save_title = "另存作品包"

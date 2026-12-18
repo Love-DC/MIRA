@@ -336,6 +336,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: "${{ env.MIRA_PACK_CREATOR == '1' && 'mira-windows-with-creator-test-only' || 'frontier-hub-windows-preview-test-only' }}", path: packaging/windows/output/*.exe, if-no-files-found: error}
   android-preview:
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'windows-with-creator') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
