@@ -97,9 +97,13 @@ def main(argv=None):
     if args.verify_save is not None:
         run_smoke(args.verify_save, verify_player=args.verify_player)
         return
+    local_library_hint = None
+    if PAIRED_ROOT is not None:
+        from desktop.windows_private_mod_library import find_existing_private_vault
+        local_library_hint = find_existing_private_vault
     root = tk.Tk()
     composer_ui.Composer(root, preview_available=PAIRED_ROOT is not None, paired_root=PAIRED_ROOT,
-                         allow_library_choice=PAIRED_ROOT is not None)
+                         allow_library_choice=PAIRED_ROOT is not None, local_library_hint=local_library_hint)
     root.mainloop()
 
 

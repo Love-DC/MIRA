@@ -431,7 +431,7 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(self.parent.read_bytes(), self.original)
 
     def make_window(self, *, godot=None, preview_available=True, paired_root=None, mod_library=None,
-                    allow_library_choice=False):
+                    allow_library_choice=False, local_library_hint=None):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -440,7 +440,8 @@ class ComposerTest(unittest.TestCase):
             self.skipTest(f"Tk display unavailable: {exc}")
         self.addCleanup(root.destroy)
         ui = Composer(root, self.parent, godot=godot, preview_available=preview_available,
-                      paired_root=paired_root, mod_library=mod_library, allow_library_choice=allow_library_choice)
+                      paired_root=paired_root, mod_library=mod_library, allow_library_choice=allow_library_choice,
+                      local_library_hint=local_library_hint)
         root.update()
         self.assertTrue(ui.winfo_viewable())
         return root, ui
@@ -1369,6 +1370,37 @@ class ComposerTest(unittest.TestCase):
                 self.assertEqual(self.parent.read_bytes(), source_bytes)
                 self.assertEqual({path: path.read_bytes() for path in folder.iterdir()}, original_library)
                 processes.assert_not_called()
+
+    def test_creator_suggests_existing_windows_vault_only_when_user_opens_library_chooser(self):
+        home = self.parent.parent
+        suggested, chosen = home / "现有 MIRA 库", home / "自己选择的库"
+        for folder in (suggested, chosen):
+            folder.mkdir(mode=0o700)
+        bundle, _ = self.make_paired_player()
+        with patch("composer_ui.Path.cwd", return_value=home):
+            from unittest.mock import Mock
+            hint = Mock(side_effect=[None, suggested, suggested])
+            root, ui = self.make_window(paired_root=bundle, allow_library_choice=True, local_library_hint=hint)
+            root.update()
+            hint.assert_not_called()
+            self.assertIsNone(ui.mod_library)
+            choose = ui.nametowidget("local_mod_actions.choose_local_library")
+            with patch("tkinter.filedialog.askdirectory", side_effect=["", "", str(chosen), ""]) as picker:
+                choose.invoke()
+                self.assertEqual(picker.call_args.kwargs["initialdir"], home)
+                choose.invoke()
+                self.assertEqual(picker.call_args.kwargs["initialdir"], suggested)
+                self.assertIsNone(ui.mod_library)
+                self.assertTrue(ui.preset_trial_button.instate(["disabled"]))
+                choose.invoke()
+                self.assertEqual(picker.call_args.kwargs["initialdir"], suggested)
+                self.assertEqual(ui.mod_library, chosen)
+                self.assertTrue(ui.preset_trial_button.instate(["!disabled"]))
+                choose.invoke()
+                self.assertEqual(picker.call_args.kwargs["initialdir"], chosen)
+                self.assertEqual(hint.call_count, 3)
+        self.assertEqual(list(suggested.iterdir()), [])
+        self.assertEqual(list(chosen.iterdir()), [])
 
     def test_local_preset_trial_requires_exact_pins_and_changes_only_the_draft(self):
         from assembly_mod_profile import export_assembly_mod, import_assembly_mod
