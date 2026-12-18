@@ -17,6 +17,23 @@ ISOLATED_SPAWN_BORDER = "#ed977c"
 COLORS = {".": "#263b44", "#": "#a98760", "A": "#f3c27c", "B": "#92d9e4"}
 
 
+def stroke_cells(first, last):
+    x, y = first
+    end_x, end_y = last
+    dx, dy = abs(end_x - x), -abs(end_y - y)
+    sx, sy = (1 if x < end_x else -1), (1 if y < end_y else -1)
+    error = dx + dy
+    while (x, y) != (end_x, end_y):
+        twice = 2 * error
+        if twice >= dy:
+            error += dy
+            x += sx
+        if twice <= dx:
+            error += dx
+            y += sy
+        yield x, y
+
+
 class FieldGrid:
     def __init__(self, data):
         self.rows = [list(row) for row in check_board(data).decode("ascii").splitlines()]
@@ -51,6 +68,7 @@ class FieldEditor(ttk.Frame):
         self.player = None
         self._player_watch = None
         self._tiles = {}
+        self._stroke = None
         self.show_connections = tk.BooleanVar(master=root, value=False)
         root.title("Assembly · 自制地图")
         root.protocol("WM_DELETE_WINDOW", self._close_window)
@@ -63,6 +81,8 @@ class FieldEditor(ttk.Frame):
         self.canvas.pack(pady=8)
         self.canvas.bind("<ButtonPress-1>", self._paint)
         self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._end_stroke)
+        self.canvas.bind("<Leave>", self._end_stroke)
         options = ttk.Frame(self)
         options.pack(fill="x")
         self.routes = tk.StringVar(master=root, value="grid_astar")
@@ -134,19 +154,41 @@ class FieldEditor(ttk.Frame):
                        ISOLATED_SPAWN_BORDER if cell == other_spawn else CELL_BORDER)
             self.canvas.itemconfigure(rectangle, outline=outline)
 
-    def _paint(self, event):
-        try:
-            changed = self.field.paint(event.x // CELL, event.y // CELL, self.tool.get())
-        except ValueError as error:
-            self.status.set(str(error))
-            return
+    @staticmethod
+    def _cell(event):
+        x, y = event.x // CELL, event.y // CELL
+        return (x, y) if 0 <= x < 32 and 0 <= y < 24 else None
+
+    def _end_stroke(self, _event):
+        self._stroke = None
+
+    def _paint_cells(self, cells, mark):
+        changed = False
+        blocked = None
+        for x, y in cells:
+            try:
+                changed = self.field.paint(x, y, mark) or changed
+            except ValueError as error:
+                blocked = str(error)
         if changed:
             self.status.set("地图已修改；先另存再试玩。")
             self._draw()
+        elif blocked:
+            self.status.set(blocked)
+
+    def _paint(self, event):
+        cell, mark = self._cell(event), self.tool.get()
+        self._stroke = (cell, mark) if cell is not None and mark in ("#", ".") else None
+        if cell is not None:
+            self._paint_cells((cell,), mark)
 
     def _drag(self, event):
-        if self.tool.get() in ("#", "."):
-            self._paint(event)
+        cell, mark = self._cell(event), self.tool.get()
+        before = self._stroke
+        self._stroke = (cell, mark) if cell is not None and mark in ("#", ".") else None
+        if self._stroke is not None:
+            cells = stroke_cells(before[0], cell) if before is not None and before[1] == mark else (cell,)
+            self._paint_cells(cells, mark)
 
     def _close_window(self):
         if self.field.bytes() != self.baseline and not messagebox.askokcancel(
