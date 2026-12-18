@@ -399,6 +399,26 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(self.child.read_bytes(), saved)
             self.assertEqual(self.parent.read_bytes(), before)
 
+    def test_new_preserves_dirty_draft_until_explicit_discard(self):
+        root, ui = self.make_window()
+        original = self.parent.read_bytes()
+        ui.fog.set(NO_FOG)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        with patch("composer_ui.messagebox.askokcancel", return_value=False) as confirm:
+            ui.new_button.invoke()
+            self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+            self.assertEqual(ui.parent_path, self.parent)
+            self.assertEqual(ui.fog.get(), NO_FOG)
+            self.assertFalse(self.child.exists())
+        with patch("composer_ui.messagebox.askokcancel", return_value=True) as confirm:
+            ui.new_button.invoke()
+            confirm.assert_called_once()
+            self.assertIsNone(ui.parent_path)
+            self.assertEqual(ui._draft_state(), ui._clean_draft)
+        self.assertEqual(self.parent.read_bytes(), original)
+        self.assertFalse(self.child.exists())
+
     def test_new_creator_explains_active_components_without_inferring_unused_sources(self):
         root, ui = self.make_window()
         root.geometry("481x439")
