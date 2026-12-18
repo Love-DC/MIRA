@@ -39,10 +39,10 @@ func verify_snapshot_recovery() -> bool:
 	var first: Array[Vector2i] = [Vector2i(1, 1), Vector2i(2, 1)]
 	var second: Array[Vector2i] = [Vector2i(2, 1), Vector2i(2, 2)]
 	var newer: Array[Vector2i] = [Vector2i(4, 4), Vector2i(4, 3)]
-	var initial := checkpoint.call("write_snapshot", path, first) == OK and not FileAccess.file_exists(backup)
-	var rotated := checkpoint.call("write_snapshot", path, second) == OK and FileAccess.file_exists(backup)
+	var initial: bool = checkpoint.call("write_snapshot", path, first) == OK and not FileAccess.file_exists(backup)
+	var rotated: bool = checkpoint.call("write_snapshot", path, second) == OK and FileAccess.file_exists(backup)
 	var current: Dictionary = checkpoint.call("read_snapshot", path)
-	var primary := current.get("positions", []) == second and not current.get("recovered", false)
+	var primary: bool = current.get("positions", []) == second and not current.get("recovered", false)
 	var corrupt := FileAccess.open(path, FileAccess.WRITE)
 	if corrupt == null:
 		return false
@@ -50,12 +50,12 @@ func verify_snapshot_recovery() -> bool:
 	corrupt.close()
 	var backup_bytes := FileAccess.get_file_as_string(backup)
 	var repaired: Dictionary = checkpoint.call("read_snapshot", path)
-	var restored := repaired.get("positions", []) == first and repaired.get("recovered", false) \
+	var restored: bool = repaired.get("positions", []) == first and repaired.get("recovered", false) \
 		and FileAccess.get_file_as_string(path) == "invalid test checkpoint"
 	var other_read: Dictionary = checkpoint.call("read_snapshot", other)
 	var backup_alias: Dictionary = checkpoint.call("read_snapshot", backup)
 	var isolated := not bool(other_read.get("ok", false)) and not bool(backup_alias.get("ok", false))
-	var renewed := checkpoint.call("write_snapshot", path, newer) == OK \
+	var renewed: bool = checkpoint.call("write_snapshot", path, newer) == OK \
 		and FileAccess.get_file_as_string(backup) == backup_bytes
 	var resumed: Dictionary = checkpoint.call("read_snapshot", path)
 	renewed = renewed and resumed.get("positions", []) == newer and not resumed.get("recovered", false)
