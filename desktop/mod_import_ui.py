@@ -484,6 +484,21 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
                                        heading + " 未导入、未启用。", rows)
     close = ttk.Button(panel, text="关闭", name="close_handoff", command=window.destroy)
     close.grid(row=2, columnspan=2, sticky="e")
+
+    def offer_reviewed_preset():
+        def save():
+            from desktop.mod_handoff_preset_ui import save_received_preset
+
+            destination = save_received_preset(window, folder, library, report["pins"])
+            if destination is not None:
+                window.destroy()
+                show_preset_preview(root, parent, destination, on_import=on_import)
+
+        ttk.Button(panel, name="save_received_preset", text="另存交接预设…",
+                   command=save).grid(row=3, columnspan=2, sticky="w", pady=(6, 0))
+
+    if valid and local and not local["missing"]:
+        offer_reviewed_preset()
     if valid and local and local["missing"]:
         destination = "新建本地 MOD 库并导入" if new_library else "导入当前本地 MOD 库"
         def confirm_import():
@@ -513,7 +528,8 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
             panel.nametowidget("heading").configure(
                 text=f"已导入 {imported} 项到本地 MOD 库。未启用任何 MOD。\n"
                      f"已验证的记录存放在：{library}\n"
-                     "原 ZIP 仍在交接文件夹。返回库，选中要纳入的条目，再点「导出 MOD 预设」。")
+                     "原 ZIP 仍在交接文件夹。可另存作者的精确版本与启停，无需回库重新选择。")
+            offer_reviewed_preset()
             if on_import is not None:
                 on_import()
             if on_return is not None:
