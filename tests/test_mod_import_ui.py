@@ -323,3 +323,72 @@ class ModImportUITests(unittest.TestCase):
                          [(name, pins[name]["sha256"]) for name in ("studio.flax", "studio.loom")])
         self.assertEqual({path.name: path.read_bytes() for path in sender.iterdir()}, sender_bytes)
         self.assertEqual(preset.read_bytes(), original_preset)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_checks_received_handoff_folder_without_importing(self):
+        import json
+
+        import tkinter as tk
+
+        def click(widget):
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                widget.event_generate(event, x=8, y=8)
+                widget.update()
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        folder = parent / "received"
+        folder.mkdir()
+        pins, packages = {}, {}
+        for name, factor in (("studio.good", 1), ("studio.duplicate", 1),
+                             ("studio.missing", 1), ("studio.missing", 2), ("studio.extra", 1)):
+            source = parent / "fixture.json"
+            source.write_text(json.dumps({"schema": 1, "id": name, "version": 1,
+                                          "default_enabled": False, "provider": "content",
+                                          "work_time_factor": factor}), encoding="utf-8")
+            payload, descriptor = validate(source)
+            packages[name, factor] = archive(payload, descriptor)
+            if factor == 1 and name != "studio.extra":
+                pins[name] = {"version": 1, "sha256": descriptor["sha256"], "enabled": True}
+
+        files = {
+            "good.zip": packages["studio.good", 1],
+            "copy1.zip": packages["studio.duplicate", 1],
+            "copy2.zip": packages["studio.duplicate", 1],
+            "wrong.zip": packages["studio.missing", 2],
+            "extra.zip": packages["studio.extra", 1],
+            "broken.zip": b"not zip",
+            "preset.json": json.dumps({"schema": 1, "pins": pins}).encode(),
+        }
+        for filename, payload in files.items():
+            (folder / filename).write_bytes(payload)
+        # The exact package exists outside the selected folder and must not count.
+        (parent / "outside.zip").write_bytes(packages["studio.missing", 1])
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        action = view.nametowidget("library.review_handoff")
+        with patch("tkinter.filedialog.askdirectory", return_value=str(folder)) as picker:
+            click(action)
+        picker.assert_called_once()
+        preview = next(child for child in view.winfo_children() if isinstance(child, tk.Toplevel))
+        panel = preview.nametowidget("handoff_preview")
+        heading = panel.nametowidget("heading").cget("text")
+        result = panel.nametowidget("result")
+        text = result.get("1.0", "end")
+        self.assertIn("本地库仍缺 3 个精确条目", heading)
+        self.assertIn("未导入、未启用", heading)
+        self.assertEqual(result.cget("state"), "disabled")
+        self.assertIn("studio.good · 版本 1 · 匹配：good.zip", text)
+        self.assertIn("studio.missing · 版本 1 · 交接缺少原始 ZIP", text)
+        self.assertIn("重复的精确 ZIP（请只保留一份）：copy1.zip、copy2.zip", text)
+        self.assertIn("版本或 SHA-256 不匹配：wrong.zip", text)
+        self.assertIn("多余 ZIP（预设未选择）：extra.zip", text)
+        self.assertIn("无法验证：broken.zip", text)
+        self.assertNotIn("outside.zip", text)
+        self.assertEqual({file.name: file.read_bytes() for file in folder.iterdir()}, files)
+        self.assertEqual(list(library.iterdir()), [])

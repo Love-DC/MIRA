@@ -1,12 +1,14 @@
-"""Copy explicitly selected, permitted original MOD packages for one local preset."""
+"""Inspect or copy original MOD packages for one local preset; never activate them."""
+from itertools import islice
 import os
 from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
+from zipfile import BadZipFile
 
 from mods import profile
 from mods.import_package import MAX_ZIP, verify_package
-from mods.library_profiles import plan_library_selection, private_library
+from mods.library_profiles import _validated_pins, plan_library_selection, private_library, review_library_preset
 
 
 def _small_file(path, limit):
@@ -82,3 +84,47 @@ def export_original_packages(library, preset, archives, destination, *, redistri
                 pass
         raise
     return len(archives)
+
+
+def inspect_received_handoff(folder, library):
+    """Compare only direct sibling ZIPs with a bounded, validated preset; write no user data."""
+    folder = Path(folder)
+    attrs = folder.lstat()
+    profile.need(stat.S_ISDIR(attrs.st_mode)
+                 and not getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                 "请选择真实的交接文件夹")
+    items = list(islice(folder.iterdir(), 65))
+    profile.need(len(items) <= 64, "交接文件夹内容过多，仅支持最多 64 项")
+    preset_bytes = _small_file(folder / "preset.json", profile.MAX)
+    with TemporaryDirectory(prefix="mira-mod-received-handoff-") as temp:
+        scratch = Path(temp)
+        preset = scratch / "preset.json"
+        preset.write_bytes(preset_bytes)
+        selection, _ = profile.read(preset)
+        pins = _validated_pins(selection)
+        profile.need(0 < len(pins) <= 32, "交接预设需要 1–32 个精确条目")
+        matches = {name: [] for name in pins}
+        issues = []
+        staged = scratch / "verify.zip"
+        for item in sorted(items, key=lambda path: (path.name.casefold(), path.name)):
+            if item.suffix.lower() != ".zip":
+                continue
+            try:
+                staged.write_bytes(_small_file(item, MAX_ZIP))
+                manifest = verify_package(staged)
+            except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError):
+                issues.append(("无法验证", item.name))
+                continue
+            name = manifest["id"]
+            pin = pins.get(name)
+            if pin is None:
+                issues.append(("多余 ZIP（预设未选择）", item.name))
+            elif pin["version"] != manifest["version"] or pin["sha256"] != manifest["sha256"]:
+                issues.append(("版本或 SHA-256 不匹配", item.name))
+            else:
+                matches[name].append(item.name)
+        try:
+            local = review_library_preset(library, preset)
+        except (OSError, ValueError, RecursionError):
+            local = None
+        return {"pins": pins, "matches": matches, "issues": issues, "local": local}
