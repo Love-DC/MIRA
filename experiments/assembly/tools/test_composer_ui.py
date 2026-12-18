@@ -369,6 +369,12 @@ class ComposerTest(unittest.TestCase):
                 dialog.return_value.result = ("河风", "砾光")
                 ui.names_button.invoke()
             root.update()
+            invalid = self.child.with_name("invalid-draft.json")
+            invalid.write_text("{broken", encoding="utf-8")
+            with patch("composer_ui.filedialog.askopenfilename", return_value=str(invalid)):
+                ui.open_button.invoke()
+            self.assertIn("未打开组合", ui.status.get())
+
             confirm.return_value = False
             close()
             self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
@@ -1367,9 +1373,10 @@ class ComposerTest(unittest.TestCase):
                        return_value=str(self.child.with_name("missing.json"))):
                 ui.open_button.invoke()
             self.assertIn("未打开组合", ui.status.get())
-            self.assertTrue(ui.play_button.instate(["disabled"]))
+            self.assertTrue(ui.play_button.instate(["!disabled"]))
             ui.play_button.invoke()
             process.assert_not_called()
+            self.assertIn("组合有变化", ui.status.get())
 
     def test_compact_work_details_scroll_without_hiding_save_play_or_mod_actions(self):
         from scout_names import write_pair
@@ -1818,8 +1825,10 @@ class ComposerTest(unittest.TestCase):
             with patch("tkinter.filedialog.askopenfilename", return_value=str(remix)):
                 cold_b.open_button.invoke()
             self.assertEqual(cold_b.import_origin.declared_upstream, source)
-            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(bundle_to_c)):
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(bundle_to_c)) as save_dialog:
                 cold_b.share_button.invoke()
+            self.assertEqual(save_dialog.call_args.kwargs["initialfile"],
+                             remix.name[:-len(SUFFIX)] + "-副本" + SUFFIX)
             self.assertEqual(bundle_to_c.read_bytes(), remix.read_bytes())
         finally:
             unavailable.rename(package)
@@ -1930,13 +1939,20 @@ class ComposerTest(unittest.TestCase):
         with patch("composer_ui.subprocess.Popen") as play:
             open_path(package)
             old_origin = ui.import_origin
+            old_preview = ui.saved_preview
+            old_names = ui.scout_names
+            original = package.read_bytes()
             expect_save("另存作品包…", SUFFIX)
             for bad in (bad_package, bad_json):
                 open_path(bad)
                 self.assertIs(ui.import_origin, old_origin)
                 self.assertEqual(ui.active_package, package)
-                self.assertTrue(ui.play_button.instate(["disabled"]))
-                self.assertTrue(ui.share_button.instate(["disabled"]))
+                self.assertIn("未打开", ui.status.get())
+                self.assertEqual(ui.saved_preview, old_preview)
+                self.assertEqual(ui.scout_names, old_names)
+                self.assertTrue(ui.play_button.instate(["!disabled"]))
+                self.assertTrue(ui.share_button.instate(["!disabled"]))
+                self.assertEqual(package.read_bytes(), original)
                 expect_save("另存作品包…", SUFFIX)
             open_path(self.parent)
             self.assertIsNone(ui.import_origin)
@@ -2004,19 +2020,25 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(list(library.iterdir()), [])
         self.assertEqual(damaged.read_bytes(), b"not ZIP data")
 
-    def test_bad_package_clears_old_play_and_share_targets(self):
+    def test_bad_package_preserves_old_local_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)
         with patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)):
             ui.open_button.invoke()
         self.assertTrue(ui.share_button.instate(["!disabled"]))
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        prior_preview = ui.saved_preview
+        prior_bytes = self.parent.read_bytes()
         bad = self.child.with_name("bad.mira-assembly.zip")
         bad.write_bytes(b"not a work package")
         with patch("tkinter.filedialog.askopenfilename", return_value=str(bad)):
             ui.open_button.invoke()
         self.assertIn("未打开作品包", ui.status.get())
-        self.assertTrue(ui.share_button.instate(["disabled"]))
-        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertEqual(ui.parent_path, self.parent)
+        self.assertEqual(ui.saved_preview, prior_preview)
+        self.assertEqual(self.parent.read_bytes(), prior_bytes)
+        self.assertTrue(ui.share_button.instate(["!disabled"]))
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
 
     def test_play_requires_opt_in_save_and_its_own_click(self):
         _, ui = self.make_window(godot=self.engine)

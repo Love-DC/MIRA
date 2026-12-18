@@ -615,7 +615,6 @@ class Composer(ttk.Frame):
             self._load(path, opened=True)
 
     def _open_package(self, package):
-        self._clear_play_selection()
         folder = None
         try:
             folder = Path(tempfile.mkdtemp(prefix="mira-assembly-work-")).resolve()
@@ -669,8 +668,6 @@ class Composer(ttk.Frame):
                     self._discard_import(selection)
 
     def _load(self, path, *, opened=False, package=None, receipt=None):
-        if opened:
-            self._clear_play_selection()
         try:
             selection = inspect(path)
         except (OSError, ValueError) as exc:
@@ -1151,8 +1148,13 @@ class Composer(ttk.Frame):
         if self.saved_preview is None:
             return
         path, expected = self.saved_preview
+        suggested_name = f"{path.stem}{share_assembly.SUFFIX}"
+        if self.active_package is not None and self.import_origin is not None:
+            # The imported recipe always has a generic temporary filename.
+            stem = self.active_package.name[:-len(share_assembly.SUFFIX)]
+            suggested_name = f"{stem}-副本{share_assembly.SUFFIX}"
         destination = filedialog.asksaveasfilename(
-            parent=self, title="分享作品为一个文件", initialfile=f"{path.stem}{share_assembly.SUFFIX}",
+            parent=self, title="分享作品为一个文件", initialfile=suggested_name,
             defaultextension=share_assembly.SUFFIX, confirmoverwrite=False,
             filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
         )
