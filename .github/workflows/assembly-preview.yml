@@ -152,6 +152,15 @@ jobs:
           if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
           python -m unittest discover -s examples/assembly-reviewed-route -p test_reviewed_route_creator.py -v
           if ($LASTEXITCODE -ne 0) { throw 'Source Creator click did not open and close its own reviewed sample.' }
+      - name: Customize a bundled scenario in the Windows Creator and play the draft explicitly
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
+          python -m unittest discover -s experiments/assembly/tools -p test_composer_sample_draft_native.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'The editable bundled scenario did not reach its isolated Player.' }
       - name: Verify interchangeable adapter behavior
         shell: pwsh
         env:
