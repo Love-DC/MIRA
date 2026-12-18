@@ -124,6 +124,17 @@ jobs:
           $choice | ConvertTo-Json | Set-Content -LiteralPath $fixture -Encoding utf8
           & $env:GODOT --headless --path $project --script res://route_preview_test.gd -- --composition $fixture --draft-preview
           if ($LASTEXITCODE -ne 0) { throw 'Read-only route preview changed orders or queried through fog.' }
+      - name: Verify and explicitly open the fixed reviewed route in the Windows Player
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing exact local Godot.' }
+          python examples/assembly-reviewed-route/run_reviewed_route.py --godot $env:MIRA_REAL_GODOT
+          if ($LASTEXITCODE -ne 0) { throw 'The default reviewed-route contract verification failed.' }
+          python -m unittest discover -s examples/assembly-reviewed-route -p test_reviewed_route_player.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'The explicit reviewed-route Player window did not open and close.' }
       - name: Verify interchangeable adapter behavior
         shell: pwsh
         env:

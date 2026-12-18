@@ -12,6 +12,16 @@ python examples/assembly-reviewed-route/run_reviewed_route.py
 
 If it is not on PATH, add `--godot <trusted-local-Godot-executable>` (the Windows console executable makes the result visible in your terminal). The command copies the demo into a disposable directory, registers **only** this example in that copy and changes only its draft's route selection. It then runs the existing obstacle, invalid-route and scout-movement verifier. It accepts no script or package path, downloads nothing, changes no project registration or save data, and cleans up its own directory. It returns the verifier's exit code.
 
+## Play the same reviewed example
+
+After reviewing the same fixed two source files, run:
+
+```powershell
+python examples/assembly-reviewed-route/run_reviewed_route.py --play --godot "C:/Godot/Godot.exe"
+```
+
+No registration edits are necessary. The regular Player window opens in a disposable draft with only the reviewed route provider selected. Close it to clean up. The ordinary command without `--play` remains a headless contract check.
+
 ## Review and register locally by hand
 
 This folder is **outside** the exported Assembly project and stays unregistered in MIRA. Ordinary MOD/share ZIPs and composition files cannot add provider code. An Assembly developer who has reviewed the source can use a clean throwaway copy of the Assembly project:
