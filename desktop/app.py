@@ -215,9 +215,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         operation_notice = (target, notice)
         if updated is not None:
             local_windows_test_launch = updated
-        picked = listing.curselection()
-        if picked and (rows[picked[0]]["app_id"], rows[picked[0]]["channel"]) == target:
-            refresh()
+        refresh(preserve_help=True)
 
     def do_test_operation(row, operation, *, progress, failed):
         nonlocal pending_operation, operation_notice
@@ -317,16 +315,18 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                                  "上个版本已变更、正在使用版本仓或未通过校验。未切换版本。", parent=root)
         refresh()
 
-    def refresh(_=None):
+    def refresh(_=None, *, preserve_help=False):
         nonlocal help_open, rollback_shown, install_shown, uninstall_shown
-        help_open = False
-        help_button.configure(text="预览说明")
+        if not preserve_help or not help_open:
+            help_open = False
+            help_button.configure(text="预览说明")
         picked = listing.curselection()
         if local_windows_test_launch is not None:
             selected = rows[picked[0]] if picked else None
             identity = (selected["app_id"], selected["channel"]) if selected else None
-            busy_here = pending_operation is not None and pending_operation[0] == identity
-            install_shown = local_windows_test_launch.install_candidate(selected) if selected and not busy_here else None
+            globally_busy = pending_operation is not None
+            busy_here = globally_busy and pending_operation[0] == identity
+            install_shown = local_windows_test_launch.install_candidate(selected) if selected and not globally_busy else None
             actions[0].configure(text="安装已批准版本" if install_shown is not None else "安装",
                                  command=install_selected_test,
                                  state="normal" if install_shown is not None else "disabled")
@@ -336,9 +336,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not busy_here else None
             rollback_button.configure(command=rollback_selected_test,
                                       state="normal" if rollback_shown is not None else "disabled")
-            uninstall_shown = local_windows_test_launch.uninstall_candidate(selected) if selected and not busy_here else None
+            uninstall_shown = local_windows_test_launch.uninstall_candidate(selected) if selected and not globally_busy else None
             uninstall_button.configure(command=uninstall_selected_test,
                                        state="normal" if uninstall_shown is not None else "disabled")
+        if preserve_help and help_open:
+            return
         if picked:
             row = rows[picked[0]]
             if fixture_panel is not None and has_fixture_entry:
@@ -362,6 +364,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                         hint += "\n当前安装版本仍可单独启动。"
                 if busy_here:
                     hint = pending_operation[1] + "你可以继续浏览其他条目。"
+                elif globally_busy:
+                    hint += "\n另一个安装或卸载操作正在进行，完成后可继续。"
                 if operation_notice is not None and operation_notice[0] == identity:
                     hint = f"{operation_notice[1]}\n{hint}"
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")

@@ -478,6 +478,19 @@ class LocalWindowsLaunchTest(TestCase):
         host = replace(config, sequence=1, install_sequence=2, open_updater=nullcontext)
         started, release = Event(), Event()
         tk_thread = get_ident()
+        other_approved = {"app_id": "another-approved-test", "channel": "preview"}
+        real_install_candidate = LocalWindowsTestLaunch.install_candidate
+        real_uninstall_candidate = LocalWindowsTestLaunch.uninstall_candidate
+
+        def install_candidate(current, selected):
+            if selected == other_approved:
+                return SimpleNamespace(sequence=4)
+            return real_install_candidate(current, selected)
+
+        def uninstall_candidate(current, selected):
+            if selected == other_approved:
+                return (object(), None)
+            return real_uninstall_candidate(current, selected)
 
         async def simulated_install(installing_host, selected, offer):
             self.assertIs(installing_host, host)
@@ -492,8 +505,10 @@ class LocalWindowsLaunchTest(TestCase):
 
         with (patch.object(installer, "os", SimpleNamespace(name="nt")),
               patch.object(LocalWindowsTestLaunch, "install", new=simulated_install),
+              patch.object(LocalWindowsTestLaunch, "install_candidate", new=install_candidate),
+              patch.object(LocalWindowsTestLaunch, "uninstall_candidate", new=uninstall_candidate),
               patch.object(installer.subprocess, "Popen") as process):
-            root, listing, _, actions = make_window([self.other, self.row], local_windows_test_launch=host)
+            root, listing, _, actions = make_window([self.other, self.row, other_approved], local_windows_test_launch=host)
             try:
                 def wait_for(predicate):
                     until = monotonic() + 3
@@ -525,9 +540,17 @@ class LocalWindowsLaunchTest(TestCase):
                 self.assertNotIn("正在验证并安装", detail())
                 self.assertTrue(actions[0].instate(["disabled"]))
                 self.assertEqual(self.store.state()["current"], records[1])
+                select(2)
+                uninstall = actions[0].master.nametowidget("uninstall_approved_test")
+                self.assertIn("另一个安装或卸载操作正在进行", detail())
+                self.assertTrue(actions[0].instate(["disabled"]))
+                self.assertTrue(uninstall.instate(["disabled"]))
                 release.set()
-                wait_for(lambda: self.store.state()["current"] == records[2])
+                wait_for(lambda: actions[0].instate(["!disabled"]) and uninstall.instate(["!disabled"]))
+                self.assertEqual(listing.curselection(), (2,))
+                self.assertIn("发行序号 4", detail())
                 self.assertNotIn("已安装批准版本", detail())
+                self.assertEqual(self.store.state()["current"], records[2])
                 select(1)
                 wait_for(lambda: "已安装批准版本，未启动" in detail())
                 self.assertFalse(actions[1].instate(["disabled"]))
