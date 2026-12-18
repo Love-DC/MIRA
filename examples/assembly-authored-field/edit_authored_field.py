@@ -6,6 +6,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from authored_play_args import read_play_args
 from field_connectivity import connected_field
 from run_authored_field import EXAMPLE, FIXTURE, FOGS, ROUTES, check_board, read_board
 
@@ -72,6 +73,8 @@ class FieldEditor(ttk.Frame):
                          width=13).pack(side="left", padx=(4, 12))
         self.copy_play_button = ttk.Button(options, text="复制试玩参数", command=self.copy_play_args)
         self.copy_play_button.pack(side="left", padx=(2, 0))
+        self.paste_play_button = ttk.Button(options, text="粘贴试玩参数", command=self.paste_play_args)
+        self.paste_play_button.pack(side="left", padx=(6, 0))
         actions = ttk.Frame(self)
         actions.pack(fill="x", pady=(7, 0))
         ttk.Button(actions, text="打开文本地图…", command=self.open_board).pack(side="left")
@@ -113,6 +116,7 @@ class FieldEditor(ttk.Frame):
         ready = "normal" if self.saved is not None and self.field.bytes() == self.baseline else "disabled"
         self.play_button.configure(state=ready)
         self.copy_play_button.configure(state=ready)
+        self.paste_play_button.configure(state=ready)
 
     def _draw_connectivity(self):
         visible = self.show_connections.get()
@@ -233,6 +237,22 @@ class FieldEditor(ttk.Frame):
             self.player_status.set("未能复制。请稍后再试。")
             return
         self.player_status.set("已复制试玩参数，不含路径。请与地图文本一起分享；哈希只校验地图。")
+
+    def paste_play_args(self):
+        if self.saved is None or self.field.bytes() != self.baseline:
+            self.player_status.set("请先打开或另存要匹配的地图。")
+            return
+        try:
+            digest, routes, fog = read_play_args(self.clipboard_get())
+        except (tk.TclError, ValueError):
+            self.player_status.set("剪贴板不是受支持的试玩参数。请粘贴编辑器复制的三项参数。")
+            return
+        if digest != sha256(self.baseline).hexdigest():
+            self.player_status.set("参数不匹配当前加载的地图；组件选项没有更改。")
+            return
+        self.routes.set(routes)
+        self.fog.set(fog)
+        self.player_status.set("已采用匹配地图的组件选项。需要时再点试玩。")
 
     def play_board(self):
         if self.saved is None or self.field.bytes() != self.baseline:
