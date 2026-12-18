@@ -600,7 +600,6 @@ class Composer(ttk.Frame):
             self._load(path, opened=True)
 
     def _open_package(self, package):
-        self._clear_play_selection()
         folder = None
         try:
             folder = Path(tempfile.mkdtemp(prefix="mira-assembly-work-")).resolve()
@@ -654,8 +653,6 @@ class Composer(ttk.Frame):
                     self._discard_import(selection)
 
     def _load(self, path, *, opened=False, package=None, receipt=None):
-        if opened:
-            self._clear_play_selection()
         try:
             selection = inspect(path)
         except (OSError, ValueError) as exc:
