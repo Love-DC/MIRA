@@ -797,6 +797,9 @@ class Composer(ttk.Frame):
             messagebox.showwarning("未比较作品", "所选文件与声明的上游 SHA-256 不匹配。当前作品和草稿未改动。",
                                    parent=self)
             return
+        except share_assembly.LocalWorkPathError as error:
+            messagebox.showwarning("未比较作品", f"{error}。当前作品和草稿未改动。", parent=self)
+            return
         except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError):
             messagebox.showwarning("未比较作品", "请选择可读取、受支持的本地 MIRA 作品包。当前作品和草稿未改动。",
                                    parent=self)

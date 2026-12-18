@@ -179,18 +179,30 @@ class WorkFingerprintMismatch(ValueError):
     """The selected local archive is not the declared upstream bytes."""
 
 
+class LocalWorkPathError(ValueError):
+    """The selected path is not a supported local, non-redirected path."""
+
+
 def read_matching_work(package, *, fingerprint):
     """Validate an exact local work archive in memory without extracting it."""
     package = _package_path(package)
-    if not package.is_absolute() or package.as_posix().startswith("//"):
-        raise ValueError("请选择本地磁盘上的作品包")
+    if not package.is_absolute() or package.as_posix().startswith("//") or ".." in package.parts:
+        raise LocalWorkPathError("请选择本地磁盘上的完整作品包路径")
     if os.name == "nt":
-        from ctypes import windll
+        from ctypes import WinDLL, c_uint, c_wchar_p
 
-        if windll.kernel32.GetDriveTypeW(str(package.anchor)) not in (2, 3, 5, 6):
-            raise ValueError("请选择本地磁盘上的作品包")
-    if package.resolve(strict=True) != package:
-        raise ValueError("请选择非链接的本地作品包")
+        drive_type = WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        drive_type.argtypes = (c_wchar_p,)
+        drive_type.restype = c_uint
+        if drive_type(package.anchor) not in (2, 3, 5, 6):
+            raise LocalWorkPathError("请选择实际的本地磁盘，不使用网络或未识别的驱动器")
+    # Compare file properties, not Windows path spellings: a short/long-name
+    # spelling may resolve differently even when no links are traversed.
+    for ancestor in reversed(package.parents):
+        attrs = ancestor.lstat()
+        if (not stat.S_ISDIR(attrs.st_mode)
+                or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise LocalWorkPathError("请选择不经链接或重定向的本地作品包")
     raw = _read_regular(package, PACKAGE_LIMIT)
     if sha256(raw).hexdigest() != _fingerprint(fingerprint):
         raise WorkFingerprintMismatch("所选文件与声明的上游指纹不一致")
