@@ -105,6 +105,10 @@ def dependency_choices(library: Path, main: ImportedChoice) -> list[ImportedChoi
                              and (data.get("id"), data.get("version")) == needed)
 
 
+class NonAssemblyContentError(profile.Invalid):
+    """A verified data MOD has no Assembly route/fog selection."""
+
+
 def _selection_values(manifest: dict) -> dict:
     values = manifest.get("assembly_selection")
     profile.need(isinstance(values, dict) and values and set(values) <= {"routes", "fog"},
@@ -168,6 +172,8 @@ def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:
     providers = compose_demo._providers(catalog)
 
     def require_assembly_content(manifest):
+        if "assembly_selection" not in manifest:
+            raise NonAssemblyContentError("本地数据 MOD 未声明 Assembly 组装选项")
         fields = _selection_values(manifest)
         compose_demo._check(catalog.parent, providers, {**compose_demo.new_selection(), **fields})
 
@@ -283,6 +289,8 @@ def prepare_preset_trial(library: Path, pins: Path, draft: dict) -> tuple[dict, 
     choices = tuple(ImportedChoice(item["id"], item["version"], item["sha256"]) for item in planned)
     manifests = [_exact_manifest(library, choice) for choice in choices]
     primary = [choice for choice, manifest in zip(choices, manifests) if "assembly_selection" in manifest]
+    if not primary:
+        raise NonAssemblyContentError("预设中的数据 MOD 未声明 Assembly 组装选项")
     if len(primary) != 1:
         raise AssemblyPresetScopeError("预设需包含且仅包含一套组装选项")
     main = primary[0]

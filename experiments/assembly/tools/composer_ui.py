@@ -1013,16 +1013,26 @@ class Composer(ttk.Frame):
             self.status.set("这个文件名是作品包格式。请用「打开组合或作品包…」，"
                             "不要用「导入本地 MOD ZIP…」。")
             return
+        adapter = None
         try:
-            selected = self._mod_adapter().import_assembly_mod(path, self.mod_library)
+            adapter = self._mod_adapter()
+            selected = adapter.import_assembly_mod(path, self.mod_library)
         except BadZipFile:
             self.status.set("未导入本地 MOD：文件不是可读取的 ZIP，或 ZIP 已损坏。")
             return
         except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
-            self.status.set(f"未导入本地 MOD：{exc}")
+            if adapter is not None and isinstance(exc, adapter.NonAssemblyContentError):
+                self._guide_non_assembly_mod(importing=True)
+            else:
+                self.status.set(f"未导入本地 MOD：{exc}")
             return
         self.status.set(f"已导入 {selected.mod_id} · 版本 {selected.version} · {selected.sha256[:12]}。"
                         "未启用，未修改草稿。")
+
+    def _guide_non_assembly_mod(self, *, importing=False):
+        outcome = "未导入或加载，当前草稿未改。" if importing else "未加载或启动，当前草稿未改。"
+        self.status.set("数据校验通过，但没有 Assembly 组装选项。请回 MIRA「本地 MOD 库」管理，"
+                        "按发布者说明在适用的游戏中使用。" + outcome)
 
     def _apply_local_mod(self):
         if self.mod_library is None or self.parent_value is None:
@@ -1132,6 +1142,8 @@ class Composer(ttk.Frame):
         except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
             if adapter is not None and isinstance(exc, adapter.AssemblyPresetInactiveError):
                 self.status.set("这份预设的 MOD 全部停用。保持这些停用状态，当前草稿未改、未保存，也未启动试玩。")
+            elif adapter is not None and isinstance(exc, adapter.NonAssemblyContentError):
+                self._guide_non_assembly_mod()
             elif adapter is not None and isinstance(exc, adapter.AssemblyPresetScopeError):
                 self.status.set(f"本地 MOD 已齐，但这份预设不能用于组装实验：{exc}。"
                                 "请在 MOD 库另导出一份只选一套组装选项及其依赖的预设。当前草稿未改。")
