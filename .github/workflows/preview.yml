@@ -219,6 +219,20 @@ jobs:
           $otherKey = Join-Path $uninstallRoot ($otherName + '_is1')
           $otherBefore = Get-ItemProperty -LiteralPath $otherKey -Name DisplayName, UninstallString -ErrorAction SilentlyContinue | ConvertTo-Json -Compress
           Install-Preview 'setup.log'
+          foreach ($name in @('GridSearch-LICENSE.txt', 'GridSearch.md')) {
+            $installedNotice = Join-Path $installed "licenses/assembly/$name"
+            if ($env:MIRA_PACK_CREATOR -eq '1') {
+              $sourceNotice = Join-Path $PWD.Path "experiments/assembly/upstream/$name"
+              if (-not (Test-Path -LiteralPath $installedNotice -PathType Leaf) -or
+                  (Get-FileHash -LiteralPath $installedNotice -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $sourceNotice -Algorithm SHA256).Hash) {
+                throw "Installed Creator provenance bytes missing or changed: $name"
+              }
+            } elseif (Test-Path -LiteralPath $installedNotice) {
+              throw "Standard preview unexpectedly contains Creator provenance: $name"
+            }
+          }
+          $noticeState = if ($env:MIRA_PACK_CREATOR -eq '1') { 'source_bytes_identical' } else { 'absent' }
+          "MIRA_GRIDSEARCH_NOTICE $noticeState" | Tee-Object -FilePath (Join-Path $work 'gridsearch-notice.log')
           $entry = Get-ItemProperty -LiteralPath $appKey
           $otherAfter = Get-ItemProperty -LiteralPath $otherKey -Name DisplayName, UninstallString -ErrorAction SilentlyContinue | ConvertTo-Json -Compress
           if ($entry.DisplayName -notlike ($appName + ' *') -or $entry.InstallLocation.TrimEnd('\') -ine $installed -or $otherBefore -cne $otherAfter) {

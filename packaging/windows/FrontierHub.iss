@@ -32,6 +32,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\..\dist\FrontierHub\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#ifdef MiraWithCreator
+Source: "..\..\experiments\assembly\upstream\GridSearch-LICENSE.txt"; DestDir: "{app}\licenses\assembly"; Flags: ignoreversion
+Source: "..\..\experiments\assembly\upstream\GridSearch.md"; DestDir: "{app}\licenses\assembly"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\{#MiraPreviewName}"; Filename: "{app}\FrontierHub.exe"
