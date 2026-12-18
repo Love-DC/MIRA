@@ -22,8 +22,13 @@ def private_library(library):
 
 
 def plan_library(library, selection):
-    library = private_library(library)
     selected, _ = profile.read(Path(selection))
+    return plan_library_selection(library, selected)
+
+
+def plan_library_selection(library, selected):
+    """Validate an in-memory exact selection through the existing preview planner."""
+    library = private_library(library)
     profile.fields(selected, "schema pins", "selection")
     pins = selected["pins"]
     profile.need(type(selected["schema"]) is int and selected["schema"] == 1

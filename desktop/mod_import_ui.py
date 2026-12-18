@@ -6,7 +6,8 @@ from zipfile import BadZipFile
 
 from mods import profile
 from mods.import_package import import_package
-from tools.mod_creator import validate
+from mods.library_profiles import plan_library_selection
+from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
 MAX_RECORDS = 512
@@ -61,7 +62,7 @@ def read_library(parent):
 
 def show_library(root, parent):
     import tkinter as tk
-    from tkinter import messagebox, ttk
+    from tkinter import filedialog, messagebox, ttk
 
     try:
         records, damaged, limited = read_library(parent)
@@ -74,8 +75,10 @@ def show_library(root, parent):
     body.pack(fill="both", expand=True)
     body.columnconfigure(0, weight=1)
     body.rowconfigure(1, weight=1)
-    ttk.Label(body, text="只显示已验证的导入记录，不代表已启用。").grid(row=0, columnspan=2, sticky="w")
-    listing = tk.Listbox(body, width=52, height=8, name="records", exportselection=False)
+    ttk.Label(body, text="只显示已验证的导入记录。用 Ctrl 或 Shift 多选，导出仅用于预览的预设。",
+              wraplength=380).grid(row=0, columnspan=2, sticky="w")
+    listing = tk.Listbox(body, width=52, height=8, name="records", exportselection=False,
+                         selectmode=tk.EXTENDED)
     scrollbar = ttk.Scrollbar(body, command=listing.yview)
     listing.configure(yscrollcommand=scrollbar.set)
     listing.grid(row=1, column=0, sticky="nsew", pady=6)
@@ -95,12 +98,13 @@ def show_library(root, parent):
 
     def selected_digest():
         selected = listing.curselection()
-        return records[selected[0]][2] if selected else None
+        return records[selected[0]][2] if len(selected) == 1 else None
 
     def refresh_selection(_event=None):
         digest = selected_digest()
         digest_detail.configure(text=f"清单 SHA-256：{digest}" if digest else "")
         copy_button.configure(state="normal" if digest else "disabled")
+        export_button.configure(state="normal" if listing.curselection() else "disabled")
         status.configure(text="")
 
     def copy_digest():
@@ -115,9 +119,53 @@ def show_library(root, parent):
             return
         status.configure(text="已复制完整 SHA-256。")
 
+    def export_preset():
+        rows = [records[index] for index in listing.curselection()]
+        if not rows:
+            return
+        pins = {
+            mod_id: {"version": version, "sha256": digest, "enabled": True}
+            for mod_id, version, digest in rows
+        }
+        if len(pins) != len(rows):
+            status.configure(text="同一个 MOD 只能选择一个版本或内容变体。")
+            return
+        preset = {"schema": 1, "pins": pins}
+        libdir = Path(parent) / LIBRARY_NAME
+        try:
+            plan_library_selection(libdir, preset)
+        except profile.DependencyNotSelected as error:
+            status.configure(text=f"请同时选择依赖 {error.dependency_id} 的版本 {error.version}。")
+            return
+        except (OSError, ValueError, RecursionError):
+            status.configure(text="所选 MOD 无法组成可用预设。请核对依赖版本或重新打开本地库。")
+            return
+        selected = filedialog.asksaveasfilename(
+            parent=window, title="导出 MOD 预设（不启用）", defaultextension=".json",
+            filetypes=[("MOD 预设 JSON", "*.json")], confirmoverwrite=False,
+        )
+        if not selected:
+            return
+        try:
+            target = Path(selected)
+            if target.suffix.lower() != ".json" or target.parent.resolve().is_relative_to(libdir.resolve()):
+                raise ValueError("expected a JSON file outside the library")
+            with target.open("xb") as output:
+                output.write(canonical(preset))
+        except FileExistsError:
+            status.configure(text="文件已存在，未覆盖。请另选文件名。")
+            return
+        except (OSError, ValueError):
+            status.configure(text="无法导出。请选择本地 MOD 库以外的新 JSON 文件。")
+            return
+        status.configure(text="已导出预设。未启用 MOD，也未修改游戏。")
+
     copy_button = ttk.Button(actions, text="复制 SHA-256", name="copy_digest",
                              command=copy_digest, state="disabled")
     copy_button.pack(side="left")
+    export_button = ttk.Button(actions, text="导出 MOD 预设", name="export_preset",
+                               command=export_preset, state="disabled")
+    export_button.pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
