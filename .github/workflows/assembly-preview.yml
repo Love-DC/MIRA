@@ -85,6 +85,21 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://scout_waypoint_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Queued movement did not preserve the first waypoint.' }
+      - name: Verify read-only route previews against both bundled route providers
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          $profile = Join-Path $env:RUNNER_TEMP "mira-route-preview-$([guid]::NewGuid())"
+          New-Item -ItemType Directory $profile | Out-Null
+          $env:APPDATA = $profile
+          $fixture = Join-Path $profile 'clear-map.json'
+          $choice = Get-Content -LiteralPath (Join-Path $project 'composition.json') -Raw | ConvertFrom-Json
+          $choice.fog = $null
+          $choice | ConvertTo-Json | Set-Content -LiteralPath $fixture -Encoding utf8
+          & $env:GODOT --headless --path $project --script res://route_preview_test.gd -- --composition $fixture --draft-preview
+          if ($LASTEXITCODE -ne 0) { throw 'Read-only route preview changed orders or queried through fog.' }
       - name: Verify interchangeable adapter behavior
         shell: pwsh
         env:
