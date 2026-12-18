@@ -1,0 +1,52 @@
+name: Exact standard Windows native close during fixture display
+on:
+  push:
+    branches: ['evidence/windows-standard-close-while-fixture-afec1bd']
+permissions:
+  contents: read
+jobs:
+  pinned-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: afec1bd9e887ce2353314eaeef46b8606a346d66
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - run: python fixtures/windows-app/build.py --target windows --output "$RUNNER_TEMP/mira-pinned-windows"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isolated-platform-check-test-only
+          path: ${{ runner.temp }}/mira-pinned-windows/*/platform-check.exe
+          if-no-files-found: error
+          retention-days: 1
+  windows:
+    needs: pinned-fixture
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: afec1bd9e887ce2353314eaeef46b8606a346d66
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: isolated-platform-check-test-only
+          path: ${{ runner.temp }}/mira-pinned-windows
+      - name: Send ordinary WM_CLOSE while actual fixture owns its lock
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne 'afec1bd9e887ce2353314eaeef46b8606a346d66') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          $env:MIRA_PINNED_FIXTURES = Join-Path $env:RUNNER_TEMP 'mira-pinned-windows'
+          python -m unittest discover -s tests -p test_fixture_close_windows_tk.py -k standard_close_waits -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
