@@ -7,7 +7,7 @@ from zipfile import BadZipFile
 from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library_selection, review_library_preset
-from mods.preset_handoff import export_original_packages, import_received_handoff, inspect_received_handoff
+from mods.preset_handoff import export_original_packages, import_received_handoff, inspect_received_handoff_snapshot
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -243,9 +243,43 @@ def show_library(root, parent):
         window.lift()
         listing.focus_set()
 
+    last_received = None
+
+    def remember_received(preset, digest):
+        from desktop.mod_preset_local_variant_ui import checked_local_json
+
+        nonlocal last_received
+        if preset is None:
+            last_received = None
+            reopen_received_button.grid_remove()
+            return
+        try:
+            last_received = (checked_local_json(preset, existing=True), digest)
+        except (OSError, ValueError):
+            last_received = None
+            reopen_received_button.grid_remove()
+        else:
+            reopen_received_button.grid()
+
+    def reopen_received():
+        nonlocal last_received
+        if last_received is None:
+            return
+        preset, digest = last_received
+        if show_preset_preview(window, parent, preset, expected_digest=digest,
+                               on_import=lambda: refresh_library(keep_selection=True)) is None:
+            last_received = None
+            reopen_received_button.grid_remove()
+
+    reopen_received_button = ttk.Button(body, text="重开本次交接预设", name="reopen_received_preset",
+                                        command=reopen_received)
+    reopen_received_button.grid(row=9, columnspan=2, sticky="w", pady=(6, 0))
+    reopen_received_button.grid_remove()
+
     ttk.Button(body, text="检查收到的交接文件夹…", name="review_handoff",
                command=lambda: choose_received_handoff(
-                   window, parent, refresh_library, on_return=return_to_records,
+                   window, parent, lambda: refresh_library(keep_selection=True), on_return=return_to_records,
+                   on_received_preset=remember_received,
                )).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
     ttk.Button(body, text="导入单个 MOD ZIP…", name="import_single_zip",
                command=import_one_zip).grid(row=6, columnspan=2, sticky="e", pady=(8, 0))
@@ -308,13 +342,16 @@ def choose_preset_preview(root, parent, *, on_import=None):
         show_preset_preview(root, parent, selected, on_import=on_import)
 
 
-def show_preset_preview(root, parent, selected, *, on_import=None):
+def show_preset_preview(root, parent, selected, *, on_import=None, expected_digest=None):
     import tkinter as tk
     from tkinter import messagebox, ttk
 
     try:
+        if expected_digest is not None:
+            from desktop.mod_preset_local_variant_ui import checked_local_json
+            selected = checked_local_json(selected, existing=True)
         library = _private_parent(parent) / LIBRARY_NAME
-        review = review_library_preset(library, selected, include_disabled_details=True)
+        review = review_library_preset(library, selected, include_disabled_details=True, expected_digest=expected_digest)
     except profile.DependencyNotSelected as error:
         messagebox.showerror(
             "MOD 预设未启用所需依赖",
@@ -333,7 +370,9 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
         )
         return
     except (OSError, ValueError, RecursionError):
-        messagebox.showerror("无法预览 MOD 预设", "预设或本地记录未通过校验。请核对文件、版本和依赖。", parent=root)
+        detail = ("上次交接的预设或本地记录已变化。请用「打开 MOD 预设」重新核对。"
+                  if expected_digest is not None else "预设或本地记录未通过校验。请核对文件、版本和依赖。")
+        messagebox.showerror("无法预览 MOD 预设", detail, parent=root)
         return
 
     missing = review["missing"]
@@ -402,7 +441,7 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
     elif review["plan"]["ordered"] or review["plan"].get("disabled_records"):
         ttk.Button(actions, name="show_contents", text="查看预设内容…",
                    command=lambda: show_preset_contents(window, library, review["plan"])).pack(side="left", padx=(0, 6))
-        if review["plan"]["ordered"]:
+        if review["plan"]["ordered"] or 1 <= len(review["plan"].get("disabled_records", ())) <= 32:
             ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
                        command=lambda: choose_handoff(window, library, selected)).pack(side="left")
 
@@ -431,6 +470,7 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
 
         ttk.Button(panel, name="edit_received_preset", text="另存启停副本…",
                    command=edit_received).grid(row=3, columnspan=2, sticky="w", pady=(5, 0))
+    return window
 
 
 def show_preset_contents(root, library, plan):
@@ -470,15 +510,17 @@ def _read_only_preview(root, title, panel_name, heading, rows):
     return window, panel
 
 
-def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
+def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_received_preset=None):
     from tkinter import filedialog, messagebox, ttk
 
     folder = filedialog.askdirectory(parent=root, title="选择收到的 MOD 交接文件夹", mustexist=True)
     if not folder:
         return
+    if on_received_preset is not None:
+        on_received_preset(None, None)
     try:
         library = _private_parent(parent) / LIBRARY_NAME
-        report = inspect_received_handoff(folder, library)
+        report, reviewed_preset_digest = inspect_received_handoff_snapshot(folder, library)
         try:
             library.lstat()
         except FileNotFoundError:
@@ -518,8 +560,10 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
         def save():
             from desktop.mod_handoff_preset_ui import save_received_preset
 
-            destination = save_received_preset(window, folder, library, report["pins"])
+            destination = save_received_preset(window, folder, library, report["pins"], reviewed_preset_digest)
             if destination is not None:
+                if on_received_preset is not None:
+                    on_received_preset(destination, reviewed_preset_digest)
                 window.destroy()
                 show_preset_preview(root, parent, destination, on_import=on_import)
 
@@ -559,6 +603,8 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
                      f"已验证的记录存放在：{library}\n"
                      "原 ZIP 仍在交接文件夹。可另存作者的精确版本与启停，无需回库重新选择。")
             offer_reviewed_preset()
+            if on_received_preset is not None:
+                on_received_preset(Path(folder) / "preset.json", reviewed_preset_digest)
             if on_import is not None:
                 on_import()
             if on_return is not None:
@@ -598,7 +644,8 @@ def choose_handoff(window, library, preset):
         messagebox.showerror("无法导出交接文件", "请检查原 ZIP 和空文件夹；没有覆盖现有文件。", parent=window)
         return
     messagebox.showinfo("已导出本地交接文件",
-                        f"已复制预设和 {count} 个原始 ZIP。未上传、未启用，也未修改游戏。", parent=window)
+                        f"已复制预设和 {count} 个原始 ZIP。\n保存目录：{destination}\n"
+                        "未上传、未启用，也未修改游戏。", parent=window)
 
 
 def choose_and_import(root, parent):

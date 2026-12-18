@@ -1515,6 +1515,87 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(self.parent.read_bytes(), self.original)
         self.assertFalse(self.child.exists())
 
+    def test_creator_keeps_saved_draft_when_a_verified_preset_has_wrong_or_disabled_dependency(self):
+        from mods.import_package import import_package
+        from tools import mod_creator
+
+        home = self.parent.parent
+        library = home / "preset-dependencies"
+        library.mkdir(mode=0o700)
+        pins = {}
+        for name, version, extra in (
+            ("maker.main", 1, {"requires": {"maker.support": 1}, "assembly_selection": {"fog": None}}),
+            ("maker.support", 1, {}),
+            ("maker.support", 2, {}),
+        ):
+            manifest = home / "record.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": name, "version": version, "provider": "content",
+                "default_enabled": False, **extra,
+            }), encoding="utf-8")
+            payload, metadata = mod_creator.validate(manifest)
+            package = home / "record.zip"
+            package.write_bytes(mod_creator.archive(payload, metadata))
+            match = import_package(package, library)
+            pins[(name, version)] = {"version": version, "sha256": match["sha256"], "enabled": True}
+
+        root, ui = self.make_window(godot=self.engine, mod_library=library)
+        ui.routes.set("external")
+        ui.routes.event_generate("<<ComboboxSelected>>")
+        root.update()
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+            ui.save_button.invoke()
+        self.assertTrue(self.child.is_file())
+        existing_save = ui.saved_preview
+        self.assertIsNotNone(existing_save)
+        prior = ui._draft_selection()
+        filenames = []
+        for label, support in (
+            ("private-disabled.json", {**pins["maker.support", 1], "enabled": False}),
+            ("private-wrong.json", pins["maker.support", 2]),
+            ("private-correct.json", pins["maker.support", 1]),
+        ):
+            preset = home / label
+            preset.write_text(json.dumps({"schema": 1, "pins": {
+                "maker.main": pins["maker.main", 1],
+                "maker.support": support,
+            }}), encoding="utf-8")
+            filenames.append(preset)
+        original = {path: path.read_bytes() for path in (self.child, *filenames, *library.iterdir())}
+
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=[str(path) for path in filenames]),
+              patch("tkinter.messagebox.askokcancel", return_value=False) as confirm,
+              patch("tkinter.messagebox.askyesno") as offer_missing,
+              patch("composer_ui.subprocess.Popen") as launch):
+            ui.preset_trial_button.invoke()
+            disabled = ui.status.get()
+            self.assertIn("没有启用依赖 maker.support 版本 1", disabled)
+            self.assertIn("本地 MOD 库", disabled)
+            self.assertIn("草稿和已保存的组合未改", disabled)
+            self.assertNotIn("请先导入", disabled)
+            ui.preset_trial_button.invoke()
+            wrong = ui.status.get()
+            self.assertIn("maker.main 需要 maker.support 版本 1", wrong)
+            self.assertIn("选择了版本 2", wrong)
+            self.assertIn("草稿和已保存的组合未改", wrong)
+            self.assertNotIn("请先导入", wrong)
+            for line in (disabled, wrong):
+                self.assertNotIn(str(home), line)
+                self.assertNotIn("private-", line)
+            self.assertEqual(ui._draft_selection(), prior)
+            self.assertEqual(ui.saved_preview, existing_save)
+            confirm.assert_not_called()
+            offer_missing.assert_not_called()
+            launch.assert_not_called()
+            ui.preset_trial_button.invoke()
+            confirm.assert_called_once()  # Correct pins remain usable, but this test declines the change.
+            self.assertEqual(ui._draft_selection(), prior)
+            self.assertEqual(ui.saved_preview, existing_save)
+            launch.assert_not_called()
+        self.assertEqual({path: path.read_bytes() for path in original}, original)
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertEqual(set(library.iterdir()), set(original) - {self.child, *filenames})
+
     def test_creator_explains_an_exact_but_incompatible_two_selection_preset(self):
         from assembly_mod_profile import export_assembly_mod, import_assembly_mod
 

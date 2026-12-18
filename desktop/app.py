@@ -47,6 +47,9 @@ def download_fixture_into_store(store, slot, *, feed, root, cache):
     from tuf.api.exceptions import DownloadError, RepositoryError
     from platform_core.fixture_download import stage_fixture
 
+    # Recheck the small activation record before opening a source. A window
+    # may have displayed a valid record before another instance changed it.
+    store.state()
     try:
         with TemporaryDirectory(prefix="mira-fixture-download-") as work:
             with trusted_updater(feed, root, cache) as updater:
@@ -361,11 +364,18 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     test_panel = platform_check_dir is not None or fixture_download is not None
     fixture_panel = None
+    fixture_busy = False
+
+    def mark_fixture_busy(active):
+        nonlocal fixture_busy
+        fixture_busy = active
+
     fixture_index = next((i for i, row in enumerate(rows)
                           if (row["app_id"], row["channel"]) == ("platform-check", "preview")), None)
     if test_panel or bundled_unavailable:
         from desktop.fixture_ui import add_fixture_panel
-        fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
+        fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download,
+                                          on_busy_changed=mark_fixture_busy)
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
     if windows_library:
@@ -732,11 +742,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             title.set("空应用库")
             show_detail(empty_detail)
 
-    if local_windows_test_launch is not None:
+    if local_windows_test_launch is not None or fixture_panel is not None:
         def close_window():
-            if pending_operation is not None:
+            if fixture_busy or pending_operation is not None:
                 from tkinter import messagebox
-                messagebox.showinfo("版本操作仍在进行", "请等当前版本操作完成后，再关闭 MIRA。", parent=root)
+                notice = ("请先关闭正在运行的 Platform Check 测试窗口，或等待操作完成后再关闭 MIRA。"
+                          if fixture_busy else "请等当前版本操作完成后，再关闭 MIRA。")
+                messagebox.showinfo("版本操作仍在进行", notice, parent=root)
                 return
             root.destroy()
 
@@ -759,19 +771,26 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     if catalog_header is not None:
         lookup = ttk.Frame(shell, name="inline_lookup")
         lookup.columnconfigure(0, weight=1)
+        search_row = ttk.Frame(lookup)
+        search_row.grid(row=0, column=0, sticky="ew")
+        search_row.columnconfigure(0, weight=1)
+        options_row = ttk.Frame(lookup)
+        options_row.grid(row=1, column=0, sticky="ew")
+        options_row.columnconfigure(0, weight=1)
         query = ttk.Entry(lookup, width=16, name="app_query")
-        query.grid(row=0, column=0, sticky="ew")
-        notice = ttk.Label(lookup, name="lookup_result")
-        notice.grid(row=0, column=3, sticky="w", padx=(4, 0))
+        query.grid(in_=search_row, row=0, column=0, sticky="ew")
+        notice = ttk.Label(lookup, name="lookup_result", justify="left", wraplength=1)
+        notice.grid(row=2, column=0, sticky="ew")
+        lookup.bind("<Configure>", lambda event: notice.configure(wraplength=max(1, event.width)))
         labels = [label.casefold() for label in listing.get(0, "end")]
         app_ids = [row["app_id"].casefold() for row in rows]
         available_only = tk.BooleanVar(master=root, value=False)
 
         def has_lifecycle_entry(index):
             if index == fixture_index and fixture_panel is not None:
-                if test_panel and not bundled_unavailable:
-                    return True
-                return fixture_panel.nametowidget("launch_installed").instate(["!disabled"])
+                names = ("install_a", "install_b", "download_a", "download_b", "launch_installed")
+                return any(fixture_panel.children[name].instate(["!disabled"])
+                           for name in names if name in fixture_panel.children)
             host = local_windows_test_launch
             return host is not None and (host.available(rows[index])
                                         or host.install_candidate(rows[index]) is not None)
@@ -820,12 +839,12 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
         ttk.Button(catalog_header, text="查找", width=5, command=open_lookup, name="open_library_lookup").pack(side="right")
         find_button = ttk.Button(lookup, text="查找下一项", command=run_lookup, name="find_next")
-        find_button.grid(row=0, column=1, padx=4)
+        find_button.grid(in_=search_row, row=0, column=1, padx=(4, 0))
         close_button = ttk.Button(lookup, text="关闭", width=5, command=close_lookup, name="close_lookup")
-        close_button.grid(row=0, column=2)
+        close_button.grid(in_=options_row, row=0, column=1, padx=(4, 0))
         only = ttk.Checkbutton(lookup, text="只找可安装或启动", name="only_managed_entries",
                                variable=available_only, command=lambda: notice.configure(text=""))
-        only.grid(row=1, column=0, columnspan=4, sticky="w")
+        only.grid(in_=options_row, row=0, column=0, sticky="w")
         for control in (query, find_button, close_button, only):
             control.bind("<Escape>", close_lookup)
         query.bind("<Return>", run_lookup)

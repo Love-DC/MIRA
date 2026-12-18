@@ -219,6 +219,250 @@ class PreviewDetailTkTests(unittest.TestCase):
                 finally:
                     self._close_window(root)
 
+    @unittest.skipUnless(os.name == "nt", "Windows Tk 150 percent layout witness")
+    def test_windows_150_search_notice_cannot_cover_query_or_close(self):
+        from tkinter import Tk, font
+        from unittest.mock import Mock
+
+        def scaled():
+            window = Tk()
+            window.tk.call("tk", "scaling", 2.0)
+            return window
+
+        rows = [{"app_id": f"catalog-{i:02d}", "channel": "preview"} for i in range(30)]
+        prepare = Mock()
+        with patch("tkinter.Tk", side_effect=scaled):
+            root, listing, title, _ = make_window(rows, prepare_private_mod_parent=prepare)
+        try:
+            root.geometry("545x400")
+            root.update()
+            listing.focus_force()
+            root.update()
+            listing.event_generate("<Control-f>")
+            root.update()
+            lookup = listing.master.nametowidget("inline_lookup")
+            query = lookup.nametowidget("app_query")
+            close = lookup.nametowidget("close_lookup")
+            find = lookup.nametowidget("find_next")
+            notice = lookup.nametowidget("lookup_result")
+            eligible = lookup.nametowidget("only_managed_entries")
+
+            def measure(control):
+                x = control.winfo_rootx() - root.winfo_rootx()
+                y = control.winfo_rooty() - root.winfo_rooty()
+                width, height = control.winfo_width(), control.winfo_height()
+                hit = root.winfo_containing(control.winfo_rootx() + width // 2,
+                                            control.winfo_rooty() + height // 2)
+                return x, y, width, height, hit is control
+
+            def hit_click(control):
+                self.assertTrue(measure(control)[4], control.winfo_name())
+                x, y = control.winfo_width() // 2, control.winfo_height() // 2
+                control.event_generate("<Enter>", x=x, y=y)
+                control.event_generate("<ButtonPress-1>", x=x, y=y)
+                root.update()
+                control.event_generate("<ButtonRelease-1>", x=x, y=y)
+                root.update()
+
+            eligible.invoke()
+            query.focus_set()
+            query.insert(0, "catalog-17")
+            query.event_generate("<Return>")
+            root.update()
+            self.assertEqual(notice.cget("text"), "未找到可安装或启动的条目")
+            self.assertEqual(listing.curselection(), (0,))
+            minimum = font.nametofont("TkDefaultFont").measure("catalog-17") + 12
+            bounds = {control.winfo_name(): measure(control)
+                      for control in (query, find, close, notice, eligible)}
+            print(f"MIRA_SEARCH_150 window={(root.winfo_width(), root.winfo_height())} "
+                  f"min_query={minimum} bounds={bounds!r}")
+            for control in (query, find, close, eligible):
+                x, y, width, height, hit = bounds[control.winfo_name()]
+                self.assertTrue(hit, control.winfo_name())
+                needed = minimum if control is query else control.winfo_reqwidth()
+                self.assertGreaterEqual(width, needed, control.winfo_name())
+                self.assertGreaterEqual(x, 0)
+                self.assertGreaterEqual(y, 0)
+                self.assertLessEqual(x + width, root.winfo_width())
+                self.assertLessEqual(y + height, root.winfo_height())
+            x, y, width, height, _ = bounds[notice.winfo_name()]
+            self.assertLessEqual(x + width, root.winfo_width())
+            self.assertLessEqual(y + height, root.winfo_height())
+            self.assertGreaterEqual(y, bounds[query.winfo_name()][1] + bounds[query.winfo_name()][3])
+
+            listing.focus_set()
+            root.update()
+            hit_click(query)
+            self.assertIs(root.focus_get(), query)
+            query.selection_clear()
+            query.icursor("end")
+            query.event_generate("<BackSpace>")
+            query.event_generate("<KeyPress-8>")
+            root.update()
+            self.assertEqual(query.get(), "catalog-18")
+            hit_click(eligible)
+            hit_click(find)
+            self.assertEqual(listing.curselection(), (18,))
+            hit_click(close)
+            self.assertFalse(lookup.winfo_ismapped())
+            self.assertEqual(title.get(), "catalog-18")
+            self.assertEqual(listing.curselection(), (18,))
+            prepare.assert_not_called()
+        finally:
+            self._close_window(root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows fixture state controls")
+    def test_windows_fixture_distinguishes_empty_damaged_files_and_unknown_record(self):
+        from unittest.mock import Mock
+
+        from desktop.app import download_fixture_into_store
+        from platform_core.fixture_install import FixtureStore
+
+        rows = [{"app_id": f"catalog-{i}", "channel": "preview"} for i in range(8)]
+        rows.append({"app_id": "platform-check", "channel": "preview"})
+        names = ("install_a", "install_b", "download_a", "download_b")
+        with TemporaryDirectory() as work:
+            profile = Path(work) / "isolated-store"
+            profile.mkdir()
+            pointer = profile / "windows-active"
+            save = profile / "player-data.txt"
+            save.write_bytes(b"kept")
+            fake_download = Mock(side_effect=AssertionError("record validation must precede download"))
+            for state in ("empty", "damaged-file", "unknown-record"):
+                with self.subTest(state=state), patch("desktop.fixture_ui.default_store", return_value=profile):
+                    if state == "damaged-file":
+                        pointer.write_bytes(b"A-")
+                        (profile / "windows-A.bin").write_bytes(b"damaged-fixture-payload")
+                    elif state == "unknown-record":
+                        pointer.write_bytes(b"A?")
+                    root, listing, title, _ = make_window(
+                        rows, platform_check_dir=Path(work) / "configured-bundle", fixture_download=fake_download
+                    )
+                    try:
+                        root.update()
+                        listing.selection_clear(0, "end")
+                        listing.selection_set(8)
+                        listing.event_generate("<<ListboxSelect>>")
+                        root.update()
+                        self.assertEqual(title.get(), "Platform Check")
+                        panel = listing.master.grid_slaves(row=4, column=0)[0]
+                        status = root.getvar(panel.nametowidget("fixture_status").cget("textvariable"))
+                        enabled = {name: panel.nametowidget(name).instate(["!disabled"]) for name in names}
+                        print(f"MIRA_FIXTURE_RECORD state={state} allowed={enabled!r}")
+                        self.assertTrue(panel.nametowidget("launch_installed").instate(["disabled"]))
+                        if state == "empty":
+                            self.assertIn("当前：未安装", status)
+                            self.assertTrue(all(enabled.values()))
+                        elif state == "damaged-file":
+                            self.assertIn("当前：A（0.1.0）（缺失或校验失败）", status)
+                            self.assertIn("修复当前版本", status)
+                            self.assertTrue(all(enabled.values()))
+                        else:
+                            self.assertIn("无法读取测试应用安装状态", status)
+                            self.assertIn("已暂停测试版本操作", status)
+                            self.assertFalse(any(enabled.values()))
+                            for control in panel.children.values():
+                                if control.winfo_class() == "TButton":
+                                    self.assertTrue(control.instate(["disabled"]))
+                            with patch("tkinter.messagebox.askyesno", return_value=True) as confirm:
+                                panel.nametowidget("download_a").invoke()
+                                root.update()
+                                confirm.assert_not_called()
+                            with patch("desktop.app.trusted_updater") as transport:
+                                with self.assertRaisesRegex(ValueError, "测试版本记录无效"):
+                                    download_fixture_into_store(
+                                        FixtureStore(profile), "A", feed="https://fixture.invalid/",
+                                        root=Path(work) / "test-root", cache=Path(work) / "test-cache"
+                                    )
+                                transport.assert_not_called()
+                            self.assertEqual(pointer.read_bytes(), b"A?")
+                            self.assertEqual((profile / "windows-A.bin").read_bytes(), b"damaged-fixture-payload")
+                        listing.focus_force()
+                        root.update()
+                        listing.event_generate("<Control-f>")
+                        root.update()
+                        lookup = listing.master.nametowidget("inline_lookup")
+                        query = lookup.nametowidget("app_query")
+                        lookup.nametowidget("only_managed_entries").invoke()
+                        query.event_generate("<Return>")
+                        root.update()
+                        expected = "未找到可安装或启动的条目" if state == "unknown-record" else "1/1"
+                        self.assertEqual(lookup.nametowidget("lookup_result").cget("text"), expected)
+                        self.assertEqual(listing.curselection(), (8,))
+                        self.assertEqual(save.read_bytes(), b"kept")
+                        fake_download.assert_not_called()
+                    finally:
+                        self._close_window(root)
+
+    @unittest.skipUnless(os.name == "nt", "Windows standard fixture recovery")
+    def test_windows_missing_builtin_target_uses_safe_recovery_without_local_path(self):
+        from hashlib import sha256
+        from time import monotonic, sleep
+
+        from platform_core.fixture_install import FixtureStore
+
+        pins = {slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}
+        rows = [{"app_id": "unbroken-frontier", "channel": "preview"},
+                {"app_id": "platform-check", "channel": "preview"}]
+        with TemporaryDirectory() as home, patch("platform_core.fixture_install.PINS", {"Windows": pins}):
+            profile = Path(home) / "isolated-user-profile"
+            bundle = Path(home) / "isolated-launcher-bundle"
+            windows_store = FixtureStore(profile)
+            for slot in ("A", "B"):
+                payload = bundle / slot / "platform-check.exe"
+                payload.parent.mkdir(parents=True)
+                payload.write_bytes(slot.encode())
+            windows_store.install("A", bundle / "A" / "platform-check.exe")
+            save = profile / "player-data"
+            save.write_bytes(b"known-data")
+            with (
+                patch("desktop.fixture_ui.default_store", return_value=profile),
+                patch("platform_core.fixture_install.launch") as launch,
+            ):
+                root, listing, _, _ = make_window(rows, platform_check_dir=bundle, prefer_bundled_preview_fixture=True)
+                try:
+                    root.geometry("545x400")
+                    root.update()
+                    panel = listing.master.grid_slaves(row=4, column=0)[0]
+                    status = panel.nametowidget("fixture_status")
+                    install_b = panel.nametowidget("install_b")
+                    payload_b = bundle / "B" / "platform-check.exe"
+
+                    def wait_for(message):
+                        deadline = monotonic() + 5
+                        while monotonic() < deadline:
+                            root.update()
+                            text = root.getvar(status.cget("textvariable"))
+                            if message in text:
+                                return text
+                            sleep(0.02)
+                        self.fail(f"{message!r} not reached: {text!r}")
+
+                    self.assertTrue(install_b.winfo_viewable())
+                    self.assertTrue(install_b.instate(["!disabled"]))
+                    payload_b.unlink()  # The bundled target disappeared after MIRA opened.
+                    install_b.invoke()
+                    warning = wait_for("找不到内置测试版本 B")
+                    self.assertIn("从原来的可信渠道重新安装完整 MIRA 预览", warning)
+                    self.assertIn("当前：A（0.1.0）", warning)
+                    self.assertNotIn(str(bundle), warning)
+                    self.assertNotIn(str(profile), warning)
+                    self.assertEqual(windows_store.state(), ("A", None))
+                    self.assertTrue(panel.nametowidget("launch_installed").instate(["!disabled"]))
+                    self.assertEqual(save.read_bytes(), b"known-data")
+
+                    # Restoring the same trusted bytes does not activate anything on its own.
+                    payload_b.write_bytes(b"B")
+                    self.assertEqual(windows_store.state(), ("A", None))
+                    install_b.invoke()
+                    wait_for("已安装测试版本 B。")
+                    self.assertEqual(windows_store.state(), ("B", "A"))
+                    self.assertEqual(save.read_bytes(), b"known-data")
+                    launch.assert_not_called()
+                    print("MIRA_MISSING_FIXTURE previous_A_preserved=true private_path_absent=true explicit_B_retry=true")
+                finally:
+                    self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 

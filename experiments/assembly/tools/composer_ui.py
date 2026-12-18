@@ -1174,7 +1174,14 @@ class Composer(ttk.Frame):
                 self.status.set(f"未试用本地预设：{exc}。")
             return
         except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
-            if adapter is not None and isinstance(exc, adapter.AssemblyPresetInactiveError):
+            if adapter is not None and isinstance(exc, adapter.profile.DependencyNotSelected):
+                self.status.set(f"这份预设没有启用依赖 {exc.dependency_id} 版本 {exc.version}。"
+                                "请回 MIRA「本地 MOD 库」核对并另存修正后的预设。草稿和已保存的组合未改。")
+            elif adapter is not None and isinstance(exc, adapter.profile.DependencyVersionMismatch):
+                self.status.set(f"{exc.module_id} 需要 {exc.dependency_id} 版本 {exc.required_version}，"
+                                f"预设选择了版本 {exc.selected_version}。"
+                                "请回 MIRA「本地 MOD 库」选择所需版本并另存。草稿和已保存的组合未改。")
+            elif adapter is not None and isinstance(exc, adapter.AssemblyPresetInactiveError):
                 self.status.set("这份预设的 MOD 全部停用。保持这些停用状态，当前草稿未改、未保存，也未启动试玩。")
             elif adapter is not None and isinstance(exc, adapter.NonAssemblyContentError):
                 self._guide_non_assembly_mod()
