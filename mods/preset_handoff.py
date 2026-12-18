@@ -88,6 +88,12 @@ def export_original_packages(library, preset, archives, destination, *, redistri
 
 def inspect_received_handoff(folder, library):
     """Compare only direct sibling ZIPs with a bounded, validated preset; write no user data."""
+    report, _ = inspect_received_handoff_snapshot(folder, library)
+    return report
+
+
+def inspect_received_handoff_snapshot(folder, library):
+    """Also return the hash of the exact preset bytes inspected in this read."""
     folder = Path(folder)
     attrs = folder.lstat()
     profile.need(stat.S_ISDIR(attrs.st_mode)
@@ -100,7 +106,7 @@ def inspect_received_handoff(folder, library):
         scratch = Path(temp)
         preset = scratch / "preset.json"
         preset.write_bytes(preset_bytes)
-        selection, _ = profile.read(preset)
+        selection, preset_digest = profile.read(preset)
         pins = _validated_pins(selection)
         profile.need(0 < len(pins) <= 32, "交接预设需要 1–32 个精确条目")
         matches = {name: [] for name in pins}
@@ -127,7 +133,7 @@ def inspect_received_handoff(folder, library):
             local = review_library_preset(library, preset)
         except (OSError, ValueError, RecursionError):
             local = None
-        return {"pins": pins, "matches": matches, "issues": issues, "local": local}
+        return {"pins": pins, "matches": matches, "issues": issues, "local": local}, preset_digest
 
 
 def import_received_handoff(folder, library, reviewed, *, confirmed=False):

@@ -724,6 +724,64 @@ class ModImportUITests(unittest.TestCase):
                 root.update()
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_handoff_save_requires_the_same_reviewed_preset_bytes(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        handoff = parent / "收到的交接"
+        handoff.mkdir()
+        data = parent / "fixture.json"
+        data.write_text(json.dumps({
+            "schema": 1, "id": "maker.copy", "version": 2, "provider": "content", "default_enabled": False,
+        }), encoding="utf-8")
+        payload, metadata = validate(data)
+        package = handoff / "original.zip"
+        package.write_bytes(archive(payload, metadata))
+        import_package(package, library)
+        preset = handoff / "preset.json"
+        expected = {"schema": 1, "pins": {"maker.copy": {
+            "version": 2, "sha256": metadata["sha256"], "enabled": False,
+        }}}
+        original = json.dumps(expected).encode("utf-8")
+        revised = original + b"\n"
+        self.assertEqual(json.loads(revised), expected)
+        preset.write_bytes(original)
+        target = parent / "保留的预设.json"
+        keep = {path: path.read_bytes() for path in (package, *library.iterdir())}
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        review_action = view.nametowidget("library.review_handoff")
+        with (patch("tkinter.filedialog.askdirectory", return_value=str(handoff)) as picker,
+              patch("tkinter.filedialog.asksaveasfilename", return_value=str(target)),
+              patch("tkinter.messagebox.showerror") as error):
+            review_action.invoke()
+            root.update()
+            first = next(w for w in view.winfo_children() if isinstance(w, tk.Toplevel))
+            preset.write_bytes(revised)
+            first.nametowidget("handoff_preview.save_received_preset").invoke()
+            error.assert_called_once()
+            self.assertFalse(target.exists())
+            self.assertEqual(preset.read_bytes(), revised)
+            first.nametowidget("handoff_preview.close_handoff").invoke()
+
+            review_action.invoke()
+            root.update()
+            self.assertEqual(picker.call_count, 2)
+            reopened = next(w for w in view.winfo_children() if isinstance(w, tk.Toplevel))
+            reopened.nametowidget("handoff_preview.save_received_preset").invoke()
+            self.assertEqual(error.call_count, 1)
+        self.assertEqual(target.read_bytes(), revised)
+        self.assertEqual(preset.read_bytes(), revised)
+        self.assertEqual({path: path.read_bytes() for path in keep}, keep)
+        self.assertEqual(set(library.iterdir()), set(keep) - {package})
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_handoff_saves_received_exact_pins_without_reselecting(self):
         import tkinter as tk
         from hashlib import sha256
