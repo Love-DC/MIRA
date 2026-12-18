@@ -1289,6 +1289,60 @@ class ModImportUITests(unittest.TestCase):
 
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_handoff_refresh_preserves_exact_prior_multiselection(self):
+        import tkinter as tk
+
+        from desktop.mod_import_ui import read_library
+
+        parent, library, folder, received = self._received_pair()
+        before = set()
+        for name in ("aaa.keep", "zzz.keep"):
+            manifest = parent / "one.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": name, "version": 1, "provider": "content", "default_enabled": False,
+            }), encoding="utf-8")
+            payload, entry = validate(manifest)
+            archive_file = parent / "one.zip"
+            archive_file.write_bytes(archive(payload, entry))
+            imported = import_package(archive_file, library)
+            before.add((name, imported["version"], imported["sha256"]))
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        listing = view.nametowidget("library.records")
+        self.assertEqual(listing.size(), 2)
+        listing.selection_set(0, "end")
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        with (patch("tkinter.filedialog.askdirectory", return_value=str(folder)),
+              patch("tkinter.messagebox.askyesno", return_value=True) as confirm,
+              patch("subprocess.Popen") as launch):
+            view.nametowidget("library.review_handoff").invoke()
+            root.update()
+            window = next(child for child in view.winfo_children() if isinstance(child, tk.Toplevel))
+            panel = window.nametowidget("handoff_preview")
+            self.assertIn("本地库仍缺 2 个精确条目", panel.nametowidget("heading").cget("text"))
+            self.assertEqual(listing.curselection(), (0, 1))
+            panel.nametowidget("import_matches").invoke()
+            self.assertIn("未启用", panel.nametowidget("heading").cget("text"))
+            confirm.assert_called_once()
+            panel.nametowidget("close_handoff").invoke()
+            root.update()
+            launch.assert_not_called()
+        self.assertEqual(listing.size(), 4)
+        self.assertEqual(listing.curselection(), (0, 3))  # Incoming IDs sort between the two selections.
+        actual, _, _ = read_library(parent)
+        selected = {actual[index] for index in listing.curselection()}
+        self.assertEqual(selected, before)  # Complete digests, not matching row numbers or abbreviations.
+        self.assertTrue({pin["sha256"] for pin in received.values()}.isdisjoint(
+            {digest for _, _, digest in selected}
+        ))
+        self.assertTrue(view.nametowidget("library.actions.export_preset").instate(["!disabled"]))
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_first_received_handoff_creates_private_library_only_on_confirmation(self):
         import tkinter as tk
 

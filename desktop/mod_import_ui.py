@@ -245,7 +245,7 @@ def show_library(root, parent):
 
     ttk.Button(body, text="检查收到的交接文件夹…", name="review_handoff",
                command=lambda: choose_received_handoff(
-                   window, parent, refresh_library, on_return=return_to_records,
+                   window, parent, lambda: refresh_library(keep_selection=True), on_return=return_to_records,
                )).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
     ttk.Button(body, text="导入单个 MOD ZIP…", name="import_single_zip",
                command=import_one_zip).grid(row=6, columnspan=2, sticky="e", pady=(8, 0))
