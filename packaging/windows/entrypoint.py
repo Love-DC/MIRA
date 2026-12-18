@@ -55,7 +55,32 @@ def run(argv):
         options["prepare_private_mod_parent"] = open_private_parent
     if frozen_root is not None and fixture is None:
         options["default_fixture_unavailable"] = True
-    main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture, **options)
+    try:
+        main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture, **options)
+    except SystemExit as error:
+        # PyInstaller's Windows GUI has no stderr: argparse's existing startup
+        # failure otherwise exits without telling the player what to do.
+        if error.code == 2 and not argv and frozen_root is not None and sys.platform == "win32" and sys.stderr is None:
+            _show_preview_startup_error()
+        raise
+
+
+def _show_preview_startup_error():
+    from ctypes import c_int, c_uint, c_void_p, c_wchar_p, windll
+
+    try:
+        dialog = windll.user32.MessageBoxW
+        dialog.argtypes = (c_void_p, c_wchar_p, c_wchar_p, c_uint)
+        dialog.restype = c_int
+        dialog(
+            None,
+            "无法读取 MIRA 预览所需的应用目录。请从原来的可信渠道重新获取安装包，再安装 MIRA。",
+            "无法打开 MIRA",
+            0x10,  # MB_ICONERROR, one OK button.
+        )
+    except OSError:
+        # A failed diagnostic must not replace the original exit code.
+        pass
 
 
 if __name__ == "__main__":
