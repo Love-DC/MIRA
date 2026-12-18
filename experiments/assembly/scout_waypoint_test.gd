@@ -27,12 +27,20 @@ func run() -> void:
 		and order.slice(0, old_order.size()) == old_order and order.back() == second \
 		and order.count(first) == 1
 	var queue_feedback: bool = "queued" in str(demo.get("_status"))
+	# This assertion is about explicit unreachable feedback for known terrain.
+	# Unexplored destinations now intentionally give the same neutral message.
+	for pressed in [true, false]:
+		var key := InputEventKey.new()
+		key.keycode = KEY_F
+		key.pressed = pressed
+		root.push_input(key, true)
+	await process_frame
 	# Turn the built-in ridge into a wall with no passages for this test only.
 	var blocked: Dictionary = demo.get("_terrain").get("blocked")
 	for y in range(24):
 		blocked[Vector2i(15, y)] = true
 	await mouse_at(demo, Vector2i(19, 12), MOUSE_BUTTON_RIGHT, true)
-	var declined: bool = route_for(demo) == order and "previous orders kept" in str(demo.get("_status"))
+	var declined: bool = not demo.call("fog_enabled") and route_for(demo) == order and "previous orders kept" in str(demo.get("_status"))
 	for _step in range(4):
 		demo.call("_process", 0.10)
 	var first_reached := first_cell(demo) == first
