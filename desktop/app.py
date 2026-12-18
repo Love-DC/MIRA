@@ -260,6 +260,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         from desktop.mod_import_ui import add_mod_import_button
         add_mod_import_button(buttons, root, mod_import_root).pack(side="left")
     storage_button = None
+    offer_info_button = None
     verify_install_button = None
     rollback_button = None
     uninstall_button = None
@@ -273,6 +274,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         storage_button = ttk.Button(detail, text="查看安装盘空间", state="disabled", name="approved_install_space")
         storage_button.grid(row=2, column=0, sticky="w", pady=(4, 0))
         storage_button.grid_remove()
+        offer_info_button = ttk.Button(detail, text="查看候选版本", state="disabled", name="approved_offer_info")
+        offer_info_button.grid(row=3, column=0, sticky="w", pady=(4, 0))
+        offer_info_button.grid_remove()
         verify_install_button = ttk.Button(detail, text="校验已安装文件", state="disabled",
                                            name="verify_approved_installed_files")
         verify_install_button.grid(row=2, column=0, sticky="e", pady=(4, 0))
@@ -294,6 +298,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         if storage_button is not None:
             storage_button.state(["disabled"])
             storage_button.grid_remove()
+        if offer_info_button is not None:
+            offer_info_button.state(["disabled"])
+            offer_info_button.grid_remove()
         if verify_install_button is not None:
             verify_install_button.state(["disabled"])
             verify_install_button.grid_remove()
@@ -452,6 +459,23 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                           progress="正在查询安装盘可用空间。",
                           failed="无法读取安装盘可用空间。未开始下载或安装。")
 
+    def inspect_selected_install_offer():
+        picked = listing.curselection()
+        if help_open or pending_operation is not None or install_shown is None or not picked:
+            return
+        host, offer = local_windows_test_launch, install_shown
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+
+        def inspect_offer():
+            signed = host.install_offer_info(row, offer)
+            size = _format_disk_space(signed.download_size)
+            return None, (f"候选版本：{signed.version}（发行序号 {signed.sequence}）。"
+                          f"签名清单下载大小：{size}，不是安装所需空间。未下载或安装制品。")
+
+        do_test_operation(row, inspect_offer,
+                          progress="正在验证候选版本清单；不会下载制品。",
+                          failed="无法核实当前获批的候选版本信息。未下载或安装制品。")
+
     def check_selected_installation():
         picked = listing.curselection()
         if help_open or pending_operation is not None or not picked or local_windows_test_launch is None:
@@ -552,12 +576,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             busy_here = globally_busy and pending_operation[0] == identity
             install_shown = local_windows_test_launch.install_candidate(selected) if selected and not globally_busy else None
             show_space = install_shown is not None and not help_open
-            storage_button.configure(command=check_selected_install_space,
-                                     state="normal" if show_space else "disabled")
-            if show_space:
-                storage_button.grid()
-            elif not busy_here or help_open:
-                storage_button.grid_remove()
+            for button, command in ((storage_button, check_selected_install_space),
+                                    (offer_info_button, inspect_selected_install_offer)):
+                button.configure(command=command, state="normal" if show_space else "disabled")
+                if show_space:
+                    button.grid()
+                elif not busy_here or help_open:
+                    button.grid_remove()
             update_shown = install_shown is not None and install_shown.expected_state[0] is not None
             install_label = ("更新已批准版本" if update_shown else
                              "安装已批准版本" if install_shown is not None else "安装")
