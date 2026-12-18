@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
+import stat
 import sys
 
 
@@ -33,6 +35,30 @@ class ComponentIncompatible(ValueError):
     def __init__(self, slot, description):
         super().__init__(description)
         self.slot = slot
+
+
+def _local_manifest(path):
+    """Require an ordinary local file before validating a received manifest."""
+    candidate = path.absolute()
+    if candidate.as_posix().startswith("//"):
+        raise ValueError("choose a local manifest file, not a network path")
+    if os.name == "nt":
+        from ctypes import WinDLL, c_uint, c_wchar_p
+        drive_type = WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        drive_type.argtypes = (c_wchar_p,)
+        drive_type.restype = c_uint
+        if drive_type(candidate.anchor) not in (2, 3, 5, 6):
+            raise ValueError("choose a local manifest file, not a network drive")
+        if any(":" in part for part in candidate.parts[1:]):
+            raise ValueError("choose an ordinary local manifest file")
+    # Do not look inside a redirected parent or symlink.
+    for part in (*reversed(candidate.parents), candidate):
+        info = part.lstat()
+        if part.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("choose a manifest that is not redirected")
+    if not candidate.is_file():
+        raise ValueError("choose an ordinary local manifest file")
+    return candidate
 
 
 def _read_with_schemas(path, allowed):
@@ -146,6 +172,8 @@ def main(argv=None):
                         help="demo-local components.json (default: bundled catalog)")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("list", help="show providers, compatibility and local script availability")
+    validate = sub.add_parser("validate", help="check an existing local composition without opening Godot")
+    validate.add_argument("composition", type=Path, help="existing local JSON; no output or edits")
     derive = sub.add_parser("derive", help="write a new composition without changing its parent")
     derive.add_argument("--parent", type=Path, default=DEMO / "composition.json",
                         help="parent composition (default: bundled composition.json)")
@@ -156,6 +184,13 @@ def main(argv=None):
     derive.add_argument("--output", type=Path, required=True, help="new file; existing paths are refused")
     args = parser.parse_args(argv)
     try:
+        if args.action == "validate":
+            composition = _local_manifest(args.composition)
+            catalog = _local_manifest(args.catalog)
+            _check(catalog.parent, _providers(catalog), _read_composition(composition))
+            print("Local composition is compatible; no code was loaded. Play to verify behavior.")
+            return 0
+
         root = args.catalog.parent
         providers = _providers(args.catalog)
         if args.action == "list":
