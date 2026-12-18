@@ -293,6 +293,39 @@ class ComposerTest(unittest.TestCase):
                     self.assertIsNone(ui.saved_preview)
                     self.assertEqual(support.read_bytes(), before[support.name])
 
+    def test_cold_open_unavailable_component_offers_next_steps_and_keeps_draft(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        import share_assembly
+
+        # Exercise both real parsers, without a Tk display or an existing saved preview.
+        composition = {**json.loads(self.original), "routes": "creator.faster_routes"}
+        payload = json.dumps(composition).encode("utf-8")
+        self.child.write_bytes(payload)
+        package = self.child.with_name("received" + share_assembly.SUFFIX)
+        package.write_bytes(share_assembly._archive({share_assembly.RECIPE: payload}))
+        original = {source: source.read_bytes() for source in (self.child, package)}
+        draft = object()
+        ui = SimpleNamespace(status=Mock(), parent_value=draft, _imports={})
+        ui._load = lambda *args, **kwargs: Composer._load(ui, *args, **kwargs)
+        ui._open_package = lambda *args, **kwargs: Composer._open_package(ui, *args, **kwargs)
+
+        with patch("composer_ui.messagebox.askokcancel") as confirm:
+            for source, label in ((self.child, "组合"), (package, "作品包")):
+                with self.subTest(label=label):
+                    with patch("composer_ui.filedialog.askopenfilename", return_value=str(source)):
+                        Composer._open(ui)
+                    message = ui.status.set.call_args.args[0]
+                    self.assertIn(f"未打开{label}：当前创作者版本无法使用所需的寻路组件", message)
+                    self.assertIn("从可信来源获取与作者相同的完整创作者版本", message)
+                    self.assertIn("请作者用内置组件另存一份", message)
+                    self.assertIn("当前草稿未改动", message)
+                    self.assertIn("技术详情：routes: unknown provider", message)
+                    self.assertIs(ui.parent_value, draft)
+                    self.assertEqual(ui._imports, {})
+                    self.assertEqual(source.read_bytes(), original[source])
+            confirm.assert_not_called()
+
     def test_backend_shares_cli_validation_and_refuses_overwriting(self):
         value, routes, fog, terrain = inspect(self.parent)
         self.assertEqual(value, json.loads(self.original))
