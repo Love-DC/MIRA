@@ -647,6 +647,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         app_ids = [row["app_id"].casefold() for row in rows]
 
         def run_lookup(_event=None):
+            query.focus_set()
             needle = query.get().strip().casefold()
             if not needle:
                 notice.configure(text="输入名称或 ID")
@@ -691,8 +692,9 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         for control in (query, find_button, close_button):
             control.bind("<Escape>", close_lookup)
         query.bind("<Return>", run_lookup)
+        query.bind("<KP_Enter>", run_lookup)
         query.bind("<KeyRelease>", lambda event: notice.configure(text="")
-                   if event.keysym not in ("Return", "Escape") else None)
+                   if event.keysym not in ("Return", "KP_Enter", "Escape") else None)
         root.bind("<Control-f>", open_lookup)
 
     def keyboard_show_selected_detail(_event):
