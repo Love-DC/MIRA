@@ -1,0 +1,34 @@
+name: Exact Windows edition installation folder evidence
+on:
+  push:
+    branches: ['evidence/windows-mira-edition-isolation-6949463']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 69494635ecf9408b0319ea863fe03bd6452f4406
+          persist-credentials: false
+      - name: Build both real installers with isolated test markers
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '69494635ecf9408b0319ea863fe03bd6452f4406') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
+          if (-not (Test-Path -LiteralPath $iscc)) { throw 'Inno Setup was not available.' }
+          $dist = Join-Path $PWD.Path 'dist/FrontierHub'
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+          $marker = Join-Path $dist 'FrontierHub.exe'
+          $standard = Join-Path $env:RUNNER_TEMP 'mira-standard-setup'
+          $creator = Join-Path $env:RUNNER_TEMP 'mira-creator-setup'
+          [IO.File]::WriteAllText($marker, 'standard-edition-fixture')
+          & $iscc /Q "/O$standard" packaging/windows/FrontierHub.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [IO.File]::WriteAllText($marker, 'creator-edition-fixture')
+          & $iscc /Q '/DMiraWithCreator' "/O$creator" packaging/windows/FrontierHub.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./packaging/windows/installer_edition_collision_smoke.ps1 -StandardSetup (Join-Path $standard 'FrontierHub-Preview-Windows-x64.exe') -CreatorSetup (Join-Path $creator 'FrontierHub-Preview-Windows-x64.exe')
