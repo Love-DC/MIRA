@@ -403,7 +403,7 @@ class LocalModDialog(simpledialog.Dialog):
 
 class Composer(ttk.Frame):
     def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None,
-                 mod_library=None, allow_library_choice=False):
+                 mod_library=None, allow_library_choice=False, local_library_hint=None):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
@@ -411,6 +411,7 @@ class Composer(ttk.Frame):
         master.rowconfigure(0, weight=1)
         master.title("MIRA · 组装实验")
         self.mod_library = mod_library
+        self._local_library_hint = local_library_hint
         self.parent_path = None
         self.parent_value = None
         self.parent_names = ()
@@ -931,8 +932,11 @@ class Composer(ttk.Frame):
         return import_module(prefix + "assembly_mod_profile")
 
     def _choose_mod_library(self):
+        initial = self.mod_library
+        if initial is None and self._local_library_hint is not None:
+            initial = self._local_library_hint()
         path = filedialog.askdirectory(parent=self, title="选择本地 MOD 库",
-                                       initialdir=self.mod_library or Path.cwd(), mustexist=True)
+                                       initialdir=initial or Path.cwd(), mustexist=True)
         if not path:
             return
         try:
