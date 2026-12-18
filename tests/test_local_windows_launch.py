@@ -581,6 +581,83 @@ class LocalWindowsLaunchTest(TestCase):
             finally:
                 root.destroy()
 
+    def test_existing_window_button_search_filters_to_local_lifecycle_entries(self):
+        import tkinter as tk
+
+        gc.collect()
+        placeholders = [{"app_id": f"fixture-{i:02d}", "channel": "preview"} for i in range(8)]
+        rows = placeholders + [
+            dict(self.row, channel="stable"), self.row, self.other,
+            {"app_id": "platform-check", "channel": "preview"},
+        ]
+        for with_actions in (True, False):
+            with self.subTest(configured_lifecycle=with_actions), (
+                patch.object(installer.subprocess, "Popen") as launch,
+                patch.object(LocalWindowsTestLaunch, "install") as install,
+                patch("desktop.fixture_ui.default_store", return_value=self.store.home / "isolated-fixture"),
+                patch("desktop.fixture_ui.FixtureStore.install") as fixture_install,
+            ):
+                args = dict(
+                    local_windows_test_launch=self.config if with_actions else None,
+                    platform_check_dir=self.store.home / "configured-fixture" if with_actions else None,
+                    trusted=True,
+                )
+                try:
+                    root, listing, _, _ = make_window(rows, **args)
+                except tk.TclError:
+                    if os.environ.get("MIRA_TEST_TK") == "1":
+                        raise
+                    self.skipTest("requires native Tk display")
+                try:
+                    root.geometry("545x400")
+                    root.update()
+                    lookup = listing.master.nametowidget("inline_lookup")
+                    query = lookup.nametowidget("app_query")
+                    selected = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                    listing.focus_force()
+                    root.update()
+                    listing.event_generate("<Control-f>")
+                    root.update()
+                    only = lookup.nametowidget("only_managed_entries")
+                    self.assertTrue(only.winfo_viewable())
+                    self.assertTrue(only.instate(["!selected"]))
+                    only.invoke()
+                    self.assertEqual(listing.curselection(), (0,))  # Turning the option on doesn't jump.
+                    notice = lookup.nametowidget("lookup_result")
+
+                    def find(term):
+                        query.focus_set()
+                        query.delete(0, "end")
+                        query.insert(0, term)
+                        query.event_generate("<Return>")
+                        root.update()
+
+                    if with_actions:
+                        find("")
+                        self.assertEqual(listing.curselection(), (9,))
+                        self.assertIn("渠道：测试渠道", selected.get("1.0", "end"))
+                        find("")
+                        self.assertEqual(listing.curselection(), (11,))
+                        self.assertIn("Platform Check", selected.get("1.0", "end"))
+                        find("mira-test-game")
+                        self.assertEqual(listing.curselection(), (9,))
+                        self.assertEqual(notice.cget("text"), "1/1")
+                    before = listing.curselection(), selected.get("1.0", "end")
+                    find("unbroken-frontier" if with_actions else "")
+                    self.assertEqual(notice.cget("text"), "未找到可安装或启动的条目")
+                    self.assertEqual((listing.curselection(), selected.get("1.0", "end")), before)
+                    only.invoke()
+                    find("mira-test-game")
+                    self.assertEqual(listing.curselection(), (8,))
+                    self.assertIn("渠道：稳定渠道", selected.get("1.0", "end"))
+                    self.assertEqual(listing.size(), len(rows))
+                    self.assertEqual(self.store.state()["current"], self.zip_record)
+                    launch.assert_not_called()
+                    install.assert_not_called()
+                    fixture_install.assert_not_called()
+                finally:
+                    root.destroy()
+
     def test_existing_window_button_library_page_keys_move_selection_and_details(self):
         import tkinter as tk
 
