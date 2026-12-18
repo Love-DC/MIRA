@@ -689,6 +689,13 @@ class LocalWindowsLaunchTest(TestCase):
                 actions[0].invoke()
                 wait_for(started.is_set)
                 self.assertIn("正在验证并安装", detail())
+                with patch("tkinter.messagebox.showinfo") as notice:
+                    root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+                    notice.assert_called_once()
+                    self.assertIn("完成后", notice.call_args.args[1])
+                    self.assertTrue(root.winfo_exists())
+                    self.assertTrue(actions[0].instate(["disabled"]))
+                    self.assertEqual(self.store.state()["current"], records[1])
                 select(0)  # The worker is still held here; Tk must remain usable.
                 self.assertIn("unbroken-frontier", detail())
                 self.assertNotIn("正在验证并安装", detail())
@@ -709,6 +716,11 @@ class LocalWindowsLaunchTest(TestCase):
                 wait_for(lambda: "已安装批准版本，未启动" in detail())
                 self.assertFalse(actions[1].instate(["disabled"]))
                 process.assert_not_called()
+                listing.master.nametowidget("preview_help").invoke()
+                with patch.object(root, "destroy") as close, patch("tkinter.messagebox.showinfo") as notice:
+                    root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+                    notice.assert_not_called()
+                    close.assert_called_once()
             finally:
                 release.set()
                 for callback in root.tk.splitlist(root.tk.call("after", "info")):
