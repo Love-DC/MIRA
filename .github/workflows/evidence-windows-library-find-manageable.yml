@@ -1,0 +1,28 @@
+name: Exact Windows actionable library search
+on:
+  push:
+    branches: ['evidence/windows-find-manageable-entries-24ee41b']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 24ee41b8c40c9f025338303ca4859ceb00d0edf9
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-release.txt
+      - name: Verify actionable filter with existing native Windows search
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '24ee41b8c40c9f025338303ca4859ceb00d0edf9') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          foreach ($filter in @('search_filters_to_local_lifecycle','inline_find_jumps','library_page_keys')) {
+            python -m unittest discover -s tests -p test_local_windows_launch.py -k $filter -v
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
