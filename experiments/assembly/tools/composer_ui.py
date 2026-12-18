@@ -10,7 +10,7 @@ import stat
 import subprocess
 import tempfile
 import tkinter as tk
-from tkinter import filedialog, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from zipfile import BadZipFile
 
 if __package__:
@@ -391,6 +391,7 @@ class Composer(ttk.Frame):
         self.parent_path = None
         self.parent_value = None
         self.parent_names = ()
+        self._clean_draft = None
         self._terrain_ids = ()
         self.godot = godot if preview_available else None
         self.paired_root = paired_root if preview_available else None
@@ -503,6 +504,20 @@ class Composer(ttk.Frame):
             self._new()
         else:
             self._load(parent)
+        self.winfo_toplevel().protocol("WM_DELETE_WINDOW", self._request_close)
+
+    def _draft_state(self):
+        terrain = self._terrain_id()
+        station = self.relay_site.current() if terrain == compose.RELAY_TERRAIN else None
+        return terrain, station, self.routes.get(), self.fog.get(), self.scout_names
+
+    def _request_close(self):
+        window = self.winfo_toplevel()
+        if self.parent_value is not None and self._draft_state() != self._clean_draft:
+            if not messagebox.askokcancel("放弃未保存的改动？", "当前草稿尚未保存。确定放弃改动并关闭吗？",
+                                          parent=window, default=messagebox.CANCEL):
+                return
+        window.destroy()
 
     def _make_details(self, master, preview_help):
         # Only textual context scrolls. The selectors and all action buttons
@@ -703,6 +718,7 @@ class Composer(ttk.Frame):
         self.routes.set(value["routes"])
         self.fog.set(value["fog"] if value["fog"] is not None else NO_FOG)
         self._preview()
+        self._clean_draft = self._draft_state()
         self.status.set("")
         self.save_button.state(["!disabled"])
 
@@ -724,6 +740,7 @@ class Composer(ttk.Frame):
         self._forget_mod_trial()
         self.saved_preview = (path, selection)
         self.saved_names = names
+        self._clean_draft = self._draft_state()
         self.share_button.state(["!disabled"])
         if self.preview_configured:
             self.play_button.state(["!disabled"])
