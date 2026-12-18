@@ -17,8 +17,8 @@ function Get-SetupProcesses($ids) {
 }
 
 foreach ($language in @(
-    @{ Key = 'zhcn'; Caption = '^安装\s*-\s*MIRA Preview$' },
-    @{ Key = 'english'; Caption = '^Setup\s*-\s*MIRA Preview$' }
+    @{ Key = 'zhcn'; Caption = '^安装\s*-\s*MIRA Preview(?:\s+版本\s+\d+(?:\.\d+)*)?$' },
+    @{ Key = 'english'; Caption = '^Setup\s*-\s*MIRA Preview(?:\s+version\s+\d+(?:\.\d+)*)?$' }
 )) {
     $directory = Join-Path $env:RUNNER_TEMP ('mira-language-' + [guid]::NewGuid().ToString('N'))
     $start = Start-Process -FilePath $setupPath -ArgumentList @(
