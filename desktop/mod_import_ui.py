@@ -112,6 +112,7 @@ def show_library(root, parent):
         chosen_state = "normal" if listing.curselection() else "disabled"
         check_button.configure(state=chosen_state)
         export_button.configure(state=chosen_state)
+        draft_button.configure(state=chosen_state)
         status.configure(text="")
 
     def copy_digest():
@@ -162,11 +163,7 @@ def show_library(root, parent):
                 text=f"已核对 {len(plan['ordered'])} 项的清单与依赖顺序。可以导出预设。"
                      "这不代表游戏一定支持；未保存预设，也未启用任何 MOD。")
 
-    def export_preset():
-        result = checked_selection()
-        if result is None:
-            return
-        preset, _ = result
+    def write_new_preset(preset):
         selected = filedialog.asksaveasfilename(
             parent=window, title="导出 MOD 预设（不启用）", defaultextension=".json",
             filetypes=[("MOD 预设 JSON", "*.json")], confirmoverwrite=False,
@@ -187,12 +184,32 @@ def show_library(root, parent):
             return
         status.configure(text="已导出预设。未启用 MOD，也未修改游戏。")
 
+    def export_preset():
+        result = checked_selection()
+        if result is not None:
+            write_new_preset(result[0])
+
+    def configure_preset_draft():
+        from desktop.mod_preset_draft_ui import choose_mod_preset_draft
+
+        snapshot = tuple(records[index] for index in listing.curselection())
+        try:
+            draft = choose_mod_preset_draft(window, libdir, snapshot)
+        except ValueError as error:
+            status.configure(text=str(error))
+            return
+        if draft is not None:
+            write_new_preset(draft)
+
     copy_button = ttk.Button(actions, text="复制 SHA-256", name="copy_digest",
                              command=copy_digest, state="disabled")
     copy_button.pack(side="left")
     export_button = ttk.Button(actions, text="导出 MOD 预设", name="export_preset",
                                command=export_preset, state="disabled")
     export_button.pack(side="left", padx=(6, 0))
+    draft_button = ttk.Button(body, text="设置新预设启停…", name="edit_preset_draft",
+                              command=configure_preset_draft, state="disabled")
+    draft_button.grid(row=8, columnspan=2, sticky="w", pady=(6, 0))
     check_button = ttk.Button(actions, text="检查所选依赖", name="check_preset",
                               command=check_preset, state="disabled")
     check_button.pack(side="left", padx=(6, 0))
