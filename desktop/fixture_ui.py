@@ -16,31 +16,44 @@ def _slot_label(slot, empty):
     return f"{slot['slot']}（{slot['version']}）{status}"
 
 
-def _next_action(active, previous, *, bundled, online, failed_switch=False):
+_SWITCH_LABELS = {"A": "安装 / 切换 A", "B": "安装 / 切换 B",
+                  "download-A": "可信源：下载并安装 A", "download-B": "可信源：下载并安装 B"}
+
+
+def _can_switch(active, action):
+    return active is None or not active["verified"] or action.removeprefix("download-") != active["slot"]
+
+
+def _next_action(active, previous, *, bundled, online, failed_switch=None):
     def install_label(slot):
-        if bundled:
-            return f"安装 / 切换 {slot}"
-        if online:
-            return f"可信源：下载并安装 {slot}"
-        return None
+        return _SWITCH_LABELS[slot] if bundled else _SWITCH_LABELS[f"download-{slot}"] if online else None
+
+    retry = None
+    if failed_switch in _SWITCH_LABELS and _can_switch(active, failed_switch):
+        source_is_available = online if failed_switch.startswith("download-") else bundled
+        if source_is_available:
+            retry = f"处理失败原因后，点「{_SWITCH_LABELS[failed_switch]}」手动重试。"
+
+    def with_retry(hint):
+        return f"{hint}\n{retry}" if retry else hint
 
     can_rollback = previous is not None and previous["verified"]
     if active is None:
         label = install_label("A")
-        return (f"从这里开始：点「{label}」。" if label
-                else "没有可用测试安装包。需试装时，请重新安装完整预览。")
+        return retry or (f"从这里开始：点「{label}」。" if label
+                         else "没有可用测试安装包。需试装时，请重新安装完整预览。")
     if not active["verified"]:
         label = install_label(active["slot"])
         if label:
-            return f"点「{label}」修复当前版本。"
+            return with_retry(f"点「{label}」修复当前版本。")
         if can_rollback:
-            return "点「回退上个版本」恢复可用版本。"
-        return "此面板无法修复当前版本。请重新安装完整预览。"
-    if failed_switch:
+            return with_retry("点「回退上个版本」恢复可用版本。")
+        return with_retry("此面板无法修复当前版本。请重新安装完整预览。")
+    if failed_switch is not None:
         hint = f"可继续使用 {_slot_label(active, '未安装')}。点「启动已安装版本」打开。"
         if can_rollback:
             hint += f"也可点「回退上个版本」返回 {previous['slot']}。"
-        return hint
+        return with_retry(hint)
     if active["slot"] == "A" and (label := install_label("B")):
         return f"想试版本切换？点「{label}」。"
     if active["slot"] == "B" and can_rollback:
@@ -76,7 +89,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     retry_uninstall = False
     busy = False
 
-    def refresh(message="", *, failed_switch=False, lock_busy=False):
+    def refresh(message="", *, failed_switch=None, lock_busy=False):
         nonlocal shown_slot, shown_rollback, shown_uninstall
         shown_uninstall = None
         try:
@@ -107,7 +120,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             elif action == "uninstall":
                 enabled = shown_uninstall is not None and (active is not None or retry_uninstall)
             else:
-                enabled = not active_ok or action.removeprefix("download-") != active["slot"]
+                enabled = _can_switch(active, action)
             button.state(["!disabled" if enabled else "disabled"])
 
     def poll():
@@ -173,7 +186,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             button.state(["disabled"])
         status.set("正在处理测试应用…")
 
-        is_switch = action in ("A", "B", "download-A", "download-B")
+        failed_switch = action if action in _SWITCH_LABELS else None
 
         def worker():
             try:
@@ -199,9 +212,9 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                     message = "未卸载：测试版本已改变。请核对下方版本后重新确认。"
                 else:
                     message = "未启动：当前测试版本已改变。请核对下方版本后再次点击启动。"
-                responses.put((message, None, False, False))
+                responses.put((message, None, None, False))
             except FixtureBusyError as error:
-                responses.put((f"本次操作未执行：{error}", None, False, True))
+                responses.put((f"本次操作未执行：{error}", None, None, True))
             except (OSError, ValueError) as error:
                 if action == "open-folder":
                     message = "无法打开测试应用安装文件夹。请检查当前版本状态。"
@@ -209,22 +222,22 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                     message = "未执行回退。版本可能已改变，或目标未通过验证；请重新核对。"
                 else:
                     message = f"操作未完成：{error}"
-                responses.put((message, True if action == "uninstall" else None, is_switch, False))
+                responses.put((message, True if action == "uninstall" else None, failed_switch, False))
             else:
-                responses.put((message, False if action == "uninstall" else None, False, False))
+                responses.put((message, False if action == "uninstall" else None, None, False))
 
         try:
             Thread(target=worker, daemon=True).start()
         except RuntimeError:
-            responses.put(("未能启动测试任务。", None, is_switch, False))
+            responses.put(("未能启动测试任务。", None, failed_switch, False))
         frame.after(100, poll)
 
     buttons = []
     if fixture_dir is not None:
-        buttons += [("A", "安装 / 切换 A", "install_a"), ("B", "安装 / 切换 B", "install_b")]
+        buttons += [(slot, _SWITCH_LABELS[slot], f"install_{slot.lower()}") for slot in ("A", "B")]
     if download is not None:
-        buttons += [("download-A", "可信源：下载并安装 A", "download_a"),
-                    ("download-B", "可信源：下载并安装 B", "download_b")]
+        buttons += [(f"download-{slot}", _SWITCH_LABELS[f"download-{slot}"], f"download_{slot.lower()}")
+                    for slot in ("A", "B")]
     buttons += [
         ("launch", "启动已安装版本", "launch_installed"), ("rollback", "回退上个版本", "rollback"),
         ("uninstall", "卸载测试应用", "uninstall"),
