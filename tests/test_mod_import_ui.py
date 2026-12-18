@@ -927,6 +927,7 @@ class ModImportUITests(unittest.TestCase):
             packages.return_value = (str(originals["studio.flax", 1]), str(originals["studio.loom", 1]))
             click(action)
             info.assert_called_once()
+            self.assertIn(f"保存目录：{output}", info.call_args.args[1])
             exported_preset = output / "preset.json"
             self.assertEqual(exported_preset.read_bytes(), original_preset)
             before = {path.name: path.read_bytes() for path in output.iterdir()}

@@ -598,7 +598,8 @@ def choose_handoff(window, library, preset):
         messagebox.showerror("无法导出交接文件", "请检查原 ZIP 和空文件夹；没有覆盖现有文件。", parent=window)
         return
     messagebox.showinfo("已导出本地交接文件",
-                        f"已复制预设和 {count} 个原始 ZIP。未上传、未启用，也未修改游戏。", parent=window)
+                        f"已复制预设和 {count} 个原始 ZIP。\n保存目录：{destination}\n"
+                        "未上传、未启用，也未修改游戏。", parent=window)
 
 
 def choose_and_import(root, parent):
