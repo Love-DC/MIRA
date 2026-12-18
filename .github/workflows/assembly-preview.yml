@@ -69,6 +69,14 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://shift_scout_selection_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Shift selection failed in the Assembly Player.' }
+      - name: Verify keyboard scout cycling preserves the prior move
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://cycle_scout_input_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Tab scout switching disturbed Player selection or orders.' }
       - name: Verify Shift-right-click appends an actual scout waypoint
         shell: pwsh
         env:
