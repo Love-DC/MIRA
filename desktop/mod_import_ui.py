@@ -142,6 +142,10 @@ def show_library(root, parent):
         except profile.DependencyNotSelected as error:
             status.configure(text=f"请同时选择依赖 {error.dependency_id} 的版本 {error.version}。")
             return
+        except profile.DependencyVersionMismatch as error:
+            status.configure(text=f"{error.module_id} 需要依赖 {error.dependency_id} 的版本 {error.required_version}；"
+                                  f"当前选的是版本 {error.selected_version}。请手动改选所需版本。")
+            return
         except (OSError, ValueError, RecursionError):
             status.configure(text="所选 MOD 无法组成可用预设。请核对依赖版本或重新打开本地库。")
             return
