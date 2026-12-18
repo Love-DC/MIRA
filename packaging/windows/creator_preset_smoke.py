@@ -198,9 +198,10 @@ def main():
         expected_status = "已选本地 MOD 库：library。仅本次会话使用，不会启用 MOD。"
         diagnostic("before_click", inspect_native_creator(app, expected_status, button_caption))
 
-        def open_confirmation():
-            # Traverse the installed dialog from the known chooser, as in the standalone proof.
-            tab_through(app, preset_hops)
+        def open_confirmation(*, from_library_chooser=True):
+            if from_library_chooser:
+                # The first use travels through the real installed Creator's Tab order.
+                tab_through(app, preset_hops)
             diagnostic("keyboard_target", inspect_native_creator(app, expected_status, button_caption))
             foreground(app, "Creator remains foreground before opening preset")
             space()
@@ -231,14 +232,11 @@ def main():
             if window(game_title) or list(temporary.glob("mira-assembly-draft-*")):
                 raise RuntimeError("Cancelling the direct preset launched Player or created a recipe")
             print("MIRA_GUI installed_direct_preset=cancelled_without_launch", flush=True)
-            # Re-establish the exact original keyboard focus by explicitly reopening the same folder.
+            # Native cancellation restores the same preset button's focus. Keep the
+            # reviewed vault selected; a second mouse-driven folder chooser is not part
+            # of reopening this preset and can make the smoke lose Tk's focus.
             foreground(app, "Creator after cancelling direct preset")
-            click(app, choose_offset, "return to the same pre-seeded private library")
-            folder = wait_for(lambda: owned(folder_title), "native vault chooser after cancel")
-            enter_exact_folder(folder, library)
-            wait_for(lambda: not owned(folder_title), "restore vault-chooser keyboard focus")
-            foreground(app, "Creator after reselecting the vault")
-            confirm = open_confirmation()
+            confirm = open_confirmation(from_library_chooser=False)
             if not dialog_has_expected_text(confirm, matches):
                 raise RuntimeError("Repeated direct confirmation did not show the same validated input")
         choose_confirmation(confirm, 1)  # IDOK.
