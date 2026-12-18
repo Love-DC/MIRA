@@ -154,11 +154,14 @@ class LocalWindowsTestLaunch:
         launch_approved_windows_app(self.store, **self._options(row))
 
 
-    def verify_installation(self, row) -> str:
+    def verify_installation(self, row, *, expected_current: CachedRelease | None = None) -> str:
         """Run the same approval/publisher/file verification without granting launch."""
         if not _windows_launch_supported():
             raise OSError("检查已安装测试版本仅支持 Windows")
         result = verify_approved_windows_launch(self.store, **self._options(row))
+        if expected_current is not None and (result["version"], result["sequence"], result["sha256"]) != (
+                expected_current.version, expected_current.sequence, expected_current.sha256):
+            raise ValueError("原版本在等待时发生改变")
         return result["version"]
 
     def open_install_folder(self, row) -> None:
