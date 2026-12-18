@@ -54,7 +54,46 @@ func run() -> void:
 		var delta := (tile - previous).abs()
 		connected = connected and delta.x + delta.y == 1 and demo.call("is_walkable", tile)
 		previous = tile
+	var fog: Variant = demo.get("_manifest").get("fog")
+	var actual_fog := "none" if fog == null else str(fog)
+	var occluded := behind_wall_is_hidden(demo, cells[0])
+	# Move to a free cell on the route, never try to move into the other scout.
+	var attempted := connected and route.size() > 1
+	var moved := false
+	if attempted:
+		var goal: Vector2i = route[route.size() - 2]
+		await click(demo, cells[0], MOUSE_BUTTON_LEFT)
+		await click(demo, goal, MOUSE_BUTTON_RIGHT)
+		for _step in range(route.size()):
+			demo.call("_process", 0.10)
+		moved = demo.call("unit_cells") == [goal, cells[1]]
 	print("MIRA_AUTHORED_HANDOFF sha256=%s spawns=1 topology=1 route=%d draft=1" % [digest, int(connected)])
+	print("MIRA_AUTHORED_COMPONENTS routes=%s fog=%s occluded=%d moved=%d" %
+		[str(demo.call("path_provider")), actual_fog, int(occluded), int(moved)])
 	if not connected:
 		printerr("No path connects the two scout starts on this map.")
-	quit(0 if connected else 1)
+	elif attempted and not moved:
+		printerr("The selected Player components did not reach the tested free tile.")
+	quit(0 if connected and (not attempted or moved) else 1)
+
+func behind_wall_is_hidden(demo: Node, start: Vector2i) -> bool:
+	if not demo.call("fog_enabled"):
+		return false
+	var visibility: Dictionary = demo.get("_visible")
+	var blocked: Dictionary = demo.get("_terrain").get("blocked")
+	for dir: Vector2i in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		if blocked.has(start + dir) and demo.call("is_walkable", start + dir * 2) \
+				and not visibility.has(start + dir * 2):
+			return true
+	return false
+
+func click(demo: Node, cell: Vector2i, button: MouseButton) -> void:
+	var pos: Vector2 = demo.call("tile_center", cell)
+	for pressed in [true, false]:
+		var event := InputEventMouseButton.new()
+		event.position = pos
+		event.global_position = pos
+		event.button_index = button
+		event.pressed = pressed
+		root.push_input(event, true)
+	await process_frame
