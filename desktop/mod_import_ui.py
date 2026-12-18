@@ -106,7 +106,9 @@ def show_library(root, parent):
         digest = selected_digest()
         digest_detail.configure(text=f"清单 SHA-256：{digest}" if digest else "")
         copy_button.configure(state="normal" if digest else "disabled")
-        export_button.configure(state="normal" if listing.curselection() else "disabled")
+        chosen_state = "normal" if listing.curselection() else "disabled"
+        check_button.configure(state=chosen_state)
+        export_button.configure(state=chosen_state)
         status.configure(text="")
 
     def copy_digest():
@@ -121,7 +123,9 @@ def show_library(root, parent):
             return
         status.configure(text="已复制完整 SHA-256。")
 
-    def export_preset():
+    libdir = Path(parent) / LIBRARY_NAME
+
+    def checked_selection():
         rows = [records[index] for index in listing.curselection()]
         if not rows:
             return
@@ -133,15 +137,29 @@ def show_library(root, parent):
             status.configure(text="同一个 MOD 只能选择一个版本或内容变体。")
             return
         preset = {"schema": 1, "pins": pins}
-        libdir = Path(parent) / LIBRARY_NAME
         try:
-            plan_library_selection(libdir, preset)
+            plan = plan_library_selection(libdir, preset)
         except profile.DependencyNotSelected as error:
             status.configure(text=f"请同时选择依赖 {error.dependency_id} 的版本 {error.version}。")
             return
         except (OSError, ValueError, RecursionError):
             status.configure(text="所选 MOD 无法组成可用预设。请核对依赖版本或重新打开本地库。")
             return
+        return preset, plan
+
+    def check_preset():
+        result = checked_selection()
+        if result is not None:
+            _, plan = result
+            status.configure(
+                text=f"已核对 {len(plan['ordered'])} 项的清单与依赖顺序。可以导出预设。"
+                     "这不代表游戏一定支持；未保存预设，也未启用任何 MOD。")
+
+    def export_preset():
+        result = checked_selection()
+        if result is None:
+            return
+        preset, _ = result
         selected = filedialog.asksaveasfilename(
             parent=window, title="导出 MOD 预设（不启用）", defaultextension=".json",
             filetypes=[("MOD 预设 JSON", "*.json")], confirmoverwrite=False,
@@ -168,6 +186,9 @@ def show_library(root, parent):
     export_button = ttk.Button(actions, text="导出 MOD 预设", name="export_preset",
                                command=export_preset, state="disabled")
     export_button.pack(side="left", padx=(6, 0))
+    check_button = ttk.Button(actions, text="检查所选依赖", name="check_preset",
+                              command=check_preset, state="disabled")
+    check_button.pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="打开 MOD 预设", name="open_preset",
                command=lambda: choose_preset_preview(window, parent)).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
