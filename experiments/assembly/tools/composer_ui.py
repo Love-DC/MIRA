@@ -509,6 +509,14 @@ class Composer(ttk.Frame):
             self.copy_mod_path_button = ttk.Button(
                 export_actions, text="复制 MOD ZIP 路径", command=self._copy_mod_export_path,
             )
+        if allow_library_choice or self.mod_library is not None:
+            # Tk follows creation order: keep the established import-to-export tab sequence.
+            self.preset_trial_button = ttk.Button(
+                self, text="试用本地 MOD 预设…", name="try_local_mod_preset", command=self._apply_local_mod_preset,
+            )
+            self.preset_trial_button.grid(row=14, columnspan=2, sticky="w", pady=(6, 0))
+            if self.mod_library is None:
+                self.preset_trial_button.state(["disabled"])
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -860,6 +868,7 @@ class Composer(ttk.Frame):
         self.mod_library = library
         self.apply_mod_button.state(["!disabled"])
         self.import_mod_button.state(["!disabled"])
+        self.preset_trial_button.state(["!disabled"])
         self.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
 
     def _import_local_mod(self):
@@ -950,6 +959,40 @@ class Composer(ttk.Frame):
         except (ImportError, OSError, ValueError, RuntimeError, KeyError, RecursionError) as exc:
             self.status.set(f"未应用本地 MOD：{exc}")
             return
+        self._apply_mod_trial_options(route, fog)
+
+    def _apply_local_mod_preset(self):
+        if self.mod_library is None or self.parent_value is None:
+            return
+        path = filedialog.askopenfilename(parent=self, title="试用本地 MOD 预设",
+                                          filetypes=[("MOD 预设 JSON", "*.json")])
+        if not path:
+            return
+        try:
+            adapter = self._mod_adapter()
+            draft = self._draft_selection()
+            preset = Path(path)
+            updated, choices = adapter.prepare_preset_trial(self.mod_library, preset, draft)
+            route = updated["routes"]
+            fog = NO_FOG if updated["fog"] is None else updated["fog"]
+            if route not in self.routes["values"] or fog not in self.fog["values"]:
+                raise ValueError("这个版本的组装实验不支持该组件。")
+            if route == self.routes.get() and fog == self.fog.get():
+                self.status.set("这个预设与当前草稿的选项相同。")
+                return
+            if not messagebox.askokcancel("只改当前草稿？",
+                                          mod_player_changes(draft, updated) + "\n不启用 MOD、不保存、不启动试玩。",
+                                          parent=self.winfo_toplevel(), default=messagebox.CANCEL):
+                return
+            if (self._draft_selection() != draft
+                    or adapter.prepare_preset_trial(self.mod_library, preset, draft) != (updated, choices)):
+                raise ValueError("草稿或预设在确认前已变化，请重新选择。")
+        except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
+            self.status.set(f"未试用本地预设：{exc}。请先导入预设所指定的确切 MOD。")
+            return
+        self._apply_mod_trial_options(route, fog)
+
+    def _apply_mod_trial_options(self, route, fog):
         previous_save = self.saved_preview, self.saved_names
         changes = [(widget, widget.get(), after) for widget, after in ((self.routes, route), (self.fog, fog))
                    if widget.get() != after]
