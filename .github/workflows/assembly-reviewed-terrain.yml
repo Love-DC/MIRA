@@ -34,3 +34,9 @@ jobs:
           $godot = Join-Path $editor "Godot_v${tag}_win64_console.exe"
           python examples/assembly-reviewed-terrain/run_noise_ridge.py --godot $godot
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify real Windows Noise Ridge draft window and cleanup
+        shell: pwsh
+        run: |
+          $godot = Join-Path $env:RUNNER_TEMP 'mira-reviewed-terrain-editor/Godot_v4.7.2-stable_win64.exe'
+          python examples/assembly-reviewed-terrain/verify_noise_window.py $godot
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
