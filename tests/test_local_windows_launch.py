@@ -12,7 +12,7 @@ from threading import Event, get_ident
 from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from desktop.app import make_window
@@ -547,6 +547,51 @@ class LocalWindowsLaunchTest(TestCase):
             self.assertEqual(self.store.state()["current"], records[1])
             self.assertFalse(actions[1].instate(["disabled"]))
             start.assert_not_called()
+
+    def test_existing_window_detail_shows_installed_identity_and_approved_update(self):
+        import tkinter as tk
+
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        for with_offer in (False, True):
+            with self.subTest(with_offer=with_offer), (
+                patch.object(installer, "os", SimpleNamespace(name="nt")),
+                patch.object(installer.subprocess, "Popen") as launch,
+            ):
+                open_updater = Mock(side_effect=AssertionError("detail must not refresh the feed"))
+                host = replace(config, sequence=1, install_sequence=2 if with_offer else None,
+                               open_updater=open_updater)
+                root, listing, _, actions = make_window([self.row, self.other], local_windows_test_launch=host)
+                try:
+                    root.update()
+                    body = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                    detail = body.get("1.0", "end")
+                    self.assertIn(f"当前：{records[1].version}（发行序号 1）", detail)
+                    self.assertIn(("发行序号 2 已获本地批准，可更新" if with_offer
+                                   else "当前没有可用的获批更新"), detail)
+                    self.assertEqual(actions[0].instate(["!disabled"]), with_offer)
+                    self.assertTrue(actions[1].instate(["!disabled"]))
+
+                    listing.selection_clear(0, "end")
+                    listing.selection_set(1)
+                    listing.event_generate("<<ListboxSelect>>")
+                    root.update()
+                    self.assertNotIn("当前：", body.get("1.0", "end"))
+                    self.assertTrue(all(button.instate(["disabled"]) for button in actions))
+                    self.assertEqual(self.store.state()["current"], records[1])
+                    open_updater.assert_not_called()
+                    launch.assert_not_called()
+                finally:
+                    root.destroy()
 
     def test_existing_window_button_retains_failed_install_until_explicit_retry(self):
         import tkinter as tk
