@@ -1465,6 +1465,86 @@ class ComposerTest(unittest.TestCase):
         self.assertFalse(self.child.exists())
         self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
 
+    def test_creator_plays_a_confirmed_exact_preset_in_temporary_player_only(self):
+        from unittest.mock import Mock
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+
+        library = self.parent.parent / "confirmed local MODs"
+        library.mkdir(mode=0o700)
+        archive = self.parent.with_name("player-test.zip")
+        export_assembly_mod(archive, "studio.direct", 7, {"routes": "external", "fog": None})
+        pin = import_assembly_mod(archive, library)
+        preset = self.parent.with_name("收到的预设.json")
+
+        def choose_digest(digest):
+            preset.write_text(json.dumps({"schema": 1, "pins": {pin.mod_id: {
+                "version": pin.version, "sha256": digest, "enabled": True,
+            }}}), encoding="utf-8")
+
+        bundle, player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, mod_library=library)
+        root.geometry("481x519")
+        ui.routes.set("grid_astar")
+        ui.fog.set("simple_fog")
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        button = ui.nametowidget("play_local_mod_preset")
+        self.assertTrue(button.winfo_viewable())
+        self.assertLessEqual(button.winfo_rooty() - root.winfo_rooty() + button.winfo_height(), root.winfo_height())
+        draft, checkpoint = ui._draft_selection(), ui.saved_preview
+        vault = {file: file.read_bytes() for file in library.iterdir()}
+        process = Mock()
+        process.poll.return_value = None
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=["", str(preset), str(preset), str(preset), str(preset)]),
+              patch("tkinter.messagebox.askokcancel") as confirmation,
+              patch("tkinter.messagebox.askyesno", return_value=False),
+              patch("composer_ui.subprocess.Popen", return_value=process) as running):
+            button.invoke()
+            confirmation.assert_not_called()
+            running.assert_not_called()
+            choose_digest("0" * 64)
+            button.invoke()
+            confirmation.assert_not_called()
+            running.assert_not_called()
+            choose_digest(pin.sha256)
+            original_preset = preset.read_bytes()
+            confirmation.return_value = False
+            button.invoke()
+            running.assert_not_called()
+            heading, details = confirmation.call_args.args
+            self.assertEqual(heading, "只临时试玩这份预设？")
+            for visible in ("studio.direct · 版本 7", pin.sha256, "GridSearch", "本次战争迷雾：关闭", "不读写原进度"):
+                self.assertIn(visible, details)
+
+            def changed_during_confirmation(*_args, **_kwargs):
+                choose_digest("0" * 64)
+                return True
+
+            confirmation.side_effect = changed_during_confirmation
+            button.invoke()
+            running.assert_not_called()
+            choose_digest(pin.sha256)
+            confirmation.side_effect = None
+            confirmation.return_value = True
+            button.invoke()
+            running.assert_called_once()
+            args = running.call_args.args[0]
+            self.assertEqual(Path(args[0]), player)
+            self.assertEqual(args[-1], "--draft-preview")
+            temp = Path(args[-2])
+            self.assertEqual(json.loads(temp.read_bytes()), {**draft, "routes": "external", "fog": None})
+            self.assertEqual(ui._draft_selection(), draft)
+            self.assertEqual(ui.saved_preview, checkpoint)
+            self.assertIsNone(ui.mod_trial)
+            self.assertIn("已启动预设的临时试玩", ui.status.get())
+            process.poll.return_value = 0
+            ui._collect_draft_session(process, temp)
+            self.assertFalse(temp.exists())
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertEqual(preset.read_bytes(), original_preset)
+        self.assertFalse(self.child.exists())
+        self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, vault)
+
     def test_creator_explains_an_exact_but_incompatible_two_selection_preset(self):
         from assembly_mod_profile import export_assembly_mod, import_assembly_mod
 
