@@ -57,6 +57,7 @@ while ($null -ne $ancestor) {
 }
 $path = Join-Path $localData 'MIRA-Local-MOD-Preview'
 if (-not (Test-Path -LiteralPath $path)) {
+    if ($requireExisting) { throw 'No existing private MOD directory' }
     $acl = New-Object System.Security.AccessControl.DirectorySecurity
     $acl.SetOwner($user)
     $acl.SetAccessRuleProtection($true, $false)
@@ -70,6 +71,8 @@ Assert-PrivateDirectory $path $true
 $vault = Join-Path $path 'frontier-hub-mod-preview'
 if (Test-Path -LiteralPath $vault) {
     Assert-PrivateDirectory $vault $false
+} elseif ($requireExisting) {
+    throw 'No existing private MOD vault'
 }
 @{ path = $path } | ConvertTo-Json -Compress
 """
@@ -83,11 +86,12 @@ def _system_powershell():
     return Path(folder.value) / "WindowsPowerShell" / "v1.0" / "powershell.exe"
 
 
-def open_private_parent():
-    """Create with a protected DACL or verify existing ACL; never repair or elevate."""
+def _query_private_parent(*, require_existing):
     if os.name != "nt":
         raise OSError("Windows MOD storage is unavailable")
-    encoded = b64encode(_READ_OR_CREATE.encode("utf-16-le")).decode("ascii")
+    mode = "$true" if require_existing else "$false"
+    command = f"$requireExisting = {mode}\n" + _READ_OR_CREATE
+    encoded = b64encode(command.encode("utf-16-le")).decode("ascii")
     try:
         result = subprocess.run(
             [str(_system_powershell()), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
@@ -100,3 +104,16 @@ def open_private_parent():
         return path
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         raise OSError("Windows private MOD directory unavailable") from None
+
+
+def open_private_parent():
+    """Create with a protected DACL or verify existing ACL; never repair or elevate."""
+    return _query_private_parent(require_existing=False)
+
+
+def find_existing_private_vault():
+    """Suggest the already-created, verified MIRA MOD vault; never create or bind it."""
+    try:
+        return _query_private_parent(require_existing=True) / "frontier-hub-mod-preview"
+    except OSError:
+        return None
