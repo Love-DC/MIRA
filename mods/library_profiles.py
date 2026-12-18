@@ -95,9 +95,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("library", type=Path)
     parser.add_argument("selection", type=Path, help="JSON: schema=1, pins={id: {version, sha256, enabled}}")
+    parser.add_argument("--review", action="store_true",
+                        help="只核对预设并列出缺失的精确条目；missing 非空表示尚不可用")
     args = parser.parse_args()
     try:
-        print(json.dumps(plan_library(args.library, args.selection), ensure_ascii=False, indent=2))
+        operation = review_library_preset if args.review else plan_library
+        print(json.dumps(operation(args.library, args.selection), ensure_ascii=False, indent=2))
     except (OSError, ValueError, RecursionError) as error:
         parser.exit(1, f"无法生成 MOD 预览计划：{error}\n")
 
