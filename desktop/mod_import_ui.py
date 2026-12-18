@@ -247,6 +247,21 @@ def show_library(root, parent):
                )).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
     ttk.Button(body, text="导入单个 MOD ZIP…", name="import_single_zip",
                command=import_one_zip).grid(row=6, columnspan=2, sticky="e", pady=(8, 0))
+
+    def inspect_one_zip():
+        from desktop.mod_zip_inspect_ui import choose_local_mod_zip_preview
+
+        def show(rows):
+            preview, details = _read_only_preview(
+                window, "MOD ZIP（只读核对）", "zip_preview",
+                "清单和指纹已核对。未导入或启用；不代表依赖已安装或游戏一定支持。", rows,
+            )
+            ttk.Button(details, text="关闭", command=preview.destroy).grid(row=2, columnspan=2, sticky="e")
+
+        choose_local_mod_zip_preview(window, show)
+
+    ttk.Button(body, text="核对单个 MOD ZIP…", name="inspect_single_zip",
+               command=inspect_one_zip).grid(row=8, columnspan=2, sticky="e", pady=(6, 0))
     if os.name == "nt":
         def remove_selected_record():
             from desktop.mod_library_manage_ui import confirm_remove_local_record
