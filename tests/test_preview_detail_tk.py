@@ -12,17 +12,41 @@ from desktop.app import make_window
 @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires a real Tk display")
 class PreviewDetailTkTests(unittest.TestCase):
     def setUp(self):
-        # Reap cycles from windows destroyed by the preceding test before a
-        # fixture worker can trigger garbage collection off the Tk thread.
+        # The grouped fixture tests create multiple Tk interpreters and true
+        # background fixture workers. Collect abandoned Tcl-backed cycles only
+        # on the thread that owns these windows, never during worker allocation.
+        was_enabled = gc.isenabled()
+        gc.disable()
+        self.addCleanup(self._restore_gc, was_enabled)
         gc.collect()
 
     @staticmethod
+    def _restore_gc(was_enabled):
+        try:
+            gc.collect()
+        finally:
+            if was_enabled:
+                gc.enable()
+
+    @staticmethod
     def _close_window(root):
-        # A destroyed Tcl interpreter must not leave a scheduled fixture
-        # poll for the next test to encounter.
+        # Cancel the timer, not its Python Tcl command: a timer can be owned
+        # by a child frame. Its owner still needs to delete its command while
+        # destroying widgets, otherwise it can be deleted twice.
         for callback in root.tk.splitlist(root.tk.call("after", "info")):
-            root.after_cancel(callback)
+            root.tk.call("after", "cancel", callback)
         root.destroy()
+
+    def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
+        import tkinter as tk
+
+        root = tk.Tk()
+        child = tk.Frame(root)
+        called = []
+        root.after(1000, lambda: called.append("root"))
+        child.after(1000, lambda: called.append("child"))
+        self._close_window(root)
+        self.assertEqual(called, [])
 
     def test_small_window_detail_can_scroll_without_displacing_fixture_controls(self):
         rows = [
