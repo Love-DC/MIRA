@@ -44,6 +44,37 @@ class FieldEditorTest(unittest.TestCase):
                 read_play_args(supplied)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_embedded_play_passes_only_verified_normalized_board_and_options(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        calls = []
+        tool = editor.FieldEditor(root, play_verified_board=lambda *values: calls.append(values))
+        root.update()
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        received = folder / "map.txt"
+        normalized = read_board(FIXTURE)
+        original = normalized.replace(b"\n", b"\r\n")
+        received.write_bytes(original)
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(received)):
+            tool.open_board()
+        tool.routes.set("external")
+        tool.fog.set("none")
+        with patch.object(editor.filedialog, "askopenfilename", side_effect=AssertionError("no exe picker")), \
+             patch.object(editor.subprocess, "Popen") as launch:
+            self.assertTrue(tool.play_button.winfo_viewable())
+            tool.play_button.invoke()
+            self.assertEqual(calls, [(normalized, "external", "none")])
+            self.assertEqual(received.read_bytes(), original)
+            self.assertEqual(tool.field.bytes(), normalized)
+            changed = bytearray(original)
+            changed[0] = ord("#") if changed[0] == ord(".") else ord(".")
+            received.write_bytes(changed)
+            tool.play_button.invoke()
+            self.assertEqual(calls, [(normalized, "external", "none")])
+            self.assertIn("同一份已保存地图", tool.player_status.get())
+            launch.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_undo_groups_strokes_and_never_touches_saved_map(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
