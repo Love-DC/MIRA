@@ -1444,6 +1444,88 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_all_disabled_preset_exports_exact_originals_with_existing_rights_gate(self):
+        import tkinter as tk
+
+        from desktop.mod_import_ui import show_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        output = parent / "本地交接"
+        recipient = parent / "另一位玩家的库"
+        for directory in (library, output, recipient):
+            directory.mkdir(mode=0o700)
+        packages = []
+        for factor in (1, 2):
+            manifest = parent / "source.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": "maker.inactive", "version": 4, "provider": "content",
+                "default_enabled": False, "work_time_factor": factor,
+            }), encoding="utf-8")
+            payload, descriptor = validate(manifest)
+            package = parent / f"农作物-{factor}.zip"
+            package.write_bytes(archive(payload, descriptor))
+            packages.append((package, descriptor["sha256"]))
+        original, digest = packages[0]
+        wrong, _ = packages[1]
+        import_package(original, library)
+        preset = parent / "全部停用.json"
+        pin = {"version": 4, "sha256": digest, "enabled": False}
+        preset.write_text(json.dumps({"schema": 1, "pins": {"maker.inactive": pin}}, indent=2), encoding="utf-8")
+        local = {path: path.read_bytes() for path in (preset, original, wrong, *library.iterdir())}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_preset_preview(root, parent, preset)
+        root.update()
+        preview = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        handoff = preview.nametowidget("preset_preview.actions.handoff")
+        self.assertTrue(handoff.winfo_viewable())
+
+        with (patch("tkinter.messagebox.askyesno", return_value=False) as allowed,
+              patch("tkinter.filedialog.askopenfilenames", return_value=()) as choose_packages,
+              patch("tkinter.filedialog.askdirectory", return_value=str(output)) as choose_destination,
+              patch("tkinter.messagebox.showerror") as error,
+              patch("tkinter.messagebox.showinfo") as info,
+              patch("subprocess.Popen") as launch):
+            handoff.invoke()
+            self.assertEqual(allowed.call_args.args[0], "确认有权分享")
+            choose_packages.assert_not_called()
+            choose_destination.assert_not_called()
+            self.assertEqual(list(output.iterdir()), [])
+
+            allowed.return_value = True
+            handoff.invoke()
+            choose_destination.assert_not_called()
+            self.assertEqual(list(output.iterdir()), [])
+            choose_packages.return_value = (str(wrong),)
+            handoff.invoke()
+            self.assertIn("SHA-256 不匹配", error.call_args.args[1])
+            self.assertEqual(list(output.iterdir()), [])
+
+            marker = output / "keep.txt"
+            marker.write_bytes(b"must stay untouched")
+            choose_packages.return_value = (str(original),)
+            handoff.invoke()
+            self.assertIn("空文件夹", error.call_args.args[1])
+            self.assertEqual({f.name: f.read_bytes() for f in output.iterdir()}, {"keep.txt": b"must stay untouched"})
+            marker.unlink()
+
+            handoff.invoke()
+            info.assert_called_once()
+            self.assertIn("未上传、未启用", info.call_args.args[1])
+            launch.assert_not_called()
+
+        self.assertEqual({p.name: p.read_bytes() for p in output.iterdir()}, {
+            "preset.json": local[preset], original.name: local[original],
+        })
+        incoming = inspect_received_handoff(output, recipient)
+        self.assertEqual(incoming["pins"], {"maker.inactive": pin})
+        self.assertEqual(import_received_handoff(output, recipient, incoming, confirmed=True), 1)
+        received = review_library_preset(recipient, output / "preset.json")["plan"]
+        self.assertEqual(received, {"schema": 1, "ordered": [], "disabled": ["maker.inactive"]})
+        self.assertEqual({path: path.read_bytes() for path in local}, local)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_all_disabled_preset_can_inspect_exact_content_without_loading(self):
         import tkinter as tk
 
@@ -1477,7 +1559,7 @@ class ModImportUITests(unittest.TestCase):
             root.update()
             preview = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
             actions = preview.nametowidget("preset_preview.actions")
-            self.assertNotIn("handoff", actions.children)
+            self.assertTrue(actions.nametowidget("handoff").instate(["!disabled"]))
             button = actions.nametowidget("show_contents")
             self.assertTrue(button.winfo_viewable())
             button.invoke()

@@ -402,7 +402,7 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
     elif review["plan"]["ordered"] or review["plan"].get("disabled_records"):
         ttk.Button(actions, name="show_contents", text="查看预设内容…",
                    command=lambda: show_preset_contents(window, library, review["plan"])).pack(side="left", padx=(0, 6))
-        if review["plan"]["ordered"]:
+        if review["plan"]["ordered"] or 1 <= len(review["plan"].get("disabled_records", ())) <= 32:
             ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
                        command=lambda: choose_handoff(window, library, selected)).pack(side="left")
 
