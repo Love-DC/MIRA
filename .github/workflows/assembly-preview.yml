@@ -122,6 +122,8 @@ jobs:
           if ($aSlot -eq $bSlot -or $aSlot -ne $sameSlot) {
             throw 'Composition checkpoint identity was not isolated and stable.'
           }
+          & $env:GODOT --headless --path $project --script res://verify_recovery_feedback.gd -- --composition $a
+          if ($LASTEXITCODE -ne 0) { throw 'Player did not distinguish ordinary F9 from previous-checkpoint recovery.' }
           $canal = Join-Path $profile 'Canal crossings & checkpoint.json'
           $choice = Get-Content -LiteralPath $a -Raw | ConvertFrom-Json
           $choice.terrain = 'canal_crossings'
