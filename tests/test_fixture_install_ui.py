@@ -98,18 +98,35 @@ class FixtureInstallUi(unittest.TestCase):
             with self.subTest(current=current, previous=previous, bundled=bundled, online=online):
                 self.assertIn(expected, _next_action(current, previous, bundled=bundled, online=online))
 
+    def test_retry_points_to_the_failed_slot_and_source_only_if_still_actionable(self):
+        a = {"slot": "A", "version": "0.1.0", "verified": True}
+        b = {"slot": "B", "version": "0.2.0", "verified": True}
+
+        first_install = _next_action(None, None, bundled=True, online=True, failed_switch="B")
+        self.assertIn("点「安装 / 切换 B」手动重试", first_install)
+        self.assertNotIn("安装 / 切换 A", first_install)
+
+        failed_update = _next_action(a, None, bundled=True, online=True, failed_switch="download-B")
+        self.assertIn("可继续使用 A（0.1.0）", failed_update)
+        self.assertIn("点「可信源：下载并安装 B」手动重试", failed_update)
+        self.assertNotIn("安装 / 切换 B", failed_update)
+        for active, online in ((b, True), (a, False)):
+            with self.subTest(active=active, online=online):
+                self.assertNotIn("手动重试", _next_action(
+                    active, None, bundled=True, online=online, failed_switch="download-B"))
+
     def test_switch_failure_only_points_to_a_verified_current_version(self):
         a = {"slot": "A", "version": "0.1.0", "verified": True}
         self.assertIn("可继续使用 A（0.1.0）", _next_action(
-            a, None, bundled=True, online=False, failed_switch=True))
+            a, None, bundled=True, online=False, failed_switch="B"))
         for current in (None, {**a, "verified": False}):
             with self.subTest(current=current):
                 self.assertNotIn("可继续使用", _next_action(
-                    current, None, bundled=True, online=False, failed_switch=True))
+                    current, None, bundled=True, online=False, failed_switch="B"))
         self.assertNotIn("可继续使用", _next_action(a, None, bundled=True, online=False))
         b = {"slot": "B", "version": "0.2.0", "verified": True}
-        with_previous = _next_action(b, a, bundled=False, online=True, failed_switch=True)
+        with_previous = _next_action(b, a, bundled=False, online=True, failed_switch="download-A")
         self.assertIn("可继续使用 B（0.2.0）", with_previous)
         self.assertIn("点「回退上个版本」返回 A。", with_previous)
         self.assertNotIn("回退上个版本", _next_action(
-            b, {**a, "verified": False}, bundled=False, online=True, failed_switch=True))
+            b, {**a, "verified": False}, bundled=False, online=True, failed_switch="download-A"))

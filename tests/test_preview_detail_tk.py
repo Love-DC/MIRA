@@ -777,6 +777,8 @@ class PreviewDetailTkTests(unittest.TestCase):
                     repair.invoke()
                     wait_for("可继续使用 A（0.1.0）")
                     self.assertIn("操作未完成", root.getvar(status))
+                    self.assertIn(f"点「{repair.cget('text')}」手动重试", root.getvar(status))
+                    self.assertTrue(repair.instate(["!disabled"]))
                     self.assertIn("当前：A（0.1.0）；可回退：B（0.2.0）", root.getvar(status))
                     self.assertFalse(launch.instate(["disabled"]))
                     self.assertEqual(read_fixture_state(profile), ("A", "B"))
@@ -789,6 +791,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                         fresh_status = fresh_panel.nametowidget("fixture_status").cget("textvariable")
                         self.assertIn("当前：A（0.1.0）", fresh.getvar(fresh_status))
                         self.assertNotIn("操作未完成", fresh.getvar(fresh_status))
+                        self.assertNotIn("手动重试", fresh.getvar(fresh_status))
                         self.assertNotIn("可继续使用", fresh.getvar(fresh_status))
                     finally:
                         self._close_window(fresh)
@@ -797,6 +800,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                     repair.invoke()
                     wait_for("已安装测试版本 B")
                     self.assertNotIn("可继续使用", root.getvar(status))
+                    self.assertNotIn("手动重试", root.getvar(status))
                     self.assertEqual(read_fixture_state(profile), ("B", "A"))
                 finally:
                     self._close_window(root)
