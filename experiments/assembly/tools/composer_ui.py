@@ -611,14 +611,14 @@ class Composer(ttk.Frame):
             return
         path = Path(path).absolute()
         if path.name.lower().endswith(share_assembly.SUFFIX):
-            self._open_package(path)
+            self._open_package(path, confirm_replace=True)
         elif path.suffix.lower() == ".zip":
             self.status.set("这个 ZIP 不能从「打开组合或作品包」打开。"
                             "如果它是数据 MOD，请用「导入本地 MOD ZIP…」。")
         else:
-            self._load(path, opened=True)
+            self._load(path, opened=True, confirm_replace=True)
 
-    def _open_package(self, package):
+    def _open_package(self, package, *, confirm_replace=False):
         folder = None
         try:
             folder = Path(tempfile.mkdtemp(prefix="mira-assembly-work-")).resolve()
@@ -637,7 +637,7 @@ class Composer(ttk.Frame):
                     pass  # Never recursively remove files that were not ours to publish.
             self.status.set(f"未打开作品包：{exc}")
             return False
-        if not self._load(selection, opened=True, package=package, receipt=receipt):
+        if not self._load(selection, opened=True, package=package, receipt=receipt, confirm_replace=confirm_replace):
             self._discard_import(selection)
             return False
         return True
@@ -671,13 +671,18 @@ class Composer(ttk.Frame):
                 if selection != active:
                     self._discard_import(selection)
 
-    def _load(self, path, *, opened=False, package=None, receipt=None):
+    def _load(self, path, *, opened=False, package=None, receipt=None, confirm_replace=False):
         try:
             selection = inspect(path)
         except (OSError, ValueError) as exc:
             self.status.set(f"未打开组合：{exc}")
             return False
         names, invalid_names = load_display_names(path)
+        if confirm_replace and self.parent_value is not None and self._draft_state() != self._clean_draft:
+            if not messagebox.askokcancel("放弃未保存的改动？", "打开其他作品会替换当前草稿。确定放弃改动并打开吗？",
+                                          parent=self.winfo_toplevel(), default=messagebox.CANCEL):
+                self.status.set("已取消打开，当前草稿保留。")
+                return False
         title = f"共享作品 · {package.name}" if package else f"{'已有组合' if opened else '默认模板'} · {path.name}"
         self._show_selection(selection, path, title, names=names)
         if opened:
