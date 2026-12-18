@@ -2207,8 +2207,12 @@ class ComposerTest(unittest.TestCase):
             root.update()
 
         select(ui.routes, "grid_astar")
-        self.assertNotIn("相对原作", ui.preview.get())
+        self.assertIn("相对原作：寻路 GridSearch→原生 A*", ui.preview.get())
+        self.assertTrue(ui.preview_label.winfo_ismapped())
+        self.assertIsNone(ui.saved_preview)
         select(ui.routes, "external")
+        self.assertNotIn("相对原作", ui.preview.get())
+        self.assertEqual(ui.saved_preview[1]["routes"], "external")
         select(ui.relay_site, "分站值守")
         select(ui.fog, NO_FOG)
         self.assertIn("相对原作：中继 东侧单站→双站各一人；迷雾 遮挡→关闭", ui.preview.get())
