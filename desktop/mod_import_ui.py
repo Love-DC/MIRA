@@ -370,6 +370,20 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
                    command=lambda: show_preset_contents(window, library, review["plan"])).pack(side="left", padx=(0, 6))
         ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
                    command=lambda: choose_handoff(window, library, selected)).pack(side="left")
+
+    def compare():
+        from desktop.mod_preset_compare_ui import choose_preset_comparison
+
+        def show(rows):
+            comparison, details = _read_only_preview(
+                window, "两份 MOD 预设的区别（只读）", "preset_comparison",
+                "按两个文件现在的声明比较。指纹不代表可信，也不验证本地库或游戏兼容性。未启用 MOD。", rows,
+            )
+            ttk.Button(details, text="关闭", command=comparison.destroy).grid(row=2, columnspan=2, sticky="e")
+
+        choose_preset_comparison(window, selected, show)
+
+    ttk.Button(actions, name="compare_preset", text="比较另一份预设…", command=compare).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
 
 
