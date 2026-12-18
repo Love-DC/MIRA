@@ -1075,7 +1075,11 @@ class Composer(ttk.Frame):
                 self.status.set(f"未试用本地预设：{exc}。")
             return
         except (ImportError, OSError, ValueError, KeyError, RuntimeError, RecursionError) as exc:
-            self.status.set(f"未试用本地预设：{exc}。请先导入预设所指定的确切 MOD。")
+            if adapter is not None and isinstance(exc, adapter.AssemblyPresetScopeError):
+                self.status.set(f"本地 MOD 已齐，但这份预设不能用于组装实验：{exc}。"
+                                "请在 MOD 库另导出一份只选一套组装选项及其依赖的预设。当前草稿未改。")
+            else:
+                self.status.set(f"未试用本地预设：{exc}。请先导入预设所指定的确切 MOD。")
             return
         self._apply_mod_trial_options(route, fog)
 
