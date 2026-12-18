@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 import json
 from pathlib import Path
+from shutil import disk_usage
 import stat
 
 from .catalog import METADATA_MAX, _unique, exact, identity, schema
@@ -192,6 +193,11 @@ class LocalWindowsTestLaunch:
             return LocalWindowsInstallOffer(state, target["approved_sequence"], target["approved_sha256"])
         except (OSError, ValueError):
             return None
+
+    def install_free_bytes(self, row, shown: LocalWindowsInstallOffer) -> int:
+        if shown is None or shown != self.install_candidate(row):
+            raise ValueError("显示的安装状态或批准目标已经变更")
+        return disk_usage(self.store.home).free
 
     async def install(self, row, shown: LocalWindowsInstallOffer) -> "LocalWindowsTestLaunch":
         if shown is None or shown != self.install_candidate(row):
