@@ -594,7 +594,7 @@ class LocalWindowsLaunchTest(TestCase):
                 finally:
                     root.destroy()
 
-    def test_existing_window_button_retains_failed_install_until_explicit_retry(self):
+    def test_existing_window_button_retains_failed_update_until_explicit_retry(self):
         import tkinter as tk
         gc.collect()
         try:
@@ -650,20 +650,22 @@ class LocalWindowsLaunchTest(TestCase):
                     self.fail(f"version status not shown: {expected}")
 
                 actions[0].invoke()
-                wait_for_text("此次安装未确认完成")
+                wait_for_text("未确认更新到发行序号 2")
+                self.assertIn("若「更新已批准版本」仍可用，可手动重试", body.get("1.0", "end"))
+                self.assertIn("未自动重试或启动", body.get("1.0", "end"))
                 self.assertEqual(self.store.state()["current"], records[1])
                 self.assertTrue(actions[0].instate(["!disabled"]))
                 select(1)
-                self.assertNotIn("此次安装未确认完成", body.get("1.0", "end"))
+                self.assertNotIn("未确认更新到发行序号 2", body.get("1.0", "end"))
                 actions[0].invoke()
                 wait_for_text("已安装批准版本，未启动")
                 select(0)
-                self.assertIn("此次安装未确认完成", body.get("1.0", "end"))
+                self.assertIn("未确认更新到发行序号 2", body.get("1.0", "end"))
                 self.assertTrue(actions[0].instate(["!disabled"]))
                 self.assertEqual(len(attempts), 2)
                 actions[0].invoke()
-                wait_for_text("已安装批准版本，未启动")
-                self.assertNotIn("此次安装未确认完成", body.get("1.0", "end"))
+                wait_for_text("已更新到获批发行序号 2，未启动")
+                self.assertNotIn("未确认更新到发行序号 2", body.get("1.0", "end"))
                 self.assertEqual(attempts, [(self.row["app_id"], self.row["channel"], 2),
                                             (other["app_id"], other["channel"], 4),
                                             (self.row["app_id"], self.row["channel"], 2)])
@@ -751,7 +753,7 @@ class LocalWindowsLaunchTest(TestCase):
                 self.assertFalse(started.is_set())
                 actions[0].invoke()
                 wait_for(started.is_set)
-                self.assertIn("正在验证并安装", detail())
+                self.assertIn("正在验证并更新到获批发行序号 2", detail())
                 with patch("tkinter.messagebox.showinfo") as notice:
                     root.tk.call(root.protocol("WM_DELETE_WINDOW"))
                     notice.assert_called_once()
@@ -761,7 +763,7 @@ class LocalWindowsLaunchTest(TestCase):
                     self.assertEqual(self.store.state()["current"], records[1])
                 select(0)  # The worker is still held here; Tk must remain usable.
                 self.assertIn("unbroken-frontier", detail())
-                self.assertNotIn("正在验证并安装", detail())
+                self.assertNotIn("正在验证并更新到获批发行序号 2", detail())
                 self.assertTrue(actions[0].instate(["disabled"]))
                 self.assertEqual(self.store.state()["current"], records[1])
                 select(2)
@@ -778,7 +780,7 @@ class LocalWindowsLaunchTest(TestCase):
                 self.assertNotIn("已安装批准版本，未启动", detail())
                 self.assertEqual(self.store.state()["current"], records[2])
                 select(1)
-                wait_for(lambda: "已安装批准版本，未启动" in detail())
+                wait_for(lambda: "已更新到获批发行序号 2，未启动" in detail())
                 self.assertTrue(actions[0].instate(["disabled"]))
                 self.assertNotIn("可更新", detail())
                 self.assertFalse(actions[1].instate(["disabled"]))
