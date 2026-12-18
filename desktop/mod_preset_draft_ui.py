@@ -12,11 +12,12 @@ def preset_from_states(records, enabled):
     }}
 
 
-def choose_mod_preset_draft(parent, library, records):
+def choose_mod_preset_draft(parent, library, records, *, initial_states=None):
     import tkinter as tk
     from tkinter import simpledialog, ttk
 
-    initial = [True] * len(records)
+    initial = [True] * len(records) if initial_states is None else list(initial_states)
+    profile.need(all(type(state) is bool for state in initial), "初始启停状态无效")
     preset_from_states(records, initial)
 
     class Draft(simpledialog.Dialog):

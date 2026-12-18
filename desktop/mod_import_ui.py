@@ -420,6 +420,17 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
 
     ttk.Button(actions, name="compare_preset", text="比较另一份预设…", command=compare).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+    if not missing and 1 <= len(plan["ordered"]) + len(plan["disabled"]) <= 32:
+        def edit_received():
+            from desktop.mod_preset_reedit_ui import save_edited_preset
+
+            derivative = save_edited_preset(window, library, selected, plan)
+            if derivative is not None:
+                window.destroy()
+                show_preset_preview(root, parent, derivative, on_import=on_import)
+
+        ttk.Button(panel, name="edit_received_preset", text="另存启停副本…",
+                   command=edit_received).grid(row=3, columnspan=2, sticky="w", pady=(5, 0))
 
 
 def show_preset_contents(root, library, plan):
