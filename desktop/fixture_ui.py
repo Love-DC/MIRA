@@ -72,14 +72,18 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     root = default_store()
     shown_slot = None
     shown_rollback = None
+    shown_uninstall = None
     retry_uninstall = False
     busy = False
 
     def refresh(message="", *, failed_switch=False, lock_busy=False):
-        nonlocal shown_slot, shown_rollback
+        nonlocal shown_slot, shown_rollback, shown_uninstall
+        shown_uninstall = None
         try:
             view = fixture_status(root)
             active, previous = view["current"], view["previous"]
+            shown_uninstall = tuple(record["slot"] if record is not None else None
+                                    for record in (active, previous))
             previous_label = _slot_label(previous, "无")
             if previous is not None and not previous["verified"]:
                 previous_label = f"无；上个版本 {previous_label}"
@@ -101,7 +105,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             elif action == "rollback":
                 enabled = previous_ok
             elif action == "uninstall":
-                enabled = active is not None or retry_uninstall
+                enabled = shown_uninstall is not None and (active is not None or retry_uninstall)
             else:
                 enabled = not active_ok or action.removeprefix("download-") != active["slot"]
             button.state(["!disabled" if enabled else "disabled"])
@@ -146,12 +150,24 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             parent=frame,
         ):
             return
-        if action == "uninstall" and not messagebox.askyesno(
-            "卸载测试应用",
-            "移除已安装的 Platform Check 版本？此操作会保留测试存档，不影响 MIRA 或其他游戏。",
-            default=messagebox.NO, parent=frame,
-        ):
-            return
+        expected_uninstall = shown_uninstall
+        if action == "uninstall":
+            if expected_uninstall is None or (expected_uninstall[0] is None and not retry_uninstall):
+                return
+            current, previous = expected_uninstall
+
+            def describe(slot):
+                return f"{slot}（{fixture_version(slot)}）" if slot is not None else "无"
+
+            if not messagebox.askyesno(
+                "卸载测试应用",
+                f"当前：{describe(current)}\n上个版本：{describe(previous)}\n\n"
+                "移除 Platform Check 及其残留测试版本？此操作会保留测试存档，不影响 MIRA 或其他游戏。",
+                default=messagebox.NO, parent=frame,
+            ):
+                return
+            if busy or shown_uninstall != expected_uninstall:
+                return
         busy = True
         for button in controls.values():
             button.state(["disabled"])
@@ -170,7 +186,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                 elif action == "rollback":
                     message = f"已回退到测试版本 {store.rollback(expected_state=expected_rollback)}。"
                 elif action == "uninstall":
-                    store.uninstall()
+                    store.uninstall(expected_state=expected_uninstall)
                     message = "已卸载测试应用，保留测试存档。"
                 elif action.startswith("download-"):
                     download(store, action[-1])
@@ -179,7 +195,11 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                     store.install(action, fixture_dir / action / name)
                     message = f"已安装测试版本 {action}。"
             except FixtureSelectionChanged:
-                responses.put(("未启动：当前测试版本已改变。请核对下方版本后再次点击启动。", None, False, False))
+                if action == "uninstall":
+                    message = "未卸载：测试版本已改变。请核对下方版本后重新确认。"
+                else:
+                    message = "未启动：当前测试版本已改变。请核对下方版本后再次点击启动。"
+                responses.put((message, None, False, False))
             except FixtureBusyError as error:
                 responses.put((f"本次操作未执行：{error}", None, False, True))
             except (OSError, ValueError) as error:
