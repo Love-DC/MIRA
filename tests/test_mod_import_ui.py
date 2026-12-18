@@ -564,6 +564,87 @@ class ModImportUITests(unittest.TestCase):
                 root.update()
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_handoff_saves_received_exact_pins_without_reselecting(self):
+        import tkinter as tk
+        from hashlib import sha256
+
+        from desktop.mod_import_ui import choose_received_handoff
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        folder, destination = parent / "朋友给的交接", parent / "我保留的预设.json"
+        folder.mkdir()
+        pins = {}
+        for mod_id, version, enabled in (("maker.loom", 2, True), ("maker.flax", 4, False)):
+            data = parent / "record.json"
+            data.write_text(json.dumps({
+                "schema": 1, "id": mod_id, "version": version,
+                "default_enabled": False, "provider": "content",
+            }), encoding="utf-8")
+            payload, entry = validate(data)
+            (folder / (mod_id + ".zip")).write_bytes(archive(payload, entry))
+            pins[mod_id] = {"version": version, "sha256": entry["sha256"], "enabled": enabled}
+        source = folder / "preset.json"
+        selection = {"schema": 1, "pins": pins}
+        source.write_text(json.dumps(selection, indent=2), encoding="utf-8")
+        originals = {item: item.read_bytes() for item in folder.iterdir()}
+        library = parent / LIBRARY_NAME
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        with (patch("tkinter.filedialog.askdirectory", return_value=str(folder)),
+              patch("tkinter.messagebox.askyesno", side_effect=[False, True]) as confirm,
+              patch("subprocess.Popen") as launch):
+            choose_received_handoff(root, parent)
+            root.update()
+            window = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+            panel = window.nametowidget("handoff_preview")
+            importer = panel.nametowidget("import_matches")
+            self.assertNotIn("save_received_preset", panel.children)
+            importer.invoke()
+            self.assertFalse(library.exists())
+            self.assertNotIn("save_received_preset", panel.children)
+            importer.invoke()
+            self.assertEqual(confirm.call_count, 2)
+            vault = {path: path.read_bytes() for path in library.iterdir()}
+            self.assertEqual(len(vault), 2)
+            root.update()
+            action = panel.nametowidget("save_received_preset")
+            self.assertTrue(action.winfo_viewable())
+            with (patch("tkinter.filedialog.asksaveasfilename", side_effect=["", str(destination), str(source), str(destination)]),
+                  patch("tkinter.messagebox.showerror") as error):
+                action.invoke()
+                self.assertFalse(destination.exists())
+                error.assert_not_called()
+                changed = {"schema": 1, "pins": {**pins, "maker.flax": {**pins["maker.flax"], "enabled": True}}}
+                source.write_text(json.dumps(changed), encoding="utf-8")
+                action.invoke()
+                self.assertFalse(destination.exists())
+                error.assert_called_once()
+                source.write_bytes(originals[source])
+                action.invoke()  # Declines overwrite or writes inside the received folder.
+                self.assertEqual(error.call_count, 2)
+                self.assertEqual(source.read_bytes(), originals[source])
+                action.invoke()
+
+            root.update()
+            self.assertEqual(json.loads(destination.read_bytes()), selection)
+            self.assertEqual(sha256(destination.read_bytes()).digest(), sha256(originals[source]).digest())
+            self.assertEqual(sha256(source.read_bytes()).digest(), sha256(originals[source]).digest())
+            preview = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+            rows = preview.nametowidget("preset_preview.result").get("1.0", "end")
+            self.assertIn("maker.loom · 版本 2", rows)
+            self.assertIn("未加入预览顺序：maker.flax", rows)
+            preview.destroy()
+            choose_received_handoff(root, parent)
+            root.update()
+            already_ready = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+            self.assertTrue(already_ready.nametowidget("handoff_preview.save_received_preset").winfo_viewable())
+            self.assertNotIn("import_matches", already_ready.nametowidget("handoff_preview").children)
+            launch.assert_not_called()
+        self.assertEqual({item: item.read_bytes() for item in folder.iterdir()}, originals)
+        self.assertEqual({path: path.read_bytes() for path in library.iterdir()}, vault)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_handoff_preserves_original_zips_for_a_fresh_recipient(self):
         import json
         import tkinter as tk
@@ -1028,7 +1109,10 @@ class ModImportUITests(unittest.TestCase):
         self.assertIn("已导入 2 项", panel.nametowidget("heading").cget("text"))
         heading = panel.nametowidget("heading").cget("text")
         self.assertIn(str(library), heading)
-        self.assertIn("导出 MOD 预设", heading)
+        self.assertIn("可另存作者的精确版本与启停", heading)
+        copy_exact = panel.nametowidget("save_received_preset")
+        self.assertEqual(copy_exact.cget("text"), "另存交接预设…")
+        self.assertTrue(copy_exact.instate(["!disabled"]))
         self.assertIn("未启用", heading)
         self.assertEqual(close.cget("text"), "返回本地 MOD 库")
         close.invoke()
