@@ -67,6 +67,14 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://adapter_acceptance_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Adapter acceptance failed.' }
+      - name: Cancel scout selection drag through the actual Player scene
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://cancel_marquee_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Scout selection drag cancellation failed.' }
       - name: Verify composition-specific saves across fresh processes
         shell: pwsh
         timeout-minutes: 3
