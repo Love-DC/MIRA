@@ -1,4 +1,5 @@
 """Source-mode graphical editor for the data-only authored Assembly field."""
+from hashlib import sha256
 from pathlib import Path
 import subprocess
 import sys
@@ -69,6 +70,8 @@ class FieldEditor(ttk.Frame):
             ttk.Label(options, text=label).pack(side="left")
             ttk.Combobox(options, textvariable=var, values=choices, state="readonly",
                          width=13).pack(side="left", padx=(4, 12))
+        self.copy_play_button = ttk.Button(options, text="复制试玩参数", command=self.copy_play_args)
+        self.copy_play_button.pack(side="left", padx=(2, 0))
         actions = ttk.Frame(self)
         actions.pack(fill="x", pady=(7, 0))
         ttk.Button(actions, text="打开文本地图…", command=self.open_board).pack(side="left")
@@ -107,8 +110,9 @@ class FieldEditor(ttk.Frame):
                 self._tiles[x, y] = (mark, tile, label)
         if self.show_connections.get():
             self._draw_connectivity()
-        self.play_button.configure(state="normal" if self.saved is not None
-                                   and self.field.bytes() == self.baseline else "disabled")
+        ready = "normal" if self.saved is not None and self.field.bytes() == self.baseline else "disabled"
+        self.play_button.configure(state=ready)
+        self.copy_play_button.configure(state=ready)
 
     def _draw_connectivity(self):
         visible = self.show_connections.get()
@@ -202,6 +206,34 @@ class FieldEditor(ttk.Frame):
             self.player_status.set(f"试玩未能正常结束（退出码 {result}）。请确认本机 Godot 4 能单独运行，"
                                    "再点击试玩重新选择。地图未改动。")
 
+    def _verified_play_args(self):
+        if self.saved is None or self.field.bytes() != self.baseline:
+            return None
+        routes, fog = self.routes.get(), self.fog.get()
+        if routes not in ROUTES or fog not in FOGS:
+            self.player_status.set("请选择编辑器内置的寻路和迷雾选项。")
+            return None
+        try:
+            saved_bytes = read_board(self.saved)
+        except (OSError, ValueError):
+            saved_bytes = None
+        if saved_bytes != self.baseline:
+            self.player_status.set("无法读取同一份已保存地图。请重新打开地图，或另存后再试玩。")
+            return None
+        return ["--expect-sha256", sha256(saved_bytes).hexdigest(), "--routes", routes, "--fog", fog]
+
+    def copy_play_args(self):
+        args = self._verified_play_args()
+        if args is None:
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(" ".join(args))
+        except tk.TclError:
+            self.player_status.set("未能复制。请稍后再试。")
+            return
+        self.player_status.set("已复制试玩参数，不含路径。请与地图文本一起分享；哈希只校验地图。")
+
     def play_board(self):
         if self.saved is None or self.field.bytes() != self.baseline:
             return
@@ -212,17 +244,13 @@ class FieldEditor(ttk.Frame):
                                                 filetypes=[("Godot 可执行文件", "*.exe"), ("所有文件", "*")])
         if not executable:
             return
-        try:
-            matches = read_board(self.saved) == self.baseline
-        except (OSError, ValueError):
-            matches = False
-        if not matches:
-            self.player_status.set("无法读取同一份已保存地图。请重新打开地图，或另存后再试玩。")
+        args = self._verified_play_args()
+        if args is None:
             return
         try:
             player = subprocess.Popen(
                 [sys.executable, str(EXAMPLE / "run_authored_field.py"), "--godot", executable,
-                 str(self.saved), "--routes", self.routes.get(), "--fog", self.fog.get()],
+                 str(self.saved), *args],
                 shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
         except (OSError, ValueError):
