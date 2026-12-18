@@ -303,12 +303,21 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         host, offer = local_windows_test_launch, install_shown
         row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
 
-        def install():
-            return run(host.install(row, offer)), "已安装批准版本，未启动。"
+        updating = offer.expected_state[0] is not None
+        if updating:
+            progress = f"正在验证并更新到获批发行序号 {offer.sequence}。"
+            failed = (f"未确认更新到发行序号 {offer.sequence}。请查看当前版本；"
+                      "若「更新已批准版本」仍可用，可手动重试。未自动重试或启动。")
+            success = f"已更新到获批发行序号 {offer.sequence}，未启动。"
+        else:
+            progress = "正在验证并安装已批准的测试版本。"
+            failed = "此次安装未确认完成，请查看当前版本。未自动启动。"
+            success = "已安装批准版本，未启动。"
 
-        do_test_operation(row, install,
-                          progress="正在验证并安装已批准的测试版本。",
-                          failed="此次安装未确认完成，请查看当前版本。未自动启动。")
+        def install():
+            return run(host.install(row, offer)), success
+
+        do_test_operation(row, install, progress=progress, failed=failed)
 
     def uninstall_selected_test():
         picked = listing.curselection()
