@@ -548,6 +548,67 @@ class LocalWindowsLaunchTest(TestCase):
             self.assertFalse(actions[1].instate(["disabled"]))
             start.assert_not_called()
 
+    def test_existing_window_button_checks_approved_install_free_space_without_downloading(self):
+        import tkinter as tk
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        host = replace(config, sequence=1, install_sequence=2, open_updater=nullcontext)
+        ui_thread = get_ident()
+        observed = []
+
+        def read_space(directory):
+            observed.append((directory, get_ident()))
+            return SimpleNamespace(free=5 * 1024 ** 3 + 512 * 1024 ** 2)
+
+        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch("platform_core.local_windows_approval.disk_usage", side_effect=read_space),
+              patch.object(LocalWindowsTestLaunch, "install") as download):
+            root, listing, _, _ = make_window([self.other, self.row], local_windows_test_launch=host)
+
+            def cleanup():
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
+            self.addCleanup(cleanup)
+            detail = listing.master.grid_slaves(row=1, column=1)[0]
+            body = detail.nametowidget("description")
+            space = detail.nametowidget("approved_install_space")
+            self.assertTrue(space.instate(["disabled"]))
+            space.invoke()
+            self.assertEqual(observed, [])
+            listing.selection_clear(0)
+            listing.selection_set(1)
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            self.assertFalse(space.instate(["disabled"]))
+            self.assertEqual(observed, [])
+            space.invoke()
+            until = monotonic() + 3
+            while monotonic() < until:
+                root.update()
+                if "安装盘剩余：5.5 GiB" in body.get("1.0", "end"):
+                    break
+                sleep(0.01)
+            description = body.get("1.0", "end")
+            self.assertIn("安装盘剩余：5.5 GiB", description)
+            self.assertIn("不是下载大小或安装所需空间", description)
+            self.assertNotIn(str(self.store.home), description)
+            self.assertEqual(len(observed), 1)
+            self.assertEqual(observed[0][0], self.store.home)
+            self.assertNotEqual(observed[0][1], ui_thread)
+            self.assertEqual(self.store.state()["current"], records[1])
+            download.assert_not_called()
+
     def test_existing_window_button_retains_failed_install_until_explicit_retry(self):
         import tkinter as tk
         gc.collect()
