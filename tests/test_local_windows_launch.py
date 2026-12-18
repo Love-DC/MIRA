@@ -325,6 +325,38 @@ class LocalWindowsLaunchTest(TestCase):
             process.assert_not_called()
         self.assertEqual(self.save.read_text(), "preserve")
 
+    def test_existing_window_button_catalog_scrollbar_reaches_last_preview_entry(self):
+        import tkinter as tk
+
+        gc.collect()
+        rows = [{"app_id": f"fixture-{i:02d}", "channel": "preview"} for i in range(40)]
+        try:
+            root, listing, title, actions = make_window(rows)
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        try:
+            root.geometry("545x400")
+            root.update()
+            scrollbar = listing.master.nametowidget("catalog_scroll")
+            self.assertTrue(scrollbar.winfo_viewable())
+            self.assertGreaterEqual(scrollbar.winfo_rootx(), listing.winfo_rootx() + listing.winfo_width())
+            self.assertLess(scrollbar.get()[1], 1.0)
+            listing.tk.call(scrollbar.cget("command"), "moveto", "1")
+            root.update()
+            self.assertGreater(scrollbar.get()[0], 0.0)
+            self.assertEqual(scrollbar.get()[1], 1.0)
+            self.assertIsNotNone(listing.bbox(len(rows) - 1))
+            listing.selection_clear(0, "end")
+            listing.selection_set(len(rows) - 1)
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            self.assertEqual(title.get(), "fixture-39")
+            self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+        finally:
+            root.destroy()
+
     def test_existing_window_button_uninstall_requires_confirmation_and_keeps_save(self):
         import tkinter as tk
         gc.collect()

@@ -110,7 +110,10 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     ttk.Label(shell, text="应用库", font=("TkDefaultFont", 12, "bold")).grid(row=0, column=0, sticky="w")
     listing = tk.Listbox(shell, width=20, height=4, exportselection=False, name="apps")
-    listing.grid(row=1, column=0, sticky="ns", padx=(0, 18), pady=(10, 0))
+    catalog_scroll = ttk.Scrollbar(shell, orient="vertical", command=listing.yview, name="catalog_scroll")
+    listing.configure(yscrollcommand=catalog_scroll.set)
+    listing.grid(row=1, column=0, sticky="ns", padx=(0, catalog_scroll.winfo_reqwidth() + 9), pady=(10, 0))
+    catalog_scroll.grid(row=1, column=0, sticky="nse", padx=(0, 8), pady=(10, 0))
     title = tk.StringVar(value="空应用库")
     ttk.Label(shell, textvariable=title, font=("TkDefaultFont", 16, "bold")).grid(row=0, column=1, sticky="w")
     detail = ttk.Frame(shell)
