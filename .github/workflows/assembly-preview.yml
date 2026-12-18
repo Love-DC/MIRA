@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'experiments/assembly/**'
+      - 'examples/assembly-authored-field/**'
       - '.github/workflows/assembly-preview.yml'
   pull_request:
     paths:
       - 'experiments/assembly/**'
+      - 'examples/assembly-authored-field/**'
       - '.github/workflows/assembly-preview.yml'
       - '!experiments/assembly/tools/adapter_candidate/README.md'
   workflow_dispatch:
@@ -214,6 +216,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify a creator-authored ASCII terrain in the actual Player
+        shell: pwsh
+        timeout-minutes: 2
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          python examples/assembly-authored-field/run_authored_field.py --godot $env:GODOT examples/assembly-authored-field/field.txt --verify
+          if ($LASTEXITCODE -ne 0) { throw 'Authored terrain did not combine with real Assembly orders and A*.' }
       - name: Verify JSON-only composition handoff to a separate workspace
         shell: pwsh
         env:
