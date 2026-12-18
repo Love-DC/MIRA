@@ -73,6 +73,55 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(payload["assembly_selection"], {"fog": None})
             self.assertNotIn("scout_names", payload)
 
+    def test_creator_copies_the_explicit_export_reference_but_refuses_a_same_stamp_replacement(self):
+        from assembly_mod_profile import export_assembly_mod, verify_package
+
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        root.update()
+        root.clipboard_clear()
+        root.clipboard_append("原剪贴板")
+        self.assertFalse(ui.copy_mod_reference_button.winfo_ismapped())
+        target = self.parent.with_name("给朋友的模组.zip")
+        ui.fog.set(NO_FOG)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        with (patch("composer_ui.ModExportIDDialog") as dialog,
+              patch("composer_ui.simpledialog.askinteger", return_value=7),
+              patch("composer_ui.filedialog.asksaveasfilename", return_value=str(target)),
+              patch("composer_ui.subprocess.Popen") as player):
+            dialog.return_value.result = "friend.first"
+            ui.export_mod_button.invoke()
+            root.update()
+            self.assertTrue(ui.copy_mod_reference_button.winfo_ismapped())
+            self.assertEqual(root.clipboard_get(), "原剪贴板")
+            record = verify_package(target)
+            ui.copy_mod_reference_button.invoke()
+            self.assertEqual(root.clipboard_get(), f"id=friend.first\nversion=7\nsha256={record['sha256']}")
+            self.assertNotIn(str(target.parent), root.clipboard_get())
+            self.assertIn("仍需发送 ZIP", ui.status.get())
+
+            # Replace the archive in place with another valid, same-length MOD;
+            # identical path/stat metadata must not fool the exact reference.
+            replacement = self.parent.with_name("replacement.zip")
+            export_assembly_mod(replacement, "friend.other", 7, {"fog": None})
+            attrs = target.stat()
+            stamp = ui._mod_export_stamp(target)
+            self.assertEqual(replacement.stat().st_size, attrs.st_size)
+            target.write_bytes(replacement.read_bytes())
+            os.utime(target, ns=(attrs.st_atime_ns, attrs.st_mtime_ns))
+            self.assertEqual(ui._mod_export_stamp(target), stamp)
+            root.clipboard_clear()
+            root.clipboard_append("拒绝后保留")
+            ui.copy_mod_reference_button.invoke()
+            root.update()
+            self.assertEqual(root.clipboard_get(), "拒绝后保留")
+            self.assertIn("未复制版本标识", ui.status.get())
+            self.assertFalse(ui.copy_mod_reference_button.winfo_ismapped())
+            player.assert_not_called()
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertFalse(self.child.exists())
+
     def test_author_optional_support_export_matches_a_fresh_recipient_workflow(self):
         from composer_ui import LocalModDialog
         from tools import mod_creator
