@@ -337,6 +337,23 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
     window, panel = _read_only_preview(root, "MOD 预设（只读预览）", "preset_preview", heading, rows)
     actions = ttk.Frame(panel, name="actions")
     actions.grid(row=2, columnspan=2, sticky="ew")
+    if len(missing) == 1:
+        from desktop.mod_preset_local_variant_ui import alternate_versions, save_variant
+
+        try:
+            records, _, _ = read_library(parent)
+            alternatives = alternate_versions(missing, records)
+        except (OSError, ValueError, RecursionError):
+            alternatives = ()
+        if alternatives:
+            def save_local_variant():
+                derived = save_variant(window, library, selected, missing[0], alternatives)
+                if derived is not None:
+                    window.destroy()
+                    show_preset_preview(root, parent, derived, on_import=on_import)
+
+            ttk.Button(panel, name="local_variant", text="用另一版本另存预设…",
+                       command=save_local_variant).grid(row=4, columnspan=2, sticky="w", pady=(5, 0))
     if missing:
         copy_status = ttk.Label(panel, name="copy_missing_status", text="", wraplength=460)
         copy_status.grid(row=3, columnspan=2, sticky="w")
