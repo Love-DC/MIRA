@@ -193,6 +193,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None, on_bus
         status.set("正在处理测试应用…")
 
         failed_switch = action if action in _SWITCH_LABELS else None
+        bundled_path = fixture_dir / action / name if fixture_dir is not None and action in ("A", "B") else None
 
         def worker():
             try:
@@ -211,7 +212,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None, on_bus
                     download(store, action[-1])
                     message = f"已验证并安装测试版本 {action[-1]}；未启动。"
                 else:
-                    store.install(action, fixture_dir / action / name)
+                    store.install(action, bundled_path)
                     message = f"已安装测试版本 {action}。"
             except FixtureSelectionChanged:
                 if action == "uninstall":
@@ -226,6 +227,9 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None, on_bus
                     message = "无法打开测试应用安装文件夹。请检查当前版本状态。"
                 elif action == "rollback":
                     message = "未执行回退。版本可能已改变，或目标未通过验证；请重新核对。"
+                elif (bundled_path is not None and isinstance(error, FileNotFoundError)
+                      and error.filename is not None and Path(error.filename) == bundled_path):
+                    message = f"找不到内置测试版本 {action}。请从原来的可信渠道重新安装完整 MIRA 预览。"
                 else:
                     message = f"操作未完成：{error}"
                 responses.put((message, True if action == "uninstall" else None, failed_switch, False))
