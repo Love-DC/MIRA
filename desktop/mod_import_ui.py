@@ -315,6 +315,23 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
     try:
         library = _private_parent(parent) / LIBRARY_NAME
         review = review_library_preset(library, selected)
+    except profile.DependencyNotSelected as error:
+        messagebox.showerror(
+            "MOD 预设未启用所需依赖",
+            f"所需依赖 {error.dependency_id} 版本 {error.version} 未加入预览顺序：它未选或在这份预设中停用。\n"
+            "请向分享者索取修正后的预设，或在本地 MOD 库中选对依赖后另存。原预设和停用状态不变，未启用任何 MOD。",
+            parent=root,
+        )
+        return
+    except profile.DependencyVersionMismatch as error:
+        messagebox.showerror(
+            "MOD 预设依赖版本不匹配",
+            f"{error.module_id} 需要 {error.dependency_id} 版本 {error.required_version}；"
+            f"这份预设选择了版本 {error.selected_version}。\n"
+            "请向分享者索取修正后的预设，或在本地 MOD 库中选对版本后另存。未替换、未启用任何 MOD。",
+            parent=root,
+        )
+        return
     except (OSError, ValueError, RecursionError):
         messagebox.showerror("无法预览 MOD 预设", "预设或本地记录未通过校验。请核对文件、版本和依赖。", parent=root)
         return
