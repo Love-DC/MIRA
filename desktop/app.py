@@ -125,14 +125,21 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     shell.columnconfigure(1, weight=1)
     shell.rowconfigure(1, weight=1)
 
-    ttk.Label(shell, text="应用库", font=("TkDefaultFont", 12, "bold")).grid(row=0, column=0, sticky="w")
+    if windows_library and len(rows) >= 8:
+        catalog_header = ttk.Frame(shell, name="catalog_header")
+        catalog_header.grid(row=0, column=0, sticky="ew")
+        ttk.Label(catalog_header, text="应用库", font=("TkDefaultFont", 12, "bold")).pack(side="left")
+    else:
+        catalog_header = None
+        ttk.Label(shell, text="应用库", font=("TkDefaultFont", 12, "bold")).grid(row=0, column=0, sticky="w")
     listing = tk.Listbox(shell, width=20, height=4, exportselection=False, name="apps")
     catalog_scroll = ttk.Scrollbar(shell, orient="vertical", command=listing.yview, name="catalog_scroll")
     listing.configure(yscrollcommand=catalog_scroll.set)
     listing.grid(row=1, column=0, sticky="ns", padx=(0, catalog_scroll.winfo_reqwidth() + 9), pady=(10, 0))
     catalog_scroll.grid(row=1, column=0, sticky="nse", padx=(0, 8), pady=(10, 0))
     title = tk.StringVar(value="空应用库")
-    ttk.Label(shell, textvariable=title, font=("TkDefaultFont", 16, "bold")).grid(row=0, column=1, sticky="w")
+    title_label = ttk.Label(shell, textvariable=title, font=("TkDefaultFont", 16, "bold"))
+    title_label.grid(row=0, column=1, sticky="w")
     detail = ttk.Frame(shell)
     detail.grid(row=1, column=1, sticky="nsew", pady=(8, 4))
     detail.columnconfigure(0, weight=1)
@@ -629,6 +636,65 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             channel_hint = "测试" if row["channel"] == "preview" else "稳定"
             label = f"{label}（{channel_hint}）"
         listing.insert("end", label)
+    if catalog_header is not None:
+        lookup = ttk.Frame(shell, name="inline_lookup")
+        lookup.columnconfigure(0, weight=1)
+        query = ttk.Entry(lookup, width=16, name="app_query")
+        query.grid(row=0, column=0, sticky="ew")
+        notice = ttk.Label(lookup, name="lookup_result")
+        notice.grid(row=0, column=3, sticky="w", padx=(4, 0))
+        labels = [label.casefold() for label in listing.get(0, "end")]
+        app_ids = [row["app_id"].casefold() for row in rows]
+
+        def run_lookup(_event=None):
+            needle = query.get().strip().casefold()
+            if not needle:
+                notice.configure(text="输入名称或 ID")
+                return "break"
+            matches = [i for i, app_id in enumerate(app_ids) if needle == app_id]
+            if not matches:
+                matches = [i for i, app_id in enumerate(app_ids) if needle in app_id or needle in labels[i]]
+            if not matches:
+                notice.configure(text="未找到")
+                return "break"
+            current = listing.curselection()
+            at = current[0] if current else -1
+            target = next((i for i in matches if i > at), matches[0])
+            listing.selection_clear(0, "end")
+            listing.selection_set(target)
+            listing.activate(target)
+            listing.see(target)
+            refresh()
+            notice.configure(text=f"{matches.index(target) + 1}/{len(matches)}")
+            return "break"
+
+        def open_lookup(_event=None):
+            if help_open:
+                refresh()
+            title_label.grid_remove()
+            lookup.grid(row=0, column=1, sticky="ew")
+            query.focus_set()
+            query.select_range(0, "end")
+            return "break"
+
+        def close_lookup(_event=None):
+            lookup.grid_remove()
+            title_label.grid()
+            listing.focus_set()
+            return "break"
+
+        ttk.Button(catalog_header, text="查找", width=5, command=open_lookup, name="open_library_lookup").pack(side="right")
+        find_button = ttk.Button(lookup, text="查找下一项", command=run_lookup, name="find_next")
+        find_button.grid(row=0, column=1, padx=4)
+        close_button = ttk.Button(lookup, text="关闭", width=5, command=close_lookup, name="close_lookup")
+        close_button.grid(row=0, column=2)
+        for control in (query, find_button, close_button):
+            control.bind("<Escape>", close_lookup)
+        query.bind("<Return>", run_lookup)
+        query.bind("<KeyRelease>", lambda event: notice.configure(text="")
+                   if event.keysym not in ("Return", "Escape") else None)
+        root.bind("<Control-f>", open_lookup)
+
     def keyboard_show_selected_detail(_event):
         if listing.curselection():
             if help_open:
