@@ -709,6 +709,92 @@ class LocalWindowsLaunchTest(TestCase):
                 finally:
                     root.destroy()
 
+    def test_existing_window_button_checks_approved_install_free_space_without_downloading(self):
+        import tkinter as tk
+        from shutil import disk_usage
+        from desktop.app import _format_disk_space
+
+        gc.collect()
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        feed = Mock(side_effect=AssertionError("space check must not open the release feed"))
+        host = replace(config, sequence=1, install_sequence=2, open_updater=feed)
+        ui_thread = get_ident()
+        observed = []
+        measured = []
+
+        def read_space(directory):
+            observed.append((directory, get_ident()))
+            if len(observed) > 1:
+                raise OSError("simulated volume query failure")
+            usage = disk_usage(directory)  # actual Windows volume query, not a canned byte count
+            measured.append(usage.free)
+            return usage
+
+        with (
+            patch.object(installer, "os", SimpleNamespace(name="nt")),
+            patch("platform_core.local_windows_approval.disk_usage", side_effect=read_space),
+            patch.object(LocalWindowsTestLaunch, "install") as install,
+            patch.object(installer.subprocess, "Popen") as launch,
+        ):
+            try:
+                root, listing, _, controls = make_window([self.other, self.row], local_windows_test_launch=host)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.update()
+                detail = listing.master.grid_slaves(row=1, column=1)[0]
+                body = detail.nametowidget("description")
+                space = detail.nametowidget("approved_install_space")
+                self.assertFalse(space.winfo_ismapped())
+                self.assertTrue(space.instate(["disabled"]))
+                space.invoke()
+                self.assertEqual(observed, [])
+
+                listing.selection_clear(0, "end")
+                listing.selection_set(1)
+                listing.event_generate("<<ListboxSelect>>")
+                root.update()
+                self.assertTrue(space.winfo_viewable())
+                self.assertTrue(space.instate(["!disabled"]))
+                self.assertEqual(observed, [])
+
+                def wait_for(text):
+                    deadline = monotonic() + 3
+                    while monotonic() < deadline:
+                        root.update()
+                        if text in body.get("1.0", "end"):
+                            return body.get("1.0", "end")
+                        sleep(0.01)
+                    self.fail(text)
+
+                space.invoke()
+                description = wait_for("安装盘剩余：")
+                self.assertEqual(len(measured), 1)
+                self.assertGreater(measured[0], 0)
+                self.assertIn(_format_disk_space(measured[0]), description)
+                self.assertIn("不是下载大小或安装所需空间", description)
+                self.assertNotIn(str(self.store.home), description)
+                self.assertTrue(controls[0].instate(["!disabled"]))
+
+                space.invoke()
+                description = wait_for("无法读取安装盘可用空间。")
+                self.assertIn("未开始下载或安装", description)
+                self.assertNotIn("simulated volume query failure", description)
+                self.assertTrue(controls[0].instate(["!disabled"]))
+                self.assertEqual([item[0] for item in observed], [self.store.home, self.store.home])
+                self.assertTrue(all(worker != ui_thread for _, worker in observed))
+                self.assertEqual(self.store.state()["current"], records[1])
+                feed.assert_not_called()
+                install.assert_not_called()
+                launch.assert_not_called()
+            finally:
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
     def test_existing_window_button_retains_failed_update_until_explicit_retry(self):
         import tkinter as tk
         gc.collect()
