@@ -1660,7 +1660,7 @@ class Composer(ttk.Frame):
             except (OSError, ValueError, RuntimeError):
                 self.status.set("未试玩。请选择本机普通 .txt 地图（24×32，A/B 各一），并确认配套播放器完整。")
             else:
-                self.status.set("已用当前寻路和迷雾试玩自绘地图；不修改草稿或读写进度。")
+                self.status.set("已请求用当前寻路和迷雾试玩自绘地图；不修改草稿或读写进度。")
             return
         try:
             engine = _preview_engine(self.godot, None)
