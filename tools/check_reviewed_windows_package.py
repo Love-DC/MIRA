@@ -11,6 +11,7 @@ import stat
 from zipfile import BadZipFile
 
 from platform_core.catalog import check_stream, read_json, validate_release
+from platform_core.desktop_bundle import _MAX_ARCHIVE
 from platform_core.local_windows_approval import read_local_windows_approval
 from platform_core.windows_game_install import _cached_entry_digest
 
@@ -57,6 +58,8 @@ def check_package(*, archive: Path, release: Path, approval: Path, approval_sha2
         raise ValueError("Windows target differs from the independently reviewed archive")
 
     target = windows[0]
+    if target["size"] > _MAX_ARCHIVE:
+        raise ValueError("archive exceeds the Windows delivery size limit")
     observed = _ordinary_local_file(archive)
     if archive.name != target["target"].rsplit("/", 1)[-1] or observed.st_size != target["size"]:
         raise ValueError("archive name or byte length differs from the release input")
