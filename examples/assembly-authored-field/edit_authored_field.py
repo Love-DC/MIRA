@@ -77,6 +77,8 @@ class FieldEditor(ttk.Frame):
         self.paste_play_button.pack(side="left", padx=(6, 0))
         actions = ttk.Frame(self)
         actions.pack(fill="x", pady=(7, 0))
+        self.new_blank_button = ttk.Button(actions, text="新建空白地图", command=self.new_blank_board)
+        self.new_blank_button.pack(side="left", padx=(0, 6))
         ttk.Button(actions, text="打开文本地图…", command=self.open_board).pack(side="left")
         self.save_button = ttk.Button(actions, text="另存地图…", command=self.save_board)
         self.save_button.pack(side="left", padx=6)
@@ -151,6 +153,18 @@ class FieldEditor(ttk.Frame):
                 "丢弃草稿？", "地图还有未保存的改动。", parent=self, default=messagebox.CANCEL):
             return
         self.winfo_toplevel().destroy()
+
+    def new_blank_board(self):
+        if self.field.bytes() != self.baseline and not messagebox.askokcancel(
+                "丢弃草稿？", "新建空白地图会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
+            return
+        rows = [list("." * 32) for _ in range(24)]
+        rows[4][4], rows[4][24] = "A", "B"
+        blank = ("\n".join("".join(row) for row in rows) + "\n").encode("ascii")
+        self.field = FieldGrid(blank)
+        self.saved, self.baseline = None, blank
+        self.status.set("已新建空白地图。可画墙或移动出生点；尚未保存，也未启动试玩。")
+        self._draw()
 
     def open_board(self):
         source = filedialog.askopenfilename(parent=self, title="打开纯文本地图", filetypes=[("文本地图", "*.txt")])

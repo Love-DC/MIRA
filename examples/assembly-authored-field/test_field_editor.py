@@ -44,6 +44,53 @@ class FieldEditorTest(unittest.TestCase):
                 read_play_args(supplied)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_new_blank_board_cancels_then_preserves_original_and_moves_a_spawn(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        original = folder / "original.txt"
+        old = read_board(FIXTURE)
+        original.write_bytes(old)
+        destination = folder / "new-blank.txt"
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(original)):
+            tool.open_board()
+        self.assertIn(b"#", tool.field.bytes())
+        tool.field.paint(5, 4, "A")
+        edited = tool.field.bytes()
+        self.assertNotEqual(edited, old)
+        tool.routes.set("external")
+        tool.fog.set("none")
+
+        with patch.object(editor.messagebox, "askokcancel", side_effect=[False, True]) as confirm, \
+             patch.object(editor.subprocess, "Popen") as launcher:
+            self.assertTrue(tool.new_blank_button.winfo_viewable())
+            tool.new_blank_button.invoke()
+            self.assertEqual(tool.field.bytes(), edited)
+            self.assertEqual(tool.saved, original)
+            tool.new_blank_button.invoke()
+            self.assertEqual(confirm.call_count, 2)
+            blank = tool.field.bytes()
+            self.assertNotIn(b"#", blank)
+            self.assertEqual((blank.count(b"A"), blank.count(b"B")), (1, 1))
+            self.assertIsNone(tool.saved)
+            self.assertEqual((tool.routes.get(), tool.fog.get()), ("external", "none"))
+            self.assertEqual(str(tool.play_button.cget("state")), "disabled")
+            self.assertEqual(list(folder.iterdir()), [original])
+            tool.tool.set("A")
+            tool.canvas.event_generate("<ButtonPress-1>", x=5 * editor.CELL + 4, y=4 * editor.CELL + 4)
+            root.update()
+            rows = tool.field.bytes().decode("ascii").splitlines()
+            self.assertEqual(rows[4][4:6], ".A")
+            with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(destination)):
+                tool.save_button.invoke()
+            self.assertEqual(read_board(destination), tool.field.bytes())
+            self.assertEqual(original.read_bytes(), old)
+            self.assertEqual(str(tool.play_button.cget("state")), "normal")
+            launcher.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_paste_sets_options_only_for_the_current_loaded_map(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
