@@ -21,7 +21,7 @@ func order(goal: Vector2i, route: Callable, walkable: Callable) -> int:
 	var assigned := {}
 	var count := 0
 	for i in selected:
-		queues.erase(i)
+		# Replace a unit's current order only when a new route is accepted.
 		# The target is first pick; squad partners take nearby free cells.
 		for offset in [Vector2i.ZERO, Vector2i.DOWN, Vector2i.RIGHT, Vector2i.UP,
 				Vector2i.LEFT, Vector2i(1, 1), Vector2i(-1, 1), Vector2i(0, 2)]:

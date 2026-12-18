@@ -66,4 +66,29 @@ func run() -> void:
 	var right_kept_order: bool = player.get("_target") == cells[1] and player.get("_status") == status
 	print("MIRA_FIELD_INPUT sidebar_left=%d field_order=%d sidebar_right=%d" %
 		[int(left_kept_squad), int(map_order), int(right_kept_order)])
-	quit(0 if ok and left_kept_squad and map_order and right_kept_order else 1)
+	var retarget_safe := verify_declined_retarget()
+	quit(0 if ok and left_kept_squad and map_order and right_kept_order and retarget_safe else 1)
+
+func verify_declined_retarget() -> bool:
+	var units: RefCounted = preload("res://unit_orders.gd").new()
+	var astar: RefCounted = preload("res://path_grid.gd").new()
+	var bounds := Vector2i(12, 3)
+	var walls := {Vector2i(5, 0): true, Vector2i(5, 1): true, Vector2i(5, 2): true}
+	var route := func(from: Vector2i, to: Vector2i) -> Array:
+		return astar.call("find_route", from, to, bounds, walls)
+	var walkable := func(cell: Vector2i) -> bool:
+		return Rect2i(Vector2i.ZERO, bounds).has_point(cell) and not walls.has(cell)
+	var start: Array[Vector2i] = [Vector2i(1, 1)]
+	units.call("reset", start)
+	units.call("select_pixels", Rect2(), start[0], Callable())
+	var ordered: bool = units.call("order", Vector2i(4, 1), route, walkable) == 1
+	var queues: Dictionary = units.get("queues")
+	var earlier: Array = queues.get(0, []).duplicate()
+	var declined: bool = units.call("order", Vector2i(9, 1), route, walkable) == 0
+	var retained: bool = ordered and declined and earlier.size() == 3 and queues.get(0, []) == earlier
+	var continuing: bool = units.call("step") and units.get("cells")[0] == Vector2i(2, 1)
+	var stopped: bool = units.call("order", Vector2i(2, 1), route, walkable) == 1 \
+		and not units.call("step") and units.get("cells")[0] == Vector2i(2, 1)
+	print("MIRA_RETARGET_KEEP retained=%d continued=%d explicit_stop=%d" %
+		[int(retained), int(continuing), int(stopped)])
+	return retained and continuing and stopped
