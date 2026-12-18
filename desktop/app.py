@@ -301,19 +301,19 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             refresh()
 
     def rollback_selected_test():
-        nonlocal local_windows_test_launch
         picked = listing.curselection()
-        if local_windows_test_launch is None or rollback_shown is None or not picked:
+        if pending_operation is not None or rollback_shown is None or not picked:
             return
         from asyncio import run
-        try:
-            local_windows_test_launch = run(
-                local_windows_test_launch.rollback(rows[picked[0]], rollback_shown))
-        except (OSError, RuntimeError, ValueError):
-            from tkinter import messagebox
-            messagebox.showerror("无法回退测试版",
-                                 "上个版本已变更、正在使用版本仓或未通过校验。未切换版本。", parent=root)
-        refresh()
+        host, shown = local_windows_test_launch, rollback_shown
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+
+        def rollback():
+            return run(host.rollback(row, shown)), "已回退到获批版本，未启动。"
+
+        do_test_operation(row, rollback,
+                          progress="正在验证并回退到上个获批版本。",
+                          failed="此次回退未确认完成：版本可能已变更、正在使用或未通过校验。未自动启动。")
 
     def refresh(_=None, *, preserve_help=False):
         nonlocal help_open, rollback_shown, install_shown, uninstall_shown
@@ -333,7 +333,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             enabled = bool(selected) and not busy_here and local_windows_test_launch.available(selected)
             actions[1].configure(text="启动已批准测试版" if enabled else "启动",
                                  command=launch_selected_test, state="normal" if enabled else "disabled")
-            rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not busy_here else None
+            rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not globally_busy else None
             rollback_button.configure(command=rollback_selected_test,
                                       state="normal" if rollback_shown is not None else "disabled")
             uninstall_shown = local_windows_test_launch.uninstall_candidate(selected) if selected and not globally_busy else None
@@ -365,7 +365,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 if busy_here:
                     hint = pending_operation[1] + "你可以继续浏览其他条目。"
                 elif globally_busy:
-                    hint += "\n另一个安装或卸载操作正在进行，完成后可继续。"
+                    hint += "\n另一个版本操作正在进行，完成后可继续。"
                 if operation_notice is not None and operation_notice[0] == identity:
                     hint = f"{operation_notice[1]}\n{hint}"
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
