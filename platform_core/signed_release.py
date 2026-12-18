@@ -45,6 +45,45 @@ def read_signed_catalog(updater):
         return validate_catalog(catalog)
 
 
+@dataclass(frozen=True)
+class SignedReleaseInfo:
+    version: str
+    sequence: int
+    download_size: int
+
+
+def _release_target(updater, directory, app_id, channel, platform, arch, highest_sequence, expected_candidate):
+    apps = validate_catalog(_metadata(updater, "catalog.json", directory, "catalog.json"))
+    app = next((row for row in apps if (row["app_id"], row["channel"]) == (app_id, channel)), None)
+    require(app is not None, "应用或渠道未发布")
+    release = _metadata(updater, app["manifest"], directory, "release.json")
+    products = validate_release(release, app)
+    require(release["sequence"] > highest_sequence, "已检查过该发行序号或发现旧版本")
+    artifact = next((p for p in products if (p["platform"], p["arch"]) == (platform, arch)), None)
+    require(artifact is not None, "无此平台制品")
+    target = _target(updater, artifact["target"], artifact["size"])
+    require((target.length, target.hashes["sha256"]) == (artifact["size"], artifact["sha256"]),
+            "清单和 TUF 制品要求不一致")
+    if expected_candidate is not None:
+        require((release["sequence"], artifact["sha256"]) == expected_candidate,
+                "已验证的发行版本或摘要与独立批准不一致；未下载制品。")
+    return release, artifact, target
+
+
+def read_approved_release_info(updater, *, app_id, channel, platform, arch, highest_sequence,
+                               expected_candidate: tuple[int, str]) -> SignedReleaseInfo:
+    """Read an independently approved target's signed version and byte count only."""
+    identity(app_id, channel)
+    require(type(highest_sequence) is int and 0 <= highest_sequence <= 2**53 - 1, "无效的最高发行序号")
+    require(expected_candidate is not None, "需要独立批准的候选版本")
+    updater.refresh()
+    with TemporaryDirectory(prefix="mira-release-info-") as temp:
+        release, artifact, _ = _release_target(
+            updater, Path(temp), app_id, channel, platform, arch, highest_sequence, expected_candidate,
+        )
+        return SignedReleaseInfo(release["version"], release["sequence"], artifact["size"])
+
+
 @contextmanager
 def stage_signed_release(updater, *, app_id, channel, platform, arch, highest_sequence=0,
                          expected_candidate: tuple[int, str] | None = None):
@@ -60,20 +99,9 @@ def stage_signed_release(updater, *, app_id, channel, platform, arch, highest_se
     updater.refresh()
     with TemporaryDirectory(prefix="frontier-staging-") as temp:
         directory = Path(temp)
-        apps = validate_catalog(_metadata(updater, "catalog.json", directory, "catalog.json"))
-        app = next((row for row in apps if (row["app_id"], row["channel"]) == (app_id, channel)), None)
-        require(app is not None, "应用或渠道未发布")
-        release = _metadata(updater, app["manifest"], directory, "release.json")
-        products = validate_release(release, app)
-        require(release["sequence"] > highest_sequence, "已检查过该发行序号或发现旧版本")
-        artifact = next((p for p in products if (p["platform"], p["arch"]) == (platform, arch)), None)
-        require(artifact is not None, "无此平台制品")
-        target = _target(updater, artifact["target"], artifact["size"])
-        require((target.length, target.hashes["sha256"]) == (artifact["size"], artifact["sha256"]),
-                "清单和 TUF 制品要求不一致")
-        if expected_candidate is not None:
-            require((release["sequence"], artifact["sha256"]) == expected_candidate,
-                    "已验证的发行版本或摘要与独立批准不一致；未下载制品。")
+        release, artifact, target = _release_target(
+            updater, directory, app_id, channel, platform, arch, highest_sequence, expected_candidate,
+        )
         path = directory / ("package." + artifact["kind"])
         updater.download_target(target, str(path))
         with path.open("rb") as stream:
