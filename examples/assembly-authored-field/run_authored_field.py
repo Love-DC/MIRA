@@ -30,6 +30,8 @@ def check_board(payload):
 
 
 def read_board(path):
+    # Check ordinary local storage on each read, including the runner's second read.
+    path = _composition_validator()._local_manifest(path)
     meta = path.lstat()
     if not stat.S_ISREG(meta.st_mode) or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError("Choose a regular map text file, not a link.")
@@ -102,13 +104,18 @@ def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None
         return result.returncode
 
 
-def composition_route_fog(source):
-    """Read a complete local composition through the existing bundled validator."""
-    # Resolve the fixed checkout-only validator, never an import supplied by the recipe.
+def _composition_validator():
+    # Resolve the fixed checkout-only validator, never an import supplied by the author.
     location = ASSEMBLY / "tools" / "compose_demo.py"
     spec = spec_from_file_location("_mira_authored_compose_validator", location)
     validator = module_from_spec(spec)
     spec.loader.exec_module(validator)
+    return validator
+
+
+def composition_route_fog(source):
+    """Read a complete local composition through the existing bundled validator."""
+    validator = _composition_validator()
     recipe = validator._read_composition(validator._local_manifest(source))
     catalog = validator._local_manifest(ASSEMBLY / "components.json")
     validator._check(catalog.parent, validator._providers(catalog), recipe)

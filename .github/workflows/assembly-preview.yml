@@ -161,6 +161,15 @@ jobs:
           if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
           python -m unittest discover -s experiments/assembly/tools -p test_composer_sample_draft_native.py -v
           if ($LASTEXITCODE -ne 0) { throw 'The editable bundled scenario did not reach its isolated Player.' }
+      - name: Play a local authored map with the Windows source Creator's current components
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
+          python -m unittest discover -s examples/assembly-authored-field -p test_author_map_from_creator.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Creator did not explicitly start the precise map via its owned Player.' }
       - name: Verify interchangeable adapter behavior
         shell: pwsh
         env:

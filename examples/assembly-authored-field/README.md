@@ -20,7 +20,7 @@ This opens a real Assembly Player using the checked-in terrain adapter and the g
 
 If the preview process reports a failure in the editor, click Play again to choose a working local Godot 4 executable. The editor does not retry automatically or confirm that a window opened just because the process exited normally.
 
-This is an independent creator experiment, not an installed game/import format or a current Launcher feature.
+In a **source Creator** window started with an explicitly configured trusted local Godot, choose the route and fog you want, click **用当前寻路/迷雾试玩自绘地图…**, then choose a local map `.txt`. It does not open or import a composition, change your draft, save the map path or read/write progress. The installed Creator/Launcher does not include this source-only action.
 
 ## Verify and transfer an edited map
 

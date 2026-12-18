@@ -3,7 +3,9 @@
 import argparse
 import json
 from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
 from importlib import import_module
+from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import os
 from pathlib import Path
@@ -150,17 +152,24 @@ def save_new_selection(destination, value, catalog=CATALOG, *, names=()):
     return None
 
 
-def _reviewed_source_runner(godot, paired_root):
+def _source_example_runner(godot, paired_root, example, script):
     if godot is None or paired_root is not None or getattr(sys, "frozen", False):
         return None
-    runner = (Path(__file__).resolve().parents[3] / "examples" /
-              "assembly-reviewed-route" / "run_reviewed_route.py")
+    runner = Path(__file__).resolve().parents[3] / "examples" / example / script
     try:
         if runner.resolve(strict=True) == runner and runner.is_file():
             return runner
     except (OSError, RuntimeError):
         pass
     return None
+
+
+def _reviewed_source_runner(godot, paired_root):
+    return _source_example_runner(godot, paired_root, "assembly-reviewed-route", "run_reviewed_route.py")
+
+
+def _authored_source_runner(godot, paired_root):
+    return _source_example_runner(godot, paired_root, "assembly-authored-field", "run_authored_field.py")
 
 
 def _preview_engine(engine, paired_root):
@@ -587,6 +596,12 @@ class Composer(ttk.Frame):
             self.preset_trial_button.grid(row=14, columnspan=2, sticky="w", pady=(6, 0))
             if self.mod_library is None:
                 self.preset_trial_button.state(["disabled"])
+        if _authored_source_runner(self.godot, self.paired_root) is not None:
+            self.authored_map_button = ttk.Button(
+                self, text="用当前寻路/迷雾试玩自绘地图…",
+                command=self._play_authored_map, name="play_authored_map",
+            )
+            self.authored_map_button.grid(row=15, columnspan=2, sticky="w", pady=(6, 0))
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -1595,6 +1610,35 @@ class Composer(ttk.Frame):
             self.status.set(f"未启动草稿试玩：{error}")
         else:
             self.status.set("已启动临时试玩。不读写原进度，不会保存或修改草稿。")
+
+    def _play_authored_map(self):
+        runner = _authored_source_runner(self.godot, self.paired_root)
+        if runner is None or self._preview_running():
+            return
+        path = filedialog.askopenfilename(parent=self, title="选择本机自绘地图",
+                                          filetypes=[("ASCII 自绘地图", "*.txt")])
+        if not path:
+            return
+        try:
+            engine = _preview_engine(self.godot, None)
+            picked = Path(path)
+            if picked.suffix.lower() != ".txt":
+                raise ValueError("Only plain map text is supported.")
+            spec = spec_from_file_location("_mira_fixed_authored_map", runner)
+            authored = module_from_spec(spec)
+            spec.loader.exec_module(authored)
+            data = authored.read_board(picked)
+            routes, fog = self.routes.get(), self.fog.get()
+            fog = "none" if fog == NO_FOG else fog
+            if routes not in authored.ROUTES or fog not in authored.FOGS:
+                raise ValueError("Only bundled route and fog selections are supported.")
+            self._start_preview([sys.executable, str(runner), "--godot", str(engine),
+                                 str(picked.absolute()), "--expect-sha256", sha256(data).hexdigest(),
+                                 "--routes", routes, "--fog", fog])
+        except (OSError, ValueError, RuntimeError):
+            self.status.set("未试玩。请选择本机普通 .txt 地图，核对格子与起点，并选择内置寻路和迷雾。")
+        else:
+            self.status.set("已请求用当前寻路/迷雾试玩自绘地图。不改变或保存当前草稿。")
 
     def _play_reviewed_sample(self):
         runner = _reviewed_source_runner(self.godot, self.paired_root)
