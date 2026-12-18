@@ -1,0 +1,25 @@
+name: Exact Windows escape from temporary catalogue views
+on:
+  push:
+    branches: ['evidence/windows-escape-after-catalogue-focus-before-53ff40c']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0e496ee00d636514d0beae01405fe7298e18f315
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reproduce or verify actual Windows search and help keyboard routing
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '0e496ee00d636514d0beae01405fe7298e18f315') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k escape_returns_from_search_or_help -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
