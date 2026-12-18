@@ -1,3 +1,5 @@
+import json
+import re
 import sys
 from pathlib import Path
 
@@ -18,8 +20,24 @@ def bundled_fixture(root):
     return directory
 
 
+def packaged_build_revision(frozen_root):
+    if frozen_root is None:
+        return None
+    try:
+        from mira_launcher_identity import REVISION
+    except ImportError:
+        return None
+    if type(REVISION) is str and re.fullmatch(r"[0-9a-f]{40}", REVISION):
+        return REVISION
+    return None
+
+
 def run(argv):
     frozen_root = getattr(sys, "_MEIPASS", None)
+    build_revision = packaged_build_revision(frozen_root)
+    if argv == ["--build-info"]:
+        print(json.dumps({"build_base_commit": build_revision}, ensure_ascii=False))
+        return
     root = Path(frozen_root) if frozen_root is not None else Path(__file__).resolve().parents[2]
     fixture = bundled_fixture(root) if frozen_root is not None else None
     if argv == ["--check-bundled-fixtures"]:
@@ -27,7 +45,7 @@ def run(argv):
             raise SystemExit("Missing or invalid bundled Platform Check preview fixtures")
         print("Bundled Platform Check A/B pins verified")
         return
-    options = {}
+    options = {"build_revision": build_revision}
     if frozen_root is not None:
         from desktop.bundled_creator import _verified as verified_creator, creator_action
         try:
