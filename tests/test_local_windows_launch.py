@@ -325,6 +325,44 @@ class LocalWindowsLaunchTest(TestCase):
             process.assert_not_called()
         self.assertEqual(self.save.read_text(), "preserve")
 
+    def test_existing_window_button_copies_only_current_app_id(self):
+        import tkinter as tk
+
+        ids = ("extra-long-identity-for-clear-copying-012345678901234567890123", "unbroken-frontier")
+        rows = [{"app_id": app_id, "channel": "preview"} for app_id in ids]
+        try:
+            root, listing, _, actions = make_window(rows)
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        try:
+            root.update()
+            detail = listing.master.grid_slaves(row=1, column=1)[0]
+            button = detail.grid_slaves(row=1, column=0)[0].nametowidget("copy_app_id")
+            self.assertTrue(button.winfo_viewable())
+            button.invoke()
+            self.assertEqual(root.clipboard_get(), ids[0])
+            listing.selection_clear(0, "end")
+            listing.selection_set(1)
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            button.invoke()
+            self.assertEqual(root.clipboard_get(), ids[1])
+            help_button = listing.master.nametowidget("preview_help")
+            help_button.invoke()
+            self.assertTrue(button.instate(["disabled"]))
+            button.invoke()
+            self.assertEqual(root.clipboard_get(), ids[1])
+            help_button.invoke()
+            listing.selection_clear(0, "end")
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            self.assertTrue(button.instate(["disabled"]))
+            self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+        finally:
+            root.destroy()
+
     def test_existing_window_button_disambiguates_catalog_channels(self):
         import tkinter as tk
 
