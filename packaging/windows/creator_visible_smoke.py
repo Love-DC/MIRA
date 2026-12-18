@@ -21,6 +21,9 @@ kernel = ctypes.WinDLL("kernel32", use_last_error=True)
 user.FindWindowW.argtypes = (W.LPCWSTR, W.LPCWSTR)
 user.FindWindowW.restype = W.HWND
 user.GetForegroundWindow.restype = W.HWND
+user.GetLastActivePopup.argtypes = (W.HWND,)
+user.GetLastActivePopup.restype = W.HWND
+user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
 user.SetForegroundWindow.argtypes = (W.HWND,)
 user.GetWindowThreadProcessId.argtypes = (W.HWND, ctypes.POINTER(W.DWORD))
 user.ClientToScreen.argtypes = (W.HWND, ctypes.POINTER(W.POINT))
@@ -100,6 +103,47 @@ def click_dialog_ok(dialog):
     if not user.ScreenToClient(dialog, ctypes.byref(center)):
         raise RuntimeError("Could not locate the native confirmation button")
     click(dialog, (center.x, center.y), "Creator discard confirmation")
+
+
+def report_sample_timeout(creator_window, target, player):
+    """Classify the disposable runner state without revealing paths or titles."""
+    active = user.GetForegroundWindow()
+    popup = user.GetLastActivePopup(creator_window)
+    owned_modal = bool(popup and popup != creator_window and user.IsWindowVisible(popup))
+    foreground_state = ("creator" if active == creator_window else
+                        "owned_modal" if owned_modal and active == popup else "other")
+    box = W.RECT()
+    inside = bool(user.GetClientRect(creator_window, ctypes.byref(box))
+                  and box.left <= target[0] < box.right and box.top <= target[1] < box.bottom)
+    owner = W.DWORD()
+    user.GetWindowThreadProcessId(creator_window, ctypes.byref(owner))
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$matches = @(Get-CimInstance Win32_Process -Filter "Name='MIRA-Assembly.exe'" |
+  Where-Object { $_.ExecutablePath -eq $env:MIRA_DIAG_PLAYER })
+if ($matches | Where-Object { $_.ParentProcessId -eq [int]$env:MIRA_DIAG_CREATOR_PID }) {
+  'direct_child'
+} elseif ($matches.Count -gt 0) {
+  'paired_process_other_parent'
+} else {
+  'paired_process_absent'
+}
+"""
+    player_state = "unavailable"
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                capture_output=True, text=True, timeout=6, check=False, env={
+                                    **os.environ, "MIRA_DIAG_PLAYER": str(player),
+                                    "MIRA_DIAG_CREATOR_PID": str(owner.value),
+                                })
+        state = result.stdout.strip()
+        if result.returncode == 0 and state in {"direct_child", "paired_process_other_parent", "paired_process_absent"}:
+            player_state = state
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print(f"MIRA_GUI sample_timeout foreground={foreground_state} "
+          f"creator_popup={int(owned_modal)} point_inside_client={int(inside)} player={player_state}",
+          flush=True)
 
 
 def key(value, up=False):
@@ -364,7 +408,11 @@ def main():
 
         sample_start_files = set(profile.rglob("*.json"))
         click(composer_window, sample_offset, "Composer try-sample button")
-        sample = wait_for(sample_window, "installed sample window without a save dialog")
+        try:
+            sample = wait_for(sample_window, "installed sample window without a save dialog")
+        except RuntimeError:
+            report_sample_timeout(composer_window, sample_offset, player)
+            raise
         if process_path(sample) != player or destination.exists():
             raise RuntimeError("Unexpected sample identity or composition save")
         if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
