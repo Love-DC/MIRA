@@ -27,6 +27,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check direct local work arrival through the Windows Creator entry
+        shell: pwsh
+        run: |
+          python -m unittest discover -s experiments/assembly/tools -p test_standalone_work_entry.py -v
+          if ($LASTEXITCODE -ne 0) { throw 'Direct Windows work intake failed.' }
       - name: Export the same-checkout Windows Assembly player
         run: ./experiments/assembly/tools/export-paired-player.ps1
       - name: Build standalone composer
