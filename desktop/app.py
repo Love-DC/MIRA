@@ -127,6 +127,27 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     body.grid(row=0, column=0, sticky="nsew")
     scroll.grid(row=0, column=1, sticky="ns")
 
+    clipboard_notice = tk.StringVar(value="")
+    identity_actions = ttk.Frame(detail)
+    identity_actions.grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+    def copy_app_id():
+        picked = listing.curselection()
+        if not picked or help_open:
+            return
+        try:
+            root.clipboard_clear()
+            root.clipboard_append(rows[picked[0]]["app_id"])
+        except tk.TclError:
+            clipboard_notice.set("无法复制。")
+        else:
+            clipboard_notice.set("已复制。")
+
+    copy_id_button = ttk.Button(identity_actions, text="复制应用 ID", command=copy_app_id,
+                                state="disabled", name="copy_app_id")
+    copy_id_button.pack(side="left")
+    ttk.Label(identity_actions, textvariable=clipboard_notice).pack(side="left", padx=(6, 0))
+
     def show_detail(message):
         body.configure(state="normal")
         body.delete("1.0", "end")
@@ -176,6 +197,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         help_open = True
         help_button.configure(text="返回")
         title.set("预览说明")
+        copy_id_button.state(["disabled"])
+        clipboard_notice.set("")
         show_detail(
             "不安装任何游戏也可以使用 MIRA。\n\n"
             "Unbroken Frontier 目前只展示信息，不能通过 MIRA 安装。\n"
@@ -301,19 +324,19 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             refresh()
 
     def rollback_selected_test():
-        nonlocal local_windows_test_launch
         picked = listing.curselection()
-        if local_windows_test_launch is None or rollback_shown is None or not picked:
+        if pending_operation is not None or rollback_shown is None or not picked:
             return
         from asyncio import run
-        try:
-            local_windows_test_launch = run(
-                local_windows_test_launch.rollback(rows[picked[0]], rollback_shown))
-        except (OSError, RuntimeError, ValueError):
-            from tkinter import messagebox
-            messagebox.showerror("无法回退测试版",
-                                 "上个版本已变更、正在使用版本仓或未通过校验。未切换版本。", parent=root)
-        refresh()
+        host, shown = local_windows_test_launch, rollback_shown
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+
+        def rollback():
+            return run(host.rollback(row, shown)), "已回退到获批版本，未启动。"
+
+        do_test_operation(row, rollback,
+                          progress="正在验证并回退到上个获批版本。",
+                          failed="此次回退未确认完成：版本可能已变更、正在使用或未通过校验。未自动启动。")
 
     def refresh(_=None, *, preserve_help=False):
         nonlocal help_open, rollback_shown, install_shown, uninstall_shown
@@ -333,7 +356,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             enabled = bool(selected) and not busy_here and local_windows_test_launch.available(selected)
             actions[1].configure(text="启动已批准测试版" if enabled else "启动",
                                  command=launch_selected_test, state="normal" if enabled else "disabled")
-            rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not busy_here else None
+            rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not globally_busy else None
             rollback_button.configure(command=rollback_selected_test,
                                       state="normal" if rollback_shown is not None else "disabled")
             uninstall_shown = local_windows_test_launch.uninstall_candidate(selected) if selected and not globally_busy else None
@@ -341,6 +364,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                                        state="normal" if uninstall_shown is not None else "disabled")
         if preserve_help and help_open:
             return
+        copy_id_button.state(["!disabled"] if picked else ["disabled"])
+        clipboard_notice.set("")
         if picked:
             row = rows[picked[0]]
             if fixture_panel is not None and has_fixture_entry:
@@ -365,7 +390,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 if busy_here:
                     hint = pending_operation[1] + "你可以继续浏览其他条目。"
                 elif globally_busy:
-                    hint += "\n另一个安装或卸载操作正在进行，完成后可继续。"
+                    hint += "\n另一个版本操作正在进行，完成后可继续。"
                 if operation_notice is not None and operation_notice[0] == identity:
                     hint = f"{operation_notice[1]}\n{hint}"
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
