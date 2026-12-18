@@ -23,6 +23,18 @@ func select_pixels(area: Rect2, click_cell: Vector2i, center: Callable, shift :=
 			elif not selected.has(i):
 				selected.append(i)
 
+func cycle_owned_scout(backwards := false) -> int:
+	# This provider owns the player's scouts only; do not inspect terrain,
+	# visibility or any external actors to decide which scouts to cycle.
+	if cells.is_empty():
+		return -1
+	var next := cells.size() - 1 if backwards else 0
+	if selected.size() == 1:
+		next = posmod(selected[0] + (-1 if backwards else 1), cells.size())
+	selected.clear()
+	selected.append(next)
+	return next
+
 func order(goal: Vector2i, route: Callable, walkable: Callable, queued := false) -> int:
 	var assigned := {}
 	var count := 0
