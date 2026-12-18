@@ -132,8 +132,8 @@ class StandardFixtureCloseTest(unittest.TestCase):
         try:
             proc, ready = start("display")
             until(lambda: ready.is_file() and launcher(proc), "standard launcher did not open")
-            self.assertEqual(json.loads(ready.read_text()), {"title": "Platform Check", "launchable": True})
             until(lambda: lock.is_dir() and popup(), "actual pinned version popup or switch lease missing")
+            self.assertEqual(json.loads(ready.read_text()), {"title": "Platform Check", "launchable": True})
             windows.close(launcher(proc))
             until(lambda: proc.poll() is not None or busy_notice(proc), "no response to plain Windows close")
             print(f"MIRA_FIXTURE_CLOSE launcher_exited={proc.poll() is not None} "
@@ -160,6 +160,14 @@ class StandardFixtureCloseTest(unittest.TestCase):
             windows.close(popup())
             for proc, _ in children:
                 if proc.poll() is None:
-                    windows.close(busy_notice(proc))
-                    windows.close(launcher(proc))
-                    proc.wait(timeout=12)
+                    deadline = monotonic() + 12
+                    while proc.poll() is None and monotonic() < deadline:
+                        prompt = busy_notice(proc)
+                        dialog = popup()
+                        if prompt or dialog:
+                            windows.close(prompt)
+                            windows.close(dialog)
+                        else:
+                            windows.close(launcher(proc))
+                        sleep(0.2)
+                    proc.wait(timeout=1)
