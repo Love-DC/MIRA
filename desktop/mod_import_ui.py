@@ -7,6 +7,7 @@ from zipfile import BadZipFile
 from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library_selection, review_library_preset
+from mods.preset_handoff import export_original_packages
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -216,7 +217,41 @@ def choose_preset_preview(root, parent):
     result.configure(yscrollcommand=scroll.set)
     result.grid(row=1, column=0, sticky="nsew", pady=8)
     scroll.grid(row=1, column=1, sticky="ns", pady=8)
-    ttk.Button(panel, text="关闭", command=window.destroy).grid(row=2, columnspan=2, sticky="e")
+    actions = ttk.Frame(panel, name="actions")
+    actions.grid(row=2, columnspan=2, sticky="ew")
+    if not missing and review["plan"]["ordered"]:
+        ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
+                   command=lambda: choose_handoff(window, library, selected)).pack(side="left")
+    ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+
+
+def choose_handoff(window, library, preset):
+    from tkinter import filedialog, messagebox
+
+    if not messagebox.askyesno(
+        "确认有权分享",
+        "只可交接你自己制作或明确获准再分发的 MOD。MIRA 不判断授权。\n"
+        "原 ZIP 会逐字节复制，不会更改其中的许可说明。你确认有权分享将要选择的所有包吗？",
+        parent=window,
+    ):
+        return
+    archives = filedialog.askopenfilenames(parent=window, title="选择每个精确条目的原始 MOD ZIP",
+                                          filetypes=[("普通 MOD ZIP", "*.zip")])
+    if not archives:
+        return
+    destination = filedialog.askdirectory(parent=window, title="选择新的空文件夹", mustexist=True)
+    if not destination:
+        return
+    try:
+        count = export_original_packages(library, preset, archives, destination, redistribution_confirmed=True)
+    except (BadZipFile, ValueError) as error:
+        messagebox.showerror("无法导出交接文件", str(error), parent=window)
+        return
+    except (OSError, RecursionError, NotImplementedError):
+        messagebox.showerror("无法导出交接文件", "请检查原 ZIP 和空文件夹；没有覆盖现有文件。", parent=window)
+        return
+    messagebox.showinfo("已导出本地交接文件",
+                        f"已复制预设和 {count} 个原始 ZIP。未上传、未启用，也未修改游戏。", parent=window)
 
 
 def choose_and_import(root, parent):

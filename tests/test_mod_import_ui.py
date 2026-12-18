@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from desktop.mod_import_ui import LIBRARY_NAME, choose_and_import, show_library
 from mods.import_package import import_package
-from mods.library_profiles import plan_library
+from mods.library_profiles import plan_library, review_library_preset
 from tools.mod_creator import archive, validate
 
 
@@ -238,3 +238,88 @@ class ModImportUITests(unittest.TestCase):
                 self.assertEqual(preset.read_bytes(), original_preset)
                 preview.destroy()
                 root.update()
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_handoff_preserves_original_zips_for_a_fresh_recipient(self):
+        import json
+        import tkinter as tk
+        from zipfile import ZipFile
+
+        def click(widget):
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                widget.event_generate(event, x=8, y=8)
+                widget.update()
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        sender = parent / LIBRARY_NAME
+        recipient = parent / "recipient-vault"
+        output = parent / "new-handoff"
+        for folder in (sender, recipient, output):
+            folder.mkdir(mode=0o700)
+        pins, originals = {}, {}
+        for name, factor, dependencies in (
+            ("studio.flax", 1, {}), ("studio.loom", 1, {"studio.flax": 1}), ("studio.loom", 2, {"studio.flax": 1}),
+        ):
+            source = parent / "source.json"
+            source.write_text(json.dumps({"schema": 1, "id": name, "version": 1,
+                                          "default_enabled": False, "provider": "content",
+                                          "work_time_factor": factor, "requires": dependencies}), encoding="utf-8")
+            payload, descriptor = validate(source)
+            package = parent / f"{name}-{factor}.zip"
+            package.write_bytes(archive(payload, descriptor))
+            with ZipFile(package, "a") as stored:
+                stored.comment = b"Creator fixture; redistribution permitted; preserve this notice."
+            originals[name, factor] = package
+            if factor == 1:
+                import_package(package, sender)
+                pins[name] = {"version": 1, "sha256": descriptor["sha256"], "enabled": True}
+
+        preset = parent / "sender-preset.json"
+        preset.write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+        original_preset = preset.read_bytes()
+        sender_bytes = {path.name: path.read_bytes() for path in sender.iterdir()}
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        library = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(preset)):
+            click(library.nametowidget("library.actions.open_preset"))
+        preview = next(child for child in library.winfo_children() if isinstance(child, tk.Toplevel))
+        action = preview.nametowidget("preset_preview.actions.handoff")
+
+        with patch("tkinter.messagebox.askyesno", return_value=False) as allowed, \
+             patch("tkinter.filedialog.askopenfilenames") as packages, \
+             patch("tkinter.filedialog.askdirectory", return_value=str(output)), \
+             patch("tkinter.messagebox.showerror") as error, patch("tkinter.messagebox.showinfo") as info:
+            click(action)
+            packages.assert_not_called()
+            self.assertEqual(list(output.iterdir()), [])
+            allowed.return_value = True
+            packages.return_value = (str(originals["studio.flax", 1]), str(originals["studio.loom", 2]))
+            click(action)
+            self.assertIn("SHA-256 不匹配", error.call_args.args[1])
+            self.assertEqual(list(output.iterdir()), [])
+            packages.return_value = (str(originals["studio.flax", 1]), str(originals["studio.loom", 1]))
+            click(action)
+            info.assert_called_once()
+            exported_preset = output / "preset.json"
+            self.assertEqual(exported_preset.read_bytes(), original_preset)
+            before = {path.name: path.read_bytes() for path in output.iterdir()}
+            click(action)
+            self.assertIn("空文件夹", error.call_args.args[1])
+            self.assertEqual({path.name: path.read_bytes() for path in output.iterdir()}, before)
+
+        self.assertEqual([row["id"] for row in review_library_preset(recipient, exported_preset)["missing"]],
+                         ["studio.flax", "studio.loom"])
+        for name in ("studio.loom", "studio.flax"):
+            original = originals[name, 1]
+            received = output / original.name
+            self.assertEqual(received.read_bytes(), original.read_bytes())
+            import_package(received, recipient)
+        plan = review_library_preset(recipient, exported_preset)["plan"]
+        self.assertEqual([(row["id"], row["sha256"]) for row in plan["ordered"]],
+                         [(name, pins[name]["sha256"]) for name in ("studio.flax", "studio.loom")])
+        self.assertEqual({path.name: path.read_bytes() for path in sender.iterdir()}, sender_bytes)
+        self.assertEqual(preset.read_bytes(), original_preset)
