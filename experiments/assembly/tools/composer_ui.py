@@ -490,14 +490,9 @@ class Composer(ttk.Frame):
             self.import_mod_button = ttk.Button(library_actions, text="导入本地 MOD ZIP…", name="import_local_mod",
                                                 command=self._import_local_mod)
             self.import_mod_button.pack(side="left", padx=(8, 0))
-            self.preset_trial_button = ttk.Button(
-                self, text="试用本地 MOD 预设…", name="try_local_mod_preset", command=self._apply_local_mod_preset,
-            )
-            self.preset_trial_button.grid(row=14, columnspan=2, sticky="w", pady=(6, 0))
             if self.mod_library is None:
                 self.apply_mod_button.state(["disabled"])
                 self.import_mod_button.state(["disabled"])
-                self.preset_trial_button.state(["disabled"])
             self.undo_mod_trial_button = ttk.Button(
                 self, text="撤销本次 MOD 试用", command=self._undo_mod_trial,
             )
@@ -514,6 +509,14 @@ class Composer(ttk.Frame):
             self.copy_mod_path_button = ttk.Button(
                 export_actions, text="复制 MOD ZIP 路径", command=self._copy_mod_export_path,
             )
+        if allow_library_choice or self.mod_library is not None:
+            # Tk follows creation order: keep the established import-to-export tab sequence.
+            self.preset_trial_button = ttk.Button(
+                self, text="试用本地 MOD 预设…", name="try_local_mod_preset", command=self._apply_local_mod_preset,
+            )
+            self.preset_trial_button.grid(row=14, columnspan=2, sticky="w", pady=(6, 0))
+            if self.mod_library is None:
+                self.preset_trial_button.state(["disabled"])
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
