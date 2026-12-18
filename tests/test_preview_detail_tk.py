@@ -339,6 +339,7 @@ class PreviewDetailTkTests(unittest.TestCase):
                         rows, platform_check_dir=Path(work) / "configured-bundle", fixture_download=fake_download
                     )
                     try:
+                        root.update()
                         listing.selection_clear(0, "end")
                         listing.selection_set(8)
                         listing.event_generate("<<ListboxSelect>>")
