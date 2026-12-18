@@ -359,9 +359,16 @@ jobs:
           $rows[4] = '....A#......#...................'
           [IO.File]::WriteAllText($field, (($rows -join "`n") + "`n"))
           $tool = 'examples/assembly-authored-field/run_authored_field.py'
+          $compose = 'experiments/assembly/tools/compose_demo.py'
+          $expected = (Get-FileHash -LiteralPath $field -Algorithm SHA256).Hash.ToLowerInvariant()
           function Assert-Variant([string]$routes, [string]$fog, [int]$occluded) {
-            $reported = @(python $tool --godot $env:GODOT $field --verify-share --routes $routes --fog $fog)
+            $recipe = Join-Path $scratch "$routes-$fog.json"
+            & python $compose derive --terrain canal_crossings --routes $routes --fog $fog --output $recipe | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw 'Could not derive the saved sample composition.' }
+            $original = (Get-FileHash -LiteralPath $recipe -Algorithm SHA256).Hash
+            $reported = @(python $tool --godot $env:GODOT $field --verify-share --expect-sha256 $expected --route-fog-from $recipe)
             $code = $LASTEXITCODE
+            if ((Get-FileHash -LiteralPath $recipe -Algorithm SHA256).Hash -ne $original) { throw 'Saved composition changed.' }
             $reported | ForEach-Object { Write-Host $_ }
             $hash = @($reported | Where-Object { $_ -match '^MIRA_AUTHORED_HANDOFF sha256=[0-9a-f]{64} spawns=1 topology=1 route=1 draft=1$' })
             if ($code -ne 0 -or $hash.Count -ne 1 -or
@@ -375,7 +382,19 @@ jobs:
           if ($clearHash -ne $shadowHash) { throw 'Map hash must be independent of component choices.' }
           & python $tool --godot $env:GODOT $field --routes unknown-provider
           if ($LASTEXITCODE -ne 2) { throw 'An unknown route provider was accepted.' }
+          $saved = Join-Path $scratch 'external-none.json'
+          & python $tool --godot $env:GODOT $field --route-fog-from $saved --routes grid_astar
+          if ($LASTEXITCODE -ne 2) { throw 'Conflicting explicit route was accepted.' }
+          $broken = Join-Path $scratch 'malformed-recipe.json'
+          $data = Get-Content -LiteralPath $saved -Raw | ConvertFrom-Json
+          $data.orders = 'unknown-orders'
+          $data | ConvertTo-Json | Set-Content -LiteralPath $broken -Encoding utf8
+          $invalidReport = @(& python $tool --godot $env:GODOT $field --verify-share --route-fog-from $broken 2>&1)
+          if ($LASTEXITCODE -ne 1 -or -not ($invalidReport -match 'orders: unknown provider')) {
+            throw 'Incomplete composition validation allowed invalid orders.'
+          }
           Write-Host 'MIRA_AUTHORED_VARIANTS same_map=1 different_fog=1 moved=1 unknown_refused=1'
+          Write-Host 'MIRA_AUTHORED_COMPOSITION_BRIDGE exact_map=1 both_played=1 conflict_refused=1 invalid_recipe_refused=1'
           exit 0
       - name: Paint and save an authored field in the Windows source editor
         shell: pwsh

@@ -55,6 +55,14 @@ bundled IDs, never file names or scripts. A proof can report the selected
 providers, a visible occlusion witness where the board allows one, and
 movement to an available tile on the checked route.
 
+If you already saved a local Creator `composition.json`, reuse its routing and fog without re-entering the choices:
+
+```powershell
+python examples/assembly-authored-field/run_authored_field.py --godot "C:/Godot/Godot.exe" "C:/Temp/my-field.txt" --route-fog-from "C:/Temp/my-composition.json"
+```
+
+The complete recipe is checked against the bundled catalog, but only its routing and fog choices are used. The text map still supplies terrain and starts. No other recipe component, names, objectives or saved progress are imported. Do not combine this option with explicit `--routes` or `--fog`. Map SHA verification still applies independently if you supply `--expect-sha256`.
+
 After saving in the editor, click **复制试玩参数** to copy `--expect-sha256`, `--routes` and `--fog` for that map without local paths. Send the text map and the copied options. The recipient can append them to the normal `run_authored_field.py --godot <local-engine> <received-map>` invocation. Ordinary Play from the editor uses the same map check. A recipient can also open the received text map, copy just the shared three options to the clipboard, and click **粘贴试玩参数**. The editor adopts the two bundled choices only when the map already loaded matches the supplied digest; it does not open a file or launch Play.
 
 When sending a reproducible **gameplay configuration**, share the two option
