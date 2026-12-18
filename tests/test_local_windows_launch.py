@@ -452,15 +452,21 @@ class LocalWindowsLaunchTest(TestCase):
                     if dialog is not None and dialog.winfo_viewable() and dialog.grab_current() == dialog:
                         seen.append(True)
                         entry = dialog.initial_focus
-                        entry.focus_force()
                         if query is not None:
                             entry.insert(0, query)
-                        entry.event_generate("<Escape>" if query is None else "<Return>", when="tail")
+                        label = "Cancel" if query is None else "OK"
+                        button = next(w for box in dialog.winfo_children() for w in box.winfo_children()
+                                      if w.winfo_class() == "Button" and w.cget("text") == label)
                         def close_unhandled():
                             if dialog.winfo_exists():
                                 seen.append(False)
                                 dialog.cancel()
                         alarm = root.after(1000, close_unhandled)
+                        if button.winfo_viewable():
+                            x, y = button.winfo_width() // 2, button.winfo_height() // 2
+                            button.event_generate("<Enter>", x=x, y=y, when="tail")
+                            button.event_generate("<ButtonPress-1>", x=x, y=y, when="tail")
+                            button.event_generate("<ButtonRelease-1>", x=x, y=y, when="tail")
                     elif monotonic() < deadline:
                         alarm = root.after(20, respond)
                     elif dialog is not None:
