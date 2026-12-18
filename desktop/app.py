@@ -370,11 +370,12 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             local_windows_test_launch = updated
         refresh(preserve_help=True)
 
-    def do_test_operation(row, operation, *, progress, failed):
+    def do_test_operation(row, operation, *, progress, failed, failed_update_check=None):
         nonlocal pending_operation
         from zipfile import BadZipFile
         from tuf.api.exceptions import DownloadError, RepositoryError
 
+        failures = (BadZipFile, DownloadError, OSError, RepositoryError, RuntimeError, ValueError)
         target = row["app_id"], row["channel"]
         pending_operation = (target, progress)
         operation_notices.pop(target, None)
@@ -382,8 +383,16 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         def worker():
             try:
                 updated, result = operation()
-            except (BadZipFile, DownloadError, OSError, RepositoryError, RuntimeError, ValueError):
-                operation_responses.put((target, None, failed))
+            except failures:
+                notice = failed
+                if failed_update_check is not None:
+                    try:
+                        confirmed = failed_update_check()
+                    except failures:
+                        notice += "\n未确认原版本仍可用；请先校验已安装文件。"
+                    else:
+                        notice += f"\n原版本 {confirmed} 已重新通过校验，可继续手动启动。"
+                operation_responses.put((target, None, notice))
             else:
                 operation_responses.put((target, updated, result))
 
@@ -405,7 +414,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         host, offer = local_windows_test_launch, install_shown
         row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
 
-        updating = offer.expected_state[0] is not None
+        previous_current = offer.expected_state[0]
+        updating = previous_current is not None
         if updating:
             progress = f"正在验证并更新到获批发行序号 {offer.sequence}。"
             failed = (f"未确认更新到发行序号 {offer.sequence}。请查看当前版本；"
@@ -419,7 +429,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         def install():
             return run(host.install(row, offer)), success
 
-        do_test_operation(row, install, progress=progress, failed=failed)
+        def check_original():
+            # The configured host still identifies the pre-update approval.
+            # Read its files and publisher again; never execute the old app.
+            return host.verify_installation(row, expected_current=previous_current)
+
+        do_test_operation(row, install, progress=progress, failed=failed,
+                          failed_update_check=check_original if updating else None)
 
     def check_selected_install_space():
         picked = listing.curselection()
