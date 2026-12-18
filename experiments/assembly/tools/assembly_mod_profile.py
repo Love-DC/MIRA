@@ -173,7 +173,7 @@ def import_assembly_mod(package: Path, library: Path) -> ImportedChoice:
 
     def require_assembly_content(manifest):
         if "assembly_selection" not in manifest:
-            raise NonAssemblyContentError("本地数据 MOD 未声明 Assembly 组装选项")
+            raise NonAssemblyContentError("Assembly selection must contain routes and/or fog only")
         fields = _selection_values(manifest)
         compose_demo._check(catalog.parent, providers, {**compose_demo.new_selection(), **fields})
 
