@@ -7,7 +7,7 @@ from zipfile import BadZipFile
 from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library_selection, review_library_preset
-from mods.preset_handoff import export_original_packages, import_received_handoff, inspect_received_handoff
+from mods.preset_handoff import export_original_packages, import_received_handoff, inspect_received_handoff_snapshot
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -478,7 +478,7 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
         return
     try:
         library = _private_parent(parent) / LIBRARY_NAME
-        report = inspect_received_handoff(folder, library)
+        report, reviewed_preset_digest = inspect_received_handoff_snapshot(folder, library)
         try:
             library.lstat()
         except FileNotFoundError:
@@ -518,7 +518,7 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
         def save():
             from desktop.mod_handoff_preset_ui import save_received_preset
 
-            destination = save_received_preset(window, folder, library, report["pins"])
+            destination = save_received_preset(window, folder, library, report["pins"], reviewed_preset_digest)
             if destination is not None:
                 window.destroy()
                 show_preset_preview(root, parent, destination, on_import=on_import)

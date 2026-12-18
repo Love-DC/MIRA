@@ -8,7 +8,7 @@ from mods.library_profiles import _validated_pins, plan_library_selection
 from mods.preset_handoff import _small_file
 
 
-def save_received_preset(window, folder, library, reviewed_pins):
+def save_received_preset(window, folder, library, reviewed_pins, reviewed_preset_digest):
     from tkinter import filedialog, messagebox
 
     destination = filedialog.asksaveasfilename(parent=window, title="另存收到的 MOD 预设（不启用）",
@@ -26,8 +26,9 @@ def save_received_preset(window, folder, library, reviewed_pins):
         with TemporaryDirectory(prefix="mira-verify-handoff-preset-") as directory:
             snapshot = Path(directory) / "preset.json"
             snapshot.write_bytes(payload)
-            selected, _ = profile.read(snapshot)
-            profile.need(_validated_pins(selected) == reviewed_pins, "交接的版本或启停设置已改变")
+            selected, digest = profile.read(snapshot)
+            profile.need(digest == reviewed_preset_digest and _validated_pins(selected) == reviewed_pins,
+                         "交接预设字节已改变，请重新打开交接")
             plan_library_selection(library, selected)
         with target.open("xb") as output:
             output.write(payload)
