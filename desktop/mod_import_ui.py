@@ -214,7 +214,9 @@ def show_library(root, parent):
                               command=check_preset, state="disabled")
     check_button.pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="打开 MOD 预设", name="open_preset",
-               command=lambda: choose_preset_preview(window, parent)).pack(side="left", padx=(6, 0))
+               command=lambda: choose_preset_preview(
+                   window, parent, on_import=lambda: refresh_library(keep_selection=True),
+               )).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
     def refresh_library(*, keep_selection=False):
         fresh, rejected, truncated = read_library(parent)
@@ -282,14 +284,19 @@ def show_library(root, parent):
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
-def choose_preset_preview(root, parent):
-    import tkinter as tk
-    from tkinter import filedialog, messagebox, ttk
+def choose_preset_preview(root, parent, *, on_import=None):
+    from tkinter import filedialog
 
     selected = filedialog.askopenfilename(parent=root, title="打开 MOD 预设（只读）",
                                           filetypes=[("MOD 预设 JSON", "*.json")])
-    if not selected:
-        return
+    if selected:
+        show_preset_preview(root, parent, selected, on_import=on_import)
+
+
+def show_preset_preview(root, parent, selected, *, on_import=None):
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+
     try:
         library = _private_parent(parent) / LIBRARY_NAME
         review = review_library_preset(library, selected)
@@ -331,6 +338,18 @@ def choose_preset_preview(root, parent):
 
         ttk.Button(actions, name="copy_missing", text="复制缺失 MOD 清单",
                    command=copy_missing_references).pack(side="left")
+        if os.name == "nt":
+            def restore_one():
+                from desktop.mod_preset_restore_ui import restore_missing_zip
+
+                if restore_missing_zip(window, selected, library, missing) is not None:
+                    window.destroy()
+                    if on_import is not None:
+                        on_import()
+                    show_preset_preview(root, parent, selected, on_import=on_import)
+
+            ttk.Button(actions, name="restore_missing", text="补回一个精确缺项…",
+                       command=restore_one).pack(side="left", padx=(6, 0))
     elif review["plan"]["ordered"]:
         ttk.Button(actions, name="show_contents", text="查看预设内容…",
                    command=lambda: show_preset_contents(window, library, review["plan"])).pack(side="left", padx=(0, 6))
