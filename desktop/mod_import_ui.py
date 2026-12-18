@@ -269,9 +269,27 @@ def choose_preset_preview(root, parent):
         ttk.Button(actions, name="copy_missing", text="复制缺失 MOD 清单",
                    command=copy_missing_references).pack(side="left")
     elif review["plan"]["ordered"]:
+        ttk.Button(actions, name="show_contents", text="查看预设内容…",
+                   command=lambda: show_preset_contents(window, library, review["plan"])).pack(side="left", padx=(0, 6))
         ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
                    command=lambda: choose_handoff(window, library, selected)).pack(side="left")
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+
+
+def show_preset_contents(root, library, plan):
+    from tkinter import messagebox, ttk
+    from desktop.mod_preset_contents import describe_planned_mods
+
+    try:
+        rows = describe_planned_mods(library, plan)
+    except (OSError, ValueError, RecursionError):
+        messagebox.showerror("无法查看预设内容", "本地精确记录无法核验。请重新打开预设。", parent=root)
+        return
+    window, panel = _read_only_preview(
+        root, "MOD 预设内容（只读）", "preset_contents",
+        "以下是选中 MOD 的本地清单声明，不代表游戏一定支持；未启用任何 MOD。", rows,
+    )
+    ttk.Button(panel, text="关闭", command=window.destroy).grid(row=2, columnspan=2, sticky="e")
 
 
 def _read_only_preview(root, title, panel_name, heading, rows):
