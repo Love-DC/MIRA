@@ -3,6 +3,7 @@ import argparse
 from hashlib import file_digest, sha256
 import json
 from pathlib import Path
+import stat
 import sys
 
 if __package__:
@@ -50,13 +51,21 @@ def main(argv=None):
     )
     parser.add_argument("--provider", choices=("external", "shadow_fog"), default="external",
                         help="adapter to verify (default: external, for GridSearch)")
-    parser.add_argument("--source", type=Path, required=True, help="original upstream source file")
-    parser.add_argument("--license", type=Path, required=True, help="original upstream license file")
+    parser.add_argument("--source", type=Path, help="original upstream source file")
+    parser.add_argument("--license", type=Path, help="original upstream license file")
     parser.add_argument("--candidate", type=Path,
                         help="emit a JSON byte-match record for a local adapter candidate")
     parser.add_argument("--check-record", type=Path,
                         help="check an existing JSON record rather than emit one (requires --candidate)")
+    parser.add_argument("--received-record", type=Path,
+                        help="check a received record and candidate against known pins, without upstream files")
     args = parser.parse_args(argv)
+    receiving = args.received_record is not None
+    if receiving:
+        if args.candidate is None or args.source is not None or args.license is not None or args.check_record is not None:
+            parser.error("--received-record requires --candidate and is separate from original upstream verification")
+    elif args.source is None or args.license is None:
+        parser.error("--source and --license are required for original upstream verification")
     if args.check_record is not None and args.candidate is None:
         parser.error("--check-record requires --candidate")
     if args.provider == "shadow_fog":
@@ -70,8 +79,9 @@ def main(argv=None):
         capability = "routes.cardinal"
         source_sha, license_sha, notice = SOURCE_SHA256, LICENSE_SHA256, LOCAL_NOTICE
     try:
-        verify_file(args.source, source_sha, "Upstream source")
-        verify_file(args.license, license_sha, f"Upstream {license_id} license")
+        if not receiving:
+            verify_file(args.source, source_sha, "Upstream source")
+            verify_file(args.license, license_sha, f"Upstream {license_id} license")
         verify_file(notice, license_sha, f"MIRA's preserved {license_id} notice")
         if args.candidate is not None:
             provider_id, candidate_capability = check_adapter.check(args.candidate)
@@ -91,11 +101,24 @@ def main(argv=None):
                 },
             }
             expected = json.dumps(record, indent=2, sort_keys=True) + "\n"
-            if args.check_record is not None:
-                actual = check_adapter.read_text(args.check_record).replace("\r\n", "\n")
+            record_path = args.received_record if receiving else args.check_record
+            if record_path is not None:
+                if receiving:
+                    attrs = record_path.lstat()
+                    if (not stat.S_ISREG(attrs.st_mode)
+                            or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                        raise ValueError("expected a regular received record, not a link")
+                actual = check_adapter.read_text(record_path).replace("\r\n", "\n")
                 if actual != expected:
-                    raise ValueError("record does not match the current candidate and pinned files")
-                print("Verified local byte-match record (not a provenance or license certification).")
+                    match_target = "references" if receiving else "files"
+                    raise ValueError(f"record does not match the current candidate and pinned {match_target}")
+                if receiving:
+                    print("Received candidate bytes match the record and known references; original upstream files were not rechecked.")
+                    print("This does not replace checking original upstream source and license bytes.")
+                    print("This unsigned record does not prove authorship, derivation, safety or license compatibility,")
+                    print("and does not authorize installation or distribution.")
+                else:
+                    print("Verified local byte-match record (not a provenance or license certification).")
             else:
                 print(expected, end="")
             return 0
