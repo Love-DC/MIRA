@@ -267,10 +267,17 @@ class AssemblyPresetScopeError(profile.Invalid):
     """Exact local pins exist, but the preset is not one Assembly selection."""
 
 
+class AssemblyPresetInactiveError(profile.Invalid):
+    """All exact pins were verified, but every one is explicitly disabled."""
+
+
 def prepare_preset_trial(library: Path, pins: Path, draft: dict) -> tuple[dict, tuple[ImportedChoice, ...]]:
     """Validate an exact local preset against Creator's existing one-selection boundary."""
     library = private_library(library)
-    planned = plan_library(library, pins)["ordered"]
+    plan = plan_library(library, pins)
+    planned = plan["ordered"]
+    if not planned and plan["disabled"]:
+        raise AssemblyPresetInactiveError("这份预设的 MOD 全部停用")
     if not 1 <= len(planned) <= 2:
         raise AssemblyPresetScopeError("预设需包含一套组装选项，及最多一项直接依赖")
     choices = tuple(ImportedChoice(item["id"], item["version"], item["sha256"]) for item in planned)
