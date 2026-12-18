@@ -387,11 +387,17 @@ def main():
     new_offset = button_offset(root, layout.new_button)
     fog_x, fog_y = button_offset(root, layout.fog)
     fog_offset = (fog_x + layout.fog.winfo_width() // 2 - 8, fog_y)
+    initial_fog = layout.fog.current()
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     draft_offset = button_offset(root, layout.draft_play_button)
     authored_offset = button_offset(root, layout.authored_map_button)
-    layout._new()
+    # Geometry-only source rehearsal must not leave a dirty Tk editor and
+    # block on its real discard modal before the installed test has begun.
+    layout.fog.current(initial_fog)
+    layout.fog.event_generate("<<ComboboxSelected>>")
+    if layout._draft_state() != layout._clean_draft:
+        raise RuntimeError("Source geometry rehearsal did not restore the initial clean draft")
     if not layout._open_package(source.package):
         raise RuntimeError("Source Tk could not calibrate the loaded fixture")
     before_status = layout.status.get()
