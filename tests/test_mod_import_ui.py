@@ -561,3 +561,56 @@ class ModImportUITests(unittest.TestCase):
         self.assertIn("未启用", view.nametowidget("library.status").cget("text"))
         self.assertEqual(set(file.name for file in library.iterdir()),
                          {pin["sha256"] + ".json" for pin in pins.values()})
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_preset_copies_all_missing_exact_references_only_after_click(self):
+        import tkinter as tk
+        from desktop.mod_import_ui import choose_preset_preview
+
+        parent, library, folder, pins = self._received_pair()
+        preset = folder / "preset.json"
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.update()
+
+        def open_preview():
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(preset)):
+                choose_preset_preview(root, parent)
+            root.update()
+            win = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+            return win, win.nametowidget("preset_preview")
+
+        def references(names):
+            return "\n\n".join(f"{name} · 版本 {pins[name]['version']}\n清单 SHA-256：{pins[name]['sha256']}"
+                                for name in sorted(names))
+
+        root.clipboard_clear()
+        root.clipboard_append("原剪贴板")
+        preview, panel = open_preview()
+        self.assertEqual(root.clipboard_get(), "原剪贴板")
+        copy = panel.nametowidget("actions.copy_missing")
+        self.assertTrue(copy.winfo_viewable())
+        copy.invoke()
+        self.assertEqual(root.clipboard_get(), references(pins))
+        self.assertIn("已复制 2 个", panel.nametowidget("copy_missing_status").cget("text"))
+        self.assertEqual(list(library.iterdir()), [])
+        preview.destroy()
+
+        import_package(folder / "0.zip", library)
+        preview, panel = open_preview()
+        panel.nametowidget("actions.copy_missing").invoke()
+        self.assertEqual(root.clipboard_get(), references(["studio.flax"]))
+        self.assertNotIn(str(parent), root.clipboard_get())
+        preview.destroy()
+
+        import_package(folder / "1.zip", library)
+        vault_before = {p.name: p.read_bytes() for p in library.iterdir()}
+        root.clipboard_clear()
+        root.clipboard_append("齐全后不要覆盖")
+        _, panel = open_preview()
+        with self.assertRaises(KeyError):
+            panel.nametowidget("actions.copy_missing")
+        self.assertEqual(root.clipboard_get(), "齐全后不要覆盖")
+        self.assertEqual({p.name: p.read_bytes() for p in library.iterdir()}, vault_before)
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
