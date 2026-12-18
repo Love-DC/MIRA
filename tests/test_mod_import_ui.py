@@ -425,6 +425,61 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(list(library.iterdir()), [])
 
 
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_ready_preset_shows_verified_content_types_without_loading_data(self):
+        import tkinter as tk
+        from desktop.mod_import_ui import choose_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        pins = {}
+        for name, section, deps in (
+            ("studio.flax", {"plants": [{"private_label": "do not display nested content"}]}, {}),
+            ("studio.loom", {"recipes": [{}, {}], "assembly_selection": {"fog": None}}, {"studio.flax": 1}),
+        ):
+            manifest = parent / "author-private-name.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": name, "version": 1, "default_enabled": False, "provider": "content",
+                "requires": deps, **section,
+            }), encoding="utf-8")
+            payload, desc = validate(manifest)
+            package = parent / "author-private-package.zip"
+            package.write_bytes(archive(payload, desc))
+            import_package(package, library)
+            pins[name] = {"version": 1, "sha256": desc["sha256"], "enabled": True}
+        preset = parent / "收到的预设.json"
+        preset.write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+        existing = {path: path.read_bytes() for path in library.iterdir()}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(preset)):
+            choose_preset_preview(root, parent)
+        root.update()
+        preview = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        button = preview.nametowidget("preset_preview.actions.show_contents")
+        self.assertTrue(button.winfo_viewable())
+        button.invoke()
+        root.update()
+        contents = next(w for w in preview.winfo_children() if isinstance(w, tk.Toplevel))
+        panel = contents.nametowidget("preset_contents")
+        report = panel.nametowidget("result").get("1.0", "end")
+        self.assertLess(report.index("studio.flax"), report.index("studio.loom"))
+        self.assertIn("植物 1 项", report)
+        self.assertIn("配方 2 项；声明了组装选项", report)
+        self.assertIn("声明依赖：studio.flax 版本 1", report)
+        self.assertNotIn("do not display", report)
+        self.assertNotIn(str(parent), report)
+        self.assertIn("未启用", panel.nametowidget("heading").cget("text"))
+        self.assertEqual({path: path.read_bytes() for path in library.iterdir()}, existing)
+        contents.destroy()
+        tampered = next(iter(existing))
+        tampered.write_bytes(existing[tampered] + b" ")
+        with patch("tkinter.messagebox.showerror") as error:
+            button.invoke()
+        error.assert_called_once()
+        self.assertEqual(preview.winfo_children(), [preview.nametowidget("preset_preview")])
+
     def _received_pair(self):
         parent = Path(self.enterContext(TemporaryDirectory()))
         library = parent / LIBRARY_NAME
