@@ -419,6 +419,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not _field_contains(goal):
 				return
 			_route_preview.clear()
+			var known_goal := _target_tile_known(goal)
+			if not known_goal and selected_count() == 0:
+				_status = "Select a scout to try moving into unexplored terrain."
+				queue_redraw()
+				return
 			if not is_walkable(goal):
 				_status = "That tile is blocked."
 			elif selected_count() == 0:
@@ -441,6 +446,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					_status = "%d scout(s) queued to %s" % [routed, str(goal)] if routed else "Move not queued; previous orders kept."
 				else:
 					_status = "%d scout(s) sent to %s" % [routed, str(goal)] if routed else "No route to the destination."
+			if not known_goal:
+				# Keep normal blind orders and old queues. Do not report hidden terrain or order acceptance.
+				_target = goal
+				_status = "Unexplored destination. Movement not confirmed."
 			queue_redraw()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
@@ -495,6 +504,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F5: _save()
 			KEY_F9: _load()
 		queue_redraw()
+
+func _target_tile_known(tile: Vector2i) -> bool:
+	return _fog == null or _explored.has(tile)
+
+func _target_marker_visible() -> bool:
+	return _target_tile_known(_target) and is_walkable(_target)
 
 func _preview_direct_route(goal: Vector2i) -> void:
 	_route_preview.clear()
@@ -629,7 +644,7 @@ func _draw() -> void:
 			var at := Vector2(x, center.y - 12)
 			draw_rect(Rect2(at + Vector2(-2, -13), Vector2(width + 4, 17)), Color(0.03, 0.09, 0.11, 0.9))
 			draw_string(_scout_font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 14)
-	if is_walkable(_target):
+	if _target_marker_visible():
 		draw_arc(tile_center(_target), 8.0, 0.0, TAU, 24, Color("#fff1af"), 1.4, true)
 	if _dragging:
 		var drag := Rect2(_drag_start, _drag_end - _drag_start).abs()
