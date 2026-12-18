@@ -408,6 +408,7 @@ class Composer(ttk.Frame):
         self.preview_configured = self.godot is not None or self.paired_root is not None
         self.saved_preview = None
         self.saved_names = ()
+        self._last_saved_recipe = None
         self.active_package = None
         self.import_origin = None
         self.scout_names = ()
@@ -607,6 +608,7 @@ class Composer(ttk.Frame):
         self._forget_mod_trial()
         self._forget_mod_export()
         self._clear_play_selection()
+        self._last_saved_recipe = None
         try:
             selection = inspect_selection(compose.new_selection())
         except (OSError, ValueError) as exc:
@@ -732,6 +734,7 @@ class Composer(ttk.Frame):
         self._forget_mod_trial()
         self._forget_mod_export()
         self.active_package = self.import_origin = None
+        self._last_saved_recipe = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
         self.scout_names = self.parent_names = names
@@ -770,6 +773,7 @@ class Composer(ttk.Frame):
     def _remember_saved(self, path, selection, names):
         self._forget_mod_trial()
         self.saved_preview = (path, selection)
+        self._last_saved_recipe = path
         self.saved_names = names
         self._clean_draft = self._draft_state()
         self.share_button.state(["!disabled"])
@@ -1081,7 +1085,8 @@ class Composer(ttk.Frame):
         if self.parent_value is None:
             return
         packaged = self.import_origin is not None
-        recipe = self.saved_preview[0] if self.saved_preview is not None else self.parent_path
+        # Editing disables saved Play/Share but does not move the user's work.
+        recipe = self._last_saved_recipe or self.parent_path
         initialdir = self._work_output_directory(recipe)
         if packaged:
             suggested_name = "my-work" + share_assembly.SUFFIX
