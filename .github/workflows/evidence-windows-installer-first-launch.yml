@@ -1,0 +1,42 @@
+name: Windows setup Finish first-launch evidence
+on:
+  push:
+    branches: [evidence/windows-install-finish-open-mira-b5d1bf4]
+permissions:
+  contents: read
+jobs:
+  windows-install-finish-mira:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: b5d1bf4d7f4f8a7b9f34e1f6bf7ea9d306fa3eb4
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.27.5', cache: false}
+      - run: python -m pip install pyinstaller==6.12.0 -r requirements-release.txt
+      - name: Build actual MIRA Windows setup for the install smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $checked = git rev-parse HEAD
+          if ($checked -cne 'b5d1bf4d7f4f8a7b9f34e1f6bf7ea9d306fa3eb4') { throw 'Unexpected checkout' }
+          $env:MIRA_PINNED_FIXTURES = Join-Path $env:RUNNER_TEMP 'mira-shortcut-fixtures'
+          python fixtures/windows-app/build.py --target windows --output $env:MIRA_PINNED_FIXTURES
+          if ($LASTEXITCODE -ne 0) { throw 'Windows fixtures did not build' }
+          python -m PyInstaller --noconfirm packaging/windows/preview.spec
+          if ($LASTEXITCODE -ne 0) { throw 'MIRA GUI/CLI preview did not build' }
+          python packaging/windows/verify_preview_subsystems.py dist/FrontierHub
+          if ($LASTEXITCODE -ne 0) { throw 'Unexpected GUI/CLI subsystems' }
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if ($iscc) { $exe = $iscc.Source }
+          else { $exe = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path -LiteralPath $exe)) { throw 'Inno Setup missing' }
+          & $exe packaging/windows/FrontierHub.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+      - name: Prove actual Windows installer Finish launch opt-in, default and silent cases
+        shell: pwsh
+        run: ./packaging/windows/installer_first_launch_smoke.ps1 -Setup packaging/windows/output/FrontierHub-Preview-Windows-x64.exe
