@@ -2346,6 +2346,56 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(list(library.iterdir()), [])
         self.assertEqual(damaged.read_bytes(), b"not ZIP data")
 
+    def test_recipient_can_explicitly_copy_exact_work_lineage_then_leave_package(self):
+        from hashlib import sha256
+        from share_assembly import SUFFIX, pack
+
+        folder = self.parent.parent
+        upstream = folder / ("original" + SUFFIX)
+        remix = folder / ("received remix" + SUFFIX)
+        pack(self.parent, upstream)
+        source_hash = sha256(upstream.read_bytes()).hexdigest()
+        pack(self.parent, remix, direct_upstream=source_hash)
+        remix_bytes = remix.read_bytes()
+        remix_hash = sha256(remix_bytes).hexdigest()
+        self.assertNotEqual(remix_hash, source_hash)
+        bundle, _ = self.make_paired_player()
+        root, recipient = self.make_window(paired_root=bundle)
+        root.geometry("680x640")
+        copy = recipient.copy_lineage_button
+        root.update()
+        self.assertFalse(copy.winfo_ismapped())
+        root.clipboard_clear()
+        root.clipboard_append("do not copy automatically")
+        with patch("composer_ui.subprocess.Popen") as launch:
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(upstream)):
+                recipient.open_button.invoke()
+            root.update()
+            self.assertEqual(root.clipboard_get(), "do not copy automatically")
+            self.assertTrue(copy.winfo_ismapped())
+            copy.invoke()
+            self.assertEqual(root.clipboard_get(), f"work_sha256={source_hash}")
+
+            # An offline recipient needs only B's package to copy its declared A reference.
+            upstream.unlink()
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(remix)):
+                recipient.open_button.invoke()
+            root.update()
+            self.assertTrue(copy.winfo_ismapped())
+            copy.invoke()
+            expected = f"work_sha256={remix_hash}\ndeclared_parent_sha256={source_hash}"
+            self.assertEqual(root.clipboard_get(), expected)
+            self.assertIn("不是签名", recipient.status.get())
+            self.assertEqual(remix.read_bytes(), remix_bytes)
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(self.parent)):
+                recipient.open_button.invoke()
+            root.update()
+            self.assertFalse(copy.winfo_ismapped())
+            copy.invoke()
+            self.assertEqual(root.clipboard_get(), expected)
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            launch.assert_not_called()
+
     def test_bad_package_preserves_old_local_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)
