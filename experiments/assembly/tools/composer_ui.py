@@ -971,8 +971,12 @@ class Composer(ttk.Frame):
             return
         packaged = self.import_origin is not None
         if packaged:
+            suggested_name = "my-work" + share_assembly.SUFFIX
+            if self.active_package is not None:
+                stem = self.active_package.name[:-len(share_assembly.SUFFIX)]
+                suggested_name = f"{stem}-改编{share_assembly.SUFFIX}"
             path = filedialog.asksaveasfilename(
-                parent=self, title="另存作品包", initialfile="my-work" + share_assembly.SUFFIX,
+                parent=self, title="另存作品包", initialfile=suggested_name,
                 defaultextension=share_assembly.SUFFIX, confirmoverwrite=False,
                 filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
             )
