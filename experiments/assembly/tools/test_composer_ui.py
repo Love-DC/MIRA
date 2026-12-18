@@ -452,6 +452,33 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
         self.assertIsNone(dialog.call_args.kwargs["initialdir"])
 
+    def test_received_work_can_play_and_share_again_after_reverting_draft_choices(self):
+        from share_assembly import SUFFIX, pack
+
+        root, ui = self.make_window(godot=self.engine)
+        package = pack(self.parent, self.parent.with_name("friend" + SUFFIX))
+        before = package.read_bytes()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(package)):
+            ui.open_button.invoke()
+        self.assertIsNotNone(ui.import_origin)
+        saved = ui.saved_preview
+        original_fog = ui.fog.get()
+        changed_fog = next(option for option in ui.fog["values"] if option != original_fog)
+        ui.fog.set(changed_fog)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertTrue(ui.share_button.instate(["disabled"]))
+        ui.fog.set(original_fog)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        root.update()
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        self.assertTrue(ui.share_button.instate(["!disabled"]))
+        self.assertEqual(ui.saved_preview, saved)
+        self.assertIn("无需另存", ui.status.get())
+        self.assertEqual(package.read_bytes(), before)
+        self.assertFalse(self.child.exists())
+
     def test_window_close_protects_unsaved_draft_without_writing_files(self):
         from unittest.mock import patch
 
