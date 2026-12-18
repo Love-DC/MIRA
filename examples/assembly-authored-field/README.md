@@ -18,6 +18,8 @@ python examples/assembly-authored-field/run_authored_field.py --godot "C:/Godot/
 
 This opens a real Assembly Player using the checked-in terrain adapter and the game's existing scouts, orders, fog and A*. Use left-click to select and right-click to move. The author input contains only map data; it cannot supply a script, a route provider or an executable. Testing uses a disposable copy of the world and does not read or write checkpoints. Editing the map does not replace the original Assembly map. To practice, move scout A across the wall through its gap.
 
+If the preview process reports a failure in the editor, click Play again to choose a working local Godot 4 executable. The editor does not retry automatically or confirm that a window opened just because the process exited normally.
+
 This is an independent creator experiment, not an installed game/import format or a current Launcher feature.
 
 ## Verify and transfer an edited map

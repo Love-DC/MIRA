@@ -47,6 +47,7 @@ class FieldEditor(ttk.Frame):
         self.saved = None
         self.baseline = self.field.bytes()
         self.player = None
+        self._player_watch = None
         self._tiles = {}
         self.show_connections = tk.BooleanVar(master=root, value=False)
         root.title("Assembly · 自制地图")
@@ -83,6 +84,8 @@ class FieldEditor(ttk.Frame):
         self.status = tk.StringVar(master=root, value="点选工具后画地图；保存为可分享的普通 .txt。")
         ttk.Label(self, textvariable=self.status, wraplength=32 * CELL, justify="left").pack(
             anchor="w", pady=(8, 0))
+        self.player_status = tk.StringVar(master=root, value="独立试玩不读取或写入游戏进度。")
+        ttk.Label(self, textvariable=self.player_status, wraplength=32 * CELL, justify="left").pack(anchor="w")
         self._draw()
 
     def _draw(self):
@@ -182,28 +185,54 @@ class FieldEditor(ttk.Frame):
         self.status.set(f"已另存 {target.name}。可分享这个文本文件，或显式试玩。")
         self._draw()
 
+    def destroy(self):
+        if self._player_watch is not None:
+            self.after_cancel(self._player_watch)
+            self._player_watch = None
+        super().destroy()
+
+    def _poll_player(self):
+        self._player_watch = None
+        result = self.player.poll()
+        if result is None:
+            self._player_watch = self.after(200, self._poll_player)
+        elif result == 0:
+            self.player_status.set("试玩进程已结束。可再次点击试玩。")
+        else:
+            self.player_status.set(f"试玩未能正常结束（退出码 {result}）。请确认本机 Godot 4 能单独运行，"
+                                   "再点击试玩重新选择。地图未改动。")
+
     def play_board(self):
         if self.saved is None or self.field.bytes() != self.baseline:
             return
         if self.player is not None and self.player.poll() is None:
-            self.status.set("试玩仍在运行，先关闭那个窗口。")
+            self.player_status.set("上一次试玩进程仍在运行。若试玩窗口已打开，请先关闭它。")
             return
         executable = filedialog.askopenfilename(parent=self, title="选择可信的本地 Godot 4 可执行文件",
                                                 filetypes=[("Godot 可执行文件", "*.exe"), ("所有文件", "*")])
         if not executable:
             return
         try:
-            if read_board(self.saved) != self.baseline:
-                raise ValueError("地图文件已变，重新打开或另存后再试玩。")
-            self.player = subprocess.Popen(
+            matches = read_board(self.saved) == self.baseline
+        except (OSError, ValueError):
+            matches = False
+        if not matches:
+            self.player_status.set("无法读取同一份已保存地图。请重新打开地图，或另存后再试玩。")
+            return
+        try:
+            player = subprocess.Popen(
                 [sys.executable, str(EXAMPLE / "run_authored_field.py"), "--godot", executable,
                  str(self.saved), "--routes", self.routes.get(), "--fog", self.fog.get()],
-                shell=False, stdin=subprocess.DEVNULL,
+                shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
-        except (OSError, ValueError) as error:
-            self.status.set(f"未启动试玩：{error}")
+        except (OSError, ValueError):
+            self.player_status.set("未能启动试玩进程。请确认本机 Python 能运行，再点击试玩重试。")
             return
-        self.status.set("已请求独立试玩；不读取或写入游戏进度。")
+        if self._player_watch is not None:
+            self.after_cancel(self._player_watch)
+        self.player = player
+        self.player_status.set("已请求独立试玩，正在等进程结果。")
+        self._player_watch = self.after(200, self._poll_player)
 
 
 def main():
