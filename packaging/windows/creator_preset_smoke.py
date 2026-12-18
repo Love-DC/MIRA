@@ -1,4 +1,5 @@
 """One installed Windows Creator → local preset → explicit paired Player proof."""
+from base64 import b64encode
 import ctypes
 from ctypes import wintypes as W
 import json
@@ -12,6 +13,90 @@ from creator_mod_library_smoke import enter_exact_folder
 from creator_visible_smoke import (
     button_offset, click, fill_save_dialog, foreground, process_path, space, user, wait_for, window,
 )
+
+
+def inspect_native_creator(handle, expected_status):
+    """Consult HWND-rooted UI Automation; do not print names, paths, or rectangles."""
+    command = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$scope = [System.Windows.Automation.TreeScope]::Descendants
+$parent = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$env:MIRA_PROBE_HWND))
+$name = [System.Windows.Automation.AutomationElement]::NameProperty
+$heading = $parent.FindFirst($scope, [System.Windows.Automation.PropertyCondition]::new($name, $env:MIRA_PROBE_STATUS))
+$button = $parent.FindFirst($scope, [System.Windows.Automation.PropertyCondition]::new($name, $env:MIRA_PROBE_BUTTON))
+$focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+$rect = $false
+$enabled = $false
+if ($null -ne $button) {
+    $box = $button.Current.BoundingRectangle
+    $rect = (-not $button.Current.IsOffscreen -and -not $box.IsEmpty -and $box.Width -gt 1 -and $box.Height -gt 1)
+    $enabled = $button.Current.IsEnabled
+}
+@{
+    available = $true
+    vault_status = ($null -ne $heading)
+    preset_named = ($null -ne $button)
+    preset_enabled = $enabled
+    preset_live_rect = $rect
+    preset_focused = ($null -ne $button -and $null -ne $focused -and $button.Equals($focused))
+} | ConvertTo-Json -Compress
+"""
+    encoded = b64encode(command.encode("utf-16-le")).decode("ascii")
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+                                capture_output=True, timeout=8, check=True, env={
+                                    **os.environ, "MIRA_PROBE_HWND": str(handle),
+                                    "MIRA_PROBE_STATUS": expected_status,
+                                    "MIRA_PROBE_BUTTON": "试用本地 MOD 预设…",
+                                })
+        state = json.loads(result.stdout)
+        return {key: bool(state.get(key)) for key in
+                ("available", "vault_status", "preset_named", "preset_enabled", "preset_live_rect", "preset_focused")}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {"available": False}
+
+
+def creator_dialog_flags(handle, exact_caption):
+    """Independently inspect only a live Creator-owned native dialog."""
+    result = {"owned_native_dialog": False, "exact_owned_dialog_caption": False}
+    hwnd_process = W.DWORD()
+    user.GetWindowThreadProcessId(handle, ctypes.byref(hwnd_process))
+    if not hwnd_process.value:
+        return result
+    user.GetClassNameW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+    user.GetWindowTextW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+    user.GetWindow.argtypes = (W.HWND, W.UINT)
+    user.GetWindow.restype = W.HWND
+    callback = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+
+    @callback
+    def inspect(candidate, _):
+        if not user.IsWindowVisible(candidate) or user.GetWindow(candidate, 4) != handle:  # GW_OWNER
+            return True
+        pid = W.DWORD()
+        user.GetWindowThreadProcessId(candidate, ctypes.byref(pid))
+        if pid.value != hwnd_process.value:
+            return True
+        name = ctypes.create_unicode_buffer(64)
+        user.GetClassNameW(candidate, name, len(name))
+        if name.value != "#32770":
+            return True
+        result["owned_native_dialog"] = True
+        caption = ctypes.create_unicode_buffer(128)
+        user.GetWindowTextW(candidate, caption, len(caption))
+        result["exact_owned_dialog_caption"] |= caption.value == exact_caption
+        return True
+
+    user.EnumWindows.argtypes = (callback, W.LPARAM)
+    user.EnumWindows(inspect, 0)
+    return result
+
+
+def diagnostic(stage, state):
+    print("MIRA_GUI preset_diag=" + stage + " " + " ".join(f"{key}={int(value)}" for key, value in state.items()),
+          flush=True)
 
 
 def main():
@@ -81,13 +166,21 @@ def main():
         enter_exact_folder(folder, library)
         wait_for(lambda: not owned(folder_title), "visit vault and close picker")
         foreground(app, "Creator after choosing vault")
+        expected_status = "已选本地 MOD 库：library。仅本次会话使用，不会启用 MOD。"
+        diagnostic("before_click", inspect_native_creator(app, expected_status))
         click(app, preset_offset, "open the local MOD preset")
         # A pointer first click can transfer focus without activation in Tk.
         # Only press Space while Creator remains foreground and no dialog exists.
         time.sleep(0.3)
         if not owned(preset_title) and user.GetForegroundWindow() == app:
             space()
-        dialog = wait_for(lambda: owned(preset_title), "native preset file picker")
+        try:
+            dialog = wait_for(lambda: owned(preset_title), "native preset file picker")
+        except RuntimeError:
+            diagnostic("picker_failed_uia", inspect_native_creator(app, expected_status))
+            diagnostic("picker_failed_native", creator_dialog_flags(app, preset_title))
+            raise
+        diagnostic("picker_ready_native", creator_dialog_flags(app, preset_title))
         fill_save_dialog(dialog, preset)
         confirm = wait_for(lambda: owned(confirm_title), "explicit draft-only confirmation")
         user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
