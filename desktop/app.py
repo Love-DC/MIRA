@@ -364,11 +364,18 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     test_panel = platform_check_dir is not None or fixture_download is not None
     fixture_panel = None
+    fixture_busy = False
+
+    def mark_fixture_busy(active):
+        nonlocal fixture_busy
+        fixture_busy = active
+
     fixture_index = next((i for i, row in enumerate(rows)
                           if (row["app_id"], row["channel"]) == ("platform-check", "preview")), None)
     if test_panel or bundled_unavailable:
         from desktop.fixture_ui import add_fixture_panel
-        fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download)
+        fixture_panel = add_fixture_panel(shell, platform_check_dir, download=fixture_download,
+                                          on_busy_changed=mark_fixture_busy)
         fixture_panel.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
 
     if windows_library:
@@ -735,11 +742,13 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             title.set("空应用库")
             show_detail(empty_detail)
 
-    if local_windows_test_launch is not None:
+    if local_windows_test_launch is not None or fixture_panel is not None:
         def close_window():
-            if pending_operation is not None:
+            if fixture_busy or pending_operation is not None:
                 from tkinter import messagebox
-                messagebox.showinfo("版本操作仍在进行", "请等当前版本操作完成后，再关闭 MIRA。", parent=root)
+                notice = ("请先关闭正在运行的 Platform Check 测试窗口，或等待操作完成后再关闭 MIRA。"
+                          if fixture_busy else "请等当前版本操作完成后，再关闭 MIRA。")
+                messagebox.showinfo("版本操作仍在进行", notice, parent=root)
                 return
             root.destroy()
 
