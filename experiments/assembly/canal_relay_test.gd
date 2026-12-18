@@ -83,6 +83,13 @@ func verify_objective_panel() -> bool:
 		and split_chinese[3]["text"] == "每站各留一人。" and split_english[1]["text"] == "Click one scout." \
 		and split_english[2]["text"] == "Right-click a relay." and split_english[3]["text"] == "One at each relay." \
 		and split_english[5]["text"] == "2/2"
+	var shared_tile: Array[Vector2i] = [RELAY.BEACON, RELAY.BEACON]
+	var shared_count := RELAY.occupied_tiles(shared_tile)
+	var single_help: bool = chinese[2]["text"] == "到金区不同格。" and english[2]["text"] == "Use different tiles." \
+		and shared_count == 1 and RELAY.panel_lines(shared_count, true)[3]["text"] == "还差一个格" \
+		and RELAY.panel_lines(shared_count, false)[3]["text"] == "One tile left"
+	var split_help: bool = RELAY.panel_lines(1, true, true)[4]["text"] == "还差一站" \
+		and RELAY.panel_lines(1, false, true)[4]["text"] == "One relay left"
 	var flags := RELAY.wants_simplified_chinese("zh_Hans_CN") and not RELAY.wants_simplified_chinese("zh_Hant_TW") \
 		and RELAY.simplified_chinese_font("en-US") == null
 	var text_ok: bool = chinese[0]["text"] == "水道中继" and chinese[3]["text"] == "中继完成" \
@@ -97,7 +104,8 @@ func verify_objective_panel() -> bool:
 	if split_font != null:
 		geometry_ok = geometry_ok and panel_fits(split_font, true, true)
 	print("MIRA_CANAL_PANEL cjk=%s layout=%s" % ["host-font" if font != null else "English fallback", geometry_ok])
-	return flags and text_ok and geometry_ok and split_steps_fit
+	print("MIRA_RELAY_GUIDANCE distinct_tile=%d split_station=%d" % [int(single_help), int(split_help)])
+	return flags and text_ok and geometry_ok and split_steps_fit and single_help and split_help
 
 func press_key(code: Key) -> void:
 	var event := InputEventKey.new()

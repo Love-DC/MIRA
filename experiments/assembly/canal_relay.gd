@@ -39,21 +39,27 @@ static func wants_simplified_chinese(locale: String) -> bool:
 static func panel_lines(count: int, chinese: bool, split := false) -> Array[Dictionary]:
 	var complete := count >= SCOUTS_REQUIRED
 	if split:
+		var split_progress := "已值守" if chinese else "Staffed relays"
+		if count == 1:
+			split_progress = "还差一站" if chinese else "One relay left"
 		return [
 			{"text": "分站值守" if chinese else "SPLIT RELAY", "y": 485, "size": 18, "accent": true},
 			{"text": "单击选一人" if chinese else "Click one scout.", "y": 512, "size": 15, "accent": false},
 			{"text": "右键点金色区" if chinese else "Right-click a relay.", "y": 535, "size": 15, "accent": false},
 			{"text": "每站各留一人。" if chinese else "One at each relay.", "y": 558, "size": 15, "accent": false},
 			{"text": ("中继完成" if chinese else "Relay complete") if complete
-				else ("已值守" if chinese else "Staffed relays"), "y": 581, "size": 15, "accent": true},
+				else split_progress, "y": 581, "size": 15, "accent": true},
 			{"text": "%d/%d" % [count, SCOUTS_REQUIRED], "y": 618, "size": PROGRESS_SIZE, "accent": true},
 		]
+	var progress := "已到达" if chinese else "At relay"
+	if count == 1:
+		progress = "还差一个格" if chinese else "One tile left"
 	return [
 		{"text": "水道中继" if chinese else "CANAL RELAY", "y": 485, "size": 18, "accent": true},
-		{"text": "派两名侦察员" if chinese else "Bring both scouts", "y": 512, "size": 15, "accent": false},
-		{"text": "到金色标记处。" if chinese else "to the gold mark.", "y": 537, "size": 15, "accent": false},
+		{"text": "派两名侦察员" if chinese else "Both in gold zone", "y": 512, "size": 15, "accent": false},
+		{"text": "到金区不同格。" if chinese else "Use different tiles.", "y": 537, "size": 15, "accent": false},
 		{"text": ("中继完成" if chinese else "Relay complete") if complete
-			else ("已到达" if chinese else "At relay"), "y": 562, "size": 15, "accent": true},
+			else progress, "y": 562, "size": 15, "accent": true},
 		{"text": "%d/%d" % [count, SCOUTS_REQUIRED], "y": 603, "size": PROGRESS_SIZE, "accent": true},
 	]
 
@@ -67,7 +73,7 @@ static func simplified_chinese_font(locale: String, split := false) -> Font:
 		"PingFang SC", "SimSun", "WenQuanYi Micro Hei",
 	])
 	# Only use the host font when it can draw every task string; never ship a system font.
-	for count in [0, SCOUTS_REQUIRED]:
+	for count in range(SCOUTS_REQUIRED + 1):
 		for line in panel_lines(count, true, split):
 			var text: String = line["text"]
 			for i in text.length():
