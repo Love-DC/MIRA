@@ -183,8 +183,14 @@ def show_library(root, parent):
         summary_label.configure(text=message)
         refresh_selection()
 
+    def return_to_records():
+        window.lift()
+        listing.focus_set()
+
     ttk.Button(body, text="检查收到的交接文件夹…", name="review_handoff",
-               command=lambda: choose_received_handoff(window, parent, refresh_library)).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
+               command=lambda: choose_received_handoff(
+                   window, parent, refresh_library, on_return=return_to_records,
+               )).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
@@ -247,7 +253,7 @@ def _read_only_preview(root, title, panel_name, heading, rows):
     return window, panel
 
 
-def choose_received_handoff(root, parent, on_import=None):
+def choose_received_handoff(root, parent, on_import=None, *, on_return=None):
     from tkinter import filedialog, messagebox, ttk
 
     folder = filedialog.askdirectory(parent=root, title="选择收到的 MOD 交接文件夹", mustexist=True)
@@ -288,7 +294,8 @@ def choose_received_handoff(root, parent, on_import=None):
     rows.extend(f"{kind}：{filename}" for kind, filename in report["issues"])
     window, panel = _read_only_preview(root, "MOD 交接文件夹", "handoff_preview",
                                        heading + " 未导入、未启用。", rows)
-    ttk.Button(panel, text="关闭", command=window.destroy).grid(row=2, columnspan=2, sticky="e")
+    close = ttk.Button(panel, text="关闭", name="close_handoff", command=window.destroy)
+    close.grid(row=2, columnspan=2, sticky="e")
     if valid and local and local["missing"]:
         destination = "新建本地 MOD 库并导入" if new_library else "导入当前本地 MOD 库"
         def confirm_import():
@@ -316,9 +323,17 @@ def choose_received_handoff(root, parent, on_import=None):
                 return
             action.configure(state="disabled")
             panel.nametowidget("heading").configure(
-                text=f"已导入 {imported} 项，本地预设可供预览。未启用任何 MOD。")
+                text=f"已导入 {imported} 项到本地 MOD 库。未启用任何 MOD。\n"
+                     f"已验证的记录存放在：{library}\n"
+                     "原 ZIP 仍在交接文件夹。返回库，选中要纳入的条目，再点「导出 MOD 预设」。")
             if on_import is not None:
                 on_import()
+            if on_return is not None:
+                def return_to_library():
+                    window.destroy()
+                    on_return()
+
+                close.configure(text="返回本地 MOD 库", command=return_to_library)
 
         action = ttk.Button(panel, name="import_matches", text="导入匹配项…", command=confirm_import)
         action.grid(row=2, column=0, sticky="w")
