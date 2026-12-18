@@ -158,7 +158,7 @@ class FixtureStore:
         """Open the existing verified Windows store, never its executable."""
         if os.name != "nt" or platform.system() != "Windows":
             raise OSError("打开测试安装文件夹仅支持 Windows")
-        if self.root.resolve(strict=True) != self.root:
+        if self.root.drive.startswith("\\") or self.root.resolve(strict=True) != self.root:
             raise ValueError("测试安装文件夹必须是本机规范路径")
         with self._locked():
             active, _ = self.state()
