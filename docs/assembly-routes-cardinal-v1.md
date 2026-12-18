@@ -21,4 +21,14 @@ func find_route(start: Vector2i, goal: Vector2i, bounds: Vector2i, blocked: Dict
 
 已有的 [第一方开发者示例与 CLI 校验命令](../examples/assembly-reviewed-route/README.md) 从正常地图和默认组合出发，只将 `routes` 换成示例 ID，再验证上述契约和真实单位下令、移动、到达。[Windows Godot CLI 证据](https://github.com/Love-DC/CI/actions/runs/50220169902/job/154885518043) 确认示例走了 26 个合法格步；这是 headless 场景验证，不是安装器或鼠标实机验收。
 
+## 对照两份随项目提供的实现
+
+不运行游戏或修改组合，就能用一条 Godot 命令检查合同里容易遗漏的几个条件：
+
+```powershell
+godot --headless --path experiments/assembly --script res://tools/route_contract_audit.gd
+```
+
+检查器只加载仓库里固定的 Godot A* 与 GridSearch 适配器。它核对值为 `false` 或 `null` 的障碍键仍阻挡、调用前后障碍字典不变，并允许上下两条等长绕路。输出带提供者 ID 与失败条件；内置反例证明会拒绝把 `false` 当空地或改写字典的实现。它不接受额外脚本、路径或提供者参数，不评估性能或实际游戏体验。探针 helper 可由开发者在已审的本地副本里复用。
+
 **可信边界：**先审核自己写的脚本，仅将它显式注册到隔离的本地 Assembly 副本；登记的 capability 为 `routes.cardinal`、contract 为 `1`。组合 JSON 只选择本地已注册 ID，不提供脚本路径，不会通过普通 MOD／分享包而注册或执行代码。默认发行表不变。

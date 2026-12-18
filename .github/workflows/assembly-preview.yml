@@ -77,6 +77,14 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://cycle_scout_input_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Tab scout switching disturbed Player selection or orders.' }
+      - name: Audit the bundled route contract against explicit good and bad examples
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://tools/route_contract_audit.gd
+          if ($LASTEXITCODE -ne 0) { throw 'A bundled pathfinding provider violated the route contract.' }
       - name: Verify Shift-right-click appends an actual scout waypoint
         shell: pwsh
         env:
