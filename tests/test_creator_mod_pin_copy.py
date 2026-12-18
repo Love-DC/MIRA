@@ -11,9 +11,11 @@ class CreatorModPinCopyTests(unittest.TestCase):
     def make_dialog(self, index):
         # Exercise the real callback without requiring a graphical display or
         # writing the runner's clipboard.
+        choices = [SimpleNamespace(mod_id="studio.fog", version=1, sha256=digest)
+                   for digest in ("a" * 64, "b" * 64)]
         return SimpleNamespace(
-            choices=[SimpleNamespace(mod_id="studio.fog", version=1, sha256=digest)
-                     for digest in ("a" * 64, "b" * 64)],
+            choices=choices,
+            _visible_choices=choices,
             selector=SimpleNamespace(current=lambda: index),
             copy_status=Mock(),
             clipboard_clear=Mock(),
@@ -30,6 +32,15 @@ class CreatorModPinCopyTests(unittest.TestCase):
             "id=studio.fog\nversion=1\nsha256=" + "b" * 64)
         self.assertIsNone(dialog.result)
         self.assertIn("完整 SHA-256", dialog.copy_status.set.call_args.args[0])
+
+    def test_copy_uses_filtered_row_not_the_original_list_index(self):
+        dialog = self.make_dialog(0)
+        dialog._visible_choices = [dialog.choices[1]]
+        self.assertEqual(LocalModDialog.copy_version_reference(dialog, object()), "break")
+        dialog.clipboard_clear.assert_called_once_with()
+        dialog.clipboard_append.assert_called_once_with(
+            "id=studio.fog\nversion=1\nsha256=" + "b" * 64)
+        self.assertIsNone(dialog.result)
 
     def test_missing_selection_leaves_the_clipboard_untouched(self):
         dialog = self.make_dialog(-1)
