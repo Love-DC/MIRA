@@ -1775,8 +1775,10 @@ class ComposerTest(unittest.TestCase):
             with patch("tkinter.filedialog.askopenfilename", return_value=str(remix)):
                 cold_b.open_button.invoke()
             self.assertEqual(cold_b.import_origin.declared_upstream, source)
-            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(bundle_to_c)):
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(bundle_to_c)) as save_dialog:
                 cold_b.share_button.invoke()
+            self.assertEqual(save_dialog.call_args.kwargs["initialfile"],
+                             remix.name[:-len(SUFFIX)] + "-副本" + SUFFIX)
             self.assertEqual(bundle_to_c.read_bytes(), remix.read_bytes())
         finally:
             unavailable.rename(package)
