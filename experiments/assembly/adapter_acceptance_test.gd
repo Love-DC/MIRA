@@ -1,6 +1,6 @@
 extends SceneTree
 ## Hand-computed fixtures for the shipped interchangeable adapters.
-## No upstream files, network access, or scene/snapshot state are required.
+## No upstream files, network access, or pre-existing scene/snapshot state is required.
 
 const ROUTE_ASTAR = preload("res://path_grid.gd")
 const ROUTE_EXTERNAL = preload("res://path_external.gd")
@@ -8,6 +8,7 @@ const FOG_RADIAL = preload("res://fog_basic.gd")
 const FOG_SHADOW = preload("res://fog_shadow.gd")
 const MAP = preload("res://grid_world.gd")
 const WIRING = preload("res://examples/blocked_cells.gd")
+const SNAPSHOT = preload("res://save_json.gd")
 
 var checks := 0
 var failures := 0
@@ -27,7 +28,42 @@ func _initialize() -> void:
 	verify_fog("shadow_fog", FOG_SHADOW, providers, true)
 	verify_data_boundary(providers)
 	print("MIRA_ADAPTER_ACCEPTANCE passed=%d/%d" % [checks - failures, checks])
-	quit(0 if failures == 0 else 1)
+	var recovery_ok := verify_snapshot_recovery()
+	quit(0 if failures == 0 and recovery_ok else 1)
+
+func verify_snapshot_recovery() -> bool:
+	var checkpoint: RefCounted = SNAPSHOT.new()
+	var path := "user://mira-assembly/recovery-test-%d-%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var other := path.replace("recovery-test-", "other-slot-")
+	var backup := path + SNAPSHOT.BACKUP_SUFFIX
+	var first: Array[Vector2i] = [Vector2i(1, 1), Vector2i(2, 1)]
+	var second: Array[Vector2i] = [Vector2i(2, 1), Vector2i(2, 2)]
+	var newer: Array[Vector2i] = [Vector2i(4, 4), Vector2i(4, 3)]
+	var initial: bool = checkpoint.call("write_snapshot", path, first) == OK and not FileAccess.file_exists(backup)
+	var rotated: bool = checkpoint.call("write_snapshot", path, second) == OK and FileAccess.file_exists(backup)
+	var current: Dictionary = checkpoint.call("read_snapshot", path)
+	var primary: bool = current.get("positions", []) == second and not current.get("recovered", false)
+	var corrupt := FileAccess.open(path, FileAccess.WRITE)
+	if corrupt == null:
+		return false
+	corrupt.store_string("invalid test checkpoint")
+	corrupt.close()
+	var backup_bytes := FileAccess.get_file_as_string(backup)
+	var repaired: Dictionary = checkpoint.call("read_snapshot", path)
+	var restored: bool = repaired.get("positions", []) == first and repaired.get("recovered", false) \
+		and FileAccess.get_file_as_string(path) == "invalid test checkpoint"
+	var other_read: Dictionary = checkpoint.call("read_snapshot", other)
+	var backup_alias: Dictionary = checkpoint.call("read_snapshot", backup)
+	var isolated := not bool(other_read.get("ok", false)) and not bool(backup_alias.get("ok", false))
+	var renewed: bool = checkpoint.call("write_snapshot", path, newer) == OK \
+		and FileAccess.get_file_as_string(backup) == backup_bytes
+	var resumed: Dictionary = checkpoint.call("read_snapshot", path)
+	renewed = renewed and resumed.get("positions", []) == newer and not resumed.get("recovered", false)
+	DirAccess.remove_absolute(path)
+	DirAccess.remove_absolute(backup)
+	print("MIRA_SNAPSHOT_RECOVERY prior=%d primary=%d restored=%d isolated=%d renewed=%d" %
+		[int(initial and rotated), int(primary), int(restored), int(isolated), int(renewed)])
+	return initial and rotated and primary and restored and isolated and renewed
 
 
 func verify_declaration(id: String, script: Script, providers: Dictionary, capability: String) -> void:
