@@ -350,6 +350,55 @@ class ComposerTest(unittest.TestCase):
         self.assertTrue(ui.winfo_viewable())
         return root, ui
 
+    def test_window_close_protects_unsaved_draft_without_writing_files(self):
+        from unittest.mock import patch
+
+        root, ui = self.make_window(preview_available=False)
+        before = self.parent.read_bytes()
+        close = lambda: root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+        with patch.object(root, "destroy") as destroy, patch("composer_ui.messagebox.askokcancel") as confirm:
+            close()
+            confirm.assert_not_called()
+            destroy.assert_called_once()
+            destroy.reset_mock()
+
+            ui.new_button.invoke()
+            ui.fog.set(NO_FOG)
+            ui.fog.event_generate("<<ComboboxSelected>>")
+            with patch("composer_ui.ScoutNameDialog") as dialog:
+                dialog.return_value.result = ("河风", "砾光")
+                ui.names_button.invoke()
+            root.update()
+            invalid = self.child.with_name("invalid-draft.json")
+            invalid.write_text("{broken", encoding="utf-8")
+            with patch("composer_ui.filedialog.askopenfilename", return_value=str(invalid)):
+                ui.open_button.invoke()
+            self.assertIn("未打开组合", ui.status.get())
+
+            confirm.return_value = False
+            close()
+            self.assertEqual(confirm.call_args.kwargs["default"], "cancel")
+            destroy.assert_not_called()
+            self.assertEqual(ui.fog.get(), NO_FOG)
+            self.assertEqual(ui.scout_names, ("河风", "砾光"))
+            self.assertEqual(self.parent.read_bytes(), before)
+            self.assertFalse(self.child.exists())
+
+            confirm.return_value = True
+            close()
+            destroy.assert_called_once()
+            self.assertFalse(self.child.exists())
+            destroy.reset_mock()
+            confirm.reset_mock()
+            with patch("composer_ui.filedialog.asksaveasfilename", return_value=str(self.child)):
+                ui.save_button.invoke()
+            saved = self.child.read_bytes()
+            close()
+            confirm.assert_not_called()
+            destroy.assert_called_once()
+            self.assertEqual(self.child.read_bytes(), saved)
+            self.assertEqual(self.parent.read_bytes(), before)
+
     def test_new_creator_explains_active_components_without_inferring_unused_sources(self):
         root, ui = self.make_window()
         root.geometry("481x439")
