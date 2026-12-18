@@ -1,9 +1,11 @@
 """Try a data-only authored ASCII terrain in an isolated Assembly Player."""
 
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -35,10 +37,16 @@ def read_board(path):
     return check_board(data)
 
 
-def run(godot, source, *, verify=False):
+def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None, emit_text=None):
     if not godot.is_absolute() or godot.as_posix().startswith("//") or not godot.is_file():
         raise ValueError("Choose a trusted local Godot executable by absolute path.")
+    if (verify and verify_share) or (not verify_share and (expected_sha256 is not None or emit_text is not None)):
+        raise ValueError("Use expected hash or text export only in --verify-share mode.")
     data = read_board(source)
+    digest = sha256(data).hexdigest()
+    if expected_sha256 is not None and (not re.fullmatch("[0-9a-f]{64}", expected_sha256)
+                                        or expected_sha256 != digest):
+        raise ValueError("Expected SHA-256 does not match the normalized authored map.")
     if verify:
         if data != read_board(FIXTURE):
             raise ValueError("Proof mode requires the supplied example map.")
@@ -71,12 +79,18 @@ def run(godot, source, *, verify=False):
         selected.update(terrain="authored_field", routes="grid_astar")
         draft.write_text(json.dumps(selected), encoding="utf-8")
         args = [str(godot), "--path", str(project)]
-        if verify:
-            shutil.copyfile(EXAMPLE / "verify_authored_field.gd", project / "verify_authored_field.gd")
-            args += ["--headless", "--script", "res://verify_authored_field.gd"]
+        if verify or verify_share:
+            script = "verify_shareable_field.gd" if verify_share else "verify_authored_field.gd"
+            shutil.copyfile(EXAMPLE / script, project / script)
+            args += ["--headless", "--script", f"res://{script}"]
         args += ["--", "--draft-preview", "--composition", str(draft)]
+        if verify_share:
+            args += ["--board-sha256", digest]
         env = {**os.environ, "APPDATA": str(profile), "XDG_DATA_HOME": str(profile)}
-        result = subprocess.run(args, cwd=work, env=env, check=False, timeout=30 if verify else None)
+        result = subprocess.run(args, cwd=work, env=env, check=False, timeout=30 if verify or verify_share else None)
+        if result.returncode == 0 and emit_text is not None:
+            with emit_text.open("xb") as destination:
+                destination.write(data)
         return result.returncode
 
 
@@ -84,10 +98,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", type=Path, required=True)
     parser.add_argument("map", type=Path)
-    parser.add_argument("--verify", action="store_true", help="prove the included fixture without a window")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", action="store_true", help="prove the included fixture without a window")
+    mode.add_argument("--verify-share", action="store_true", help="verify an authored map before handing off its text")
+    parser.add_argument("--expect-sha256", help="expected lowercase SHA-256 of the normalized map")
+    parser.add_argument("--emit-text", type=Path, help="new text file to write only after successful verification")
     args = parser.parse_args()
     try:
-        return run(args.godot, args.map, verify=args.verify)
+        return run(args.godot, args.map, verify=args.verify, verify_share=args.verify_share,
+                   expected_sha256=args.expect_sha256, emit_text=args.emit_text)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"Authored Field did not open: {error}\n")
 
