@@ -10,12 +10,16 @@ func reset(positions: Array[Vector2i]) -> void:
 	selected.clear()
 	queues.clear()
 
-func select_pixels(area: Rect2, click_cell: Vector2i, center: Callable) -> void:
-	selected.clear()
+func select_pixels(area: Rect2, click_cell: Vector2i, center: Callable, shift := false) -> void:
+	if not shift:
+		selected.clear()
 	var click := area.size.length_squared() < 16.0
 	for i in range(cells.size()):
 		if (click and cells[i] == click_cell) or (not click and area.has_point(center.call(cells[i]))):
-			selected.append(i)
+			if shift and click and selected.has(i):
+				selected.erase(i)
+			elif not selected.has(i):
+				selected.append(i)
 
 func order(goal: Vector2i, route: Callable, walkable: Callable) -> int:
 	var assigned := {}
