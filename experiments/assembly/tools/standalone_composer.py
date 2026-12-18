@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import os
+import stat
 import subprocess
 import tempfile
 import sys
@@ -86,20 +87,54 @@ def run_smoke(destination, *, verify_player=False):
             log.write_text("\n".join(output + sample_output) + "\n", encoding="utf-8")
 
 
+def _receive_startup_work(composer, work):
+    """Handle an explicit Windows shell argument, without launching the Player."""
+    work = Path(work)
+    if not work.name.lower().endswith(share_assembly.SUFFIX):
+        composer.status.set("启动时只能直接打开 .mira-assembly.zip 作品包，不是普通 MOD ZIP。")
+        return
+    try:
+        if os.name != "nt" or not work.is_absolute() or work.as_posix().startswith("//") or ".." in work.parts:
+            raise ValueError("expected a Windows local path")
+        from ctypes import WinDLL, c_uint, c_wchar_p
+
+        drive_type = WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+        drive_type.argtypes = (c_wchar_p,)
+        drive_type.restype = c_uint
+        if drive_type(work.anchor) not in (2, 3, 5, 6):
+            raise ValueError("expected a local drive")
+        for ancestor in reversed(work.parents):
+            attrs = ancestor.lstat()
+            if (not stat.S_ISDIR(attrs.st_mode)
+                    or getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise ValueError("expected a non-redirected local folder")
+    except (OSError, ValueError):
+        composer.status.set("启动时未打开作品。请选择本地磁盘上的普通作品包，再用「打开组合或作品包…」。")
+        return
+    composer._open_package(work)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="MIRA Assembly Field Composer")
     parser.add_argument("--verify-save", type=Path, metavar="NEW_JSON",
                         help="verify the installed package without opening windows")
     parser.add_argument("--verify-player", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("work", type=Path, nargs="?", help="open one local Windows .mira-assembly.zip without playing it")
     args = parser.parse_args(argv)
     if args.verify_player and args.verify_save is None:
         parser.error("--verify-player requires --verify-save with a new JSON path")
     if args.verify_save is not None:
+        if args.work is not None:
+            parser.error("a received work cannot be opened in verification mode")
         run_smoke(args.verify_save, verify_player=args.verify_player)
         return
     root = tk.Tk()
-    composer_ui.Composer(root, preview_available=PAIRED_ROOT is not None, paired_root=PAIRED_ROOT,
-                         allow_library_choice=PAIRED_ROOT is not None)
+    composer = composer_ui.Composer(
+        root, preview_available=PAIRED_ROOT is not None, paired_root=PAIRED_ROOT,
+        allow_library_choice=PAIRED_ROOT is not None,
+    )
+    if args.work is not None:
+        _receive_startup_work(composer, args.work)
     root.mainloop()
 
 
