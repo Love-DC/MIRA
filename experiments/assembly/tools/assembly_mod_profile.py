@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from mods import profile
 from mods.import_package import import_package, verify_package
-from mods.library_profiles import plan_library, private_library
+from mods.library_profiles import plan_library, private_library, review_library_preset
 from tools.mod_creator import archive, validate
 if __package__:
     from . import compose_demo
