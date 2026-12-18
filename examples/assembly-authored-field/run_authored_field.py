@@ -2,6 +2,7 @@
 
 import argparse
 from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 import os
 from pathlib import Path
@@ -101,21 +102,47 @@ def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None
         return result.returncode
 
 
+def composition_route_fog(source):
+    """Read a complete local composition through the existing bundled validator."""
+    # Resolve the fixed checkout-only validator, never an import supplied by the recipe.
+    location = ASSEMBLY / "tools" / "compose_demo.py"
+    spec = spec_from_file_location("_mira_authored_compose_validator", location)
+    validator = module_from_spec(spec)
+    spec.loader.exec_module(validator)
+    recipe = validator._read_composition(validator._local_manifest(source))
+    catalog = validator._local_manifest(ASSEMBLY / "components.json")
+    validator._check(catalog.parent, validator._providers(catalog), recipe)
+    routes, fog = recipe["routes"], "none" if recipe["fog"] is None else recipe["fog"]
+    if routes not in ROUTES or fog not in FOGS:
+        raise ValueError("Only bundled routes and fog can be taken from a composition.")
+    return routes, fog
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", type=Path, required=True)
     parser.add_argument("map", type=Path)
-    parser.add_argument("--routes", choices=ROUTES, default="grid_astar", help="use a bundled route provider")
-    parser.add_argument("--fog", choices=FOGS, default="simple_fog", help="use a bundled fog provider or none")
+    parser.add_argument("--routes", choices=ROUTES, help="use a bundled route provider (default: grid_astar)")
+    parser.add_argument("--fog", choices=FOGS, help="use a bundled fog provider or none (default: simple_fog)")
+    parser.add_argument("--route-fog-from", type=Path,
+                        help="read only the bundled routing/fog choices from a complete local composition JSON")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="prove the included fixture without a window")
     mode.add_argument("--verify-share", action="store_true", help="verify an authored map before handing off its text")
     parser.add_argument("--expect-sha256", help="require this lowercase SHA-256 of the normalized map before play or shared verification (does not cover route or fog choices)")
     parser.add_argument("--emit-text", type=Path, help="new text file to write only after successful verification")
     args = parser.parse_args()
+    if args.route_fog_from is not None:
+        if args.routes is not None or args.fog is not None:
+            parser.error("--route-fog-from cannot be combined with --routes or --fog")
+        if args.verify:
+            parser.error("Use --verify-share for composition choices, not the fixed --verify mode")
     try:
+        routes, fog = args.routes or "grid_astar", args.fog or "simple_fog"
+        if args.route_fog_from is not None:
+            routes, fog = composition_route_fog(args.route_fog_from)
         return run(args.godot, args.map, verify=args.verify, verify_share=args.verify_share,
-                   expected_sha256=args.expect_sha256, emit_text=args.emit_text, routes=args.routes, fog=args.fog)
+                   expected_sha256=args.expect_sha256, emit_text=args.emit_text, routes=routes, fog=fog)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"Authored Field did not open: {error}\n")
 
