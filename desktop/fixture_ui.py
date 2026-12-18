@@ -6,7 +6,7 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 
 from platform_core.fixture_install import FixtureBusyError, FixtureStore
-from platform_core.fixture_status import fixture_status
+from platform_core.fixture_status import fixture_status, fixture_version
 
 
 def _slot_label(slot, empty):
@@ -71,11 +71,12 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
     name = "platform-check.exe" if windows_fixture else "platform-check"
     root = default_store()
     shown_slot = None
+    shown_rollback = None
     retry_uninstall = False
     busy = False
 
     def refresh(message="", *, failed_switch=False, lock_busy=False):
-        nonlocal shown_slot
+        nonlocal shown_slot, shown_rollback
         try:
             view = fixture_status(root)
             active, previous = view["current"], view["previous"]
@@ -93,6 +94,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
         active_ok = active is not None and active["verified"]
         previous_ok = previous is not None and previous["verified"]
         shown_slot = active["slot"] if active_ok else None
+        shown_rollback = (active["slot"], previous["slot"]) if active is not None and previous_ok else None
         for action, button in controls.items():
             if action in ("launch", "open-folder"):
                 enabled = active_ok
@@ -123,6 +125,21 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
         expected_slot = shown_slot
         if action == "open-folder" and expected_slot is None:
             return
+        expected_rollback = shown_rollback
+        if action == "rollback":
+            if expected_rollback is None:
+                return
+            current, target = expected_rollback
+            if windows_fixture and not messagebox.askyesno(
+                "确认回退测试版本",
+                f"当前：{current}（{fixture_version(current)}）\n"
+                f"回退到：{target}（{fixture_version(target)}）\n\n"
+                "验证通过后才会切换；不会自动启动或删除存档。",
+                default=messagebox.NO, parent=frame,
+            ):
+                return
+            if busy or shown_rollback != expected_rollback:
+                return
         if action.startswith("download-") and not messagebox.askyesno(
             "从可信源下载并安装测试版",
             f"仅安装 Platform Check 测试版本 {action[-1]}（需匹配签名目录和内置摘要）。不会启动应用。",
@@ -151,7 +168,7 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
                 elif action == "launch":
                     message = f"测试应用已退出（状态 {store.launch()}）。"
                 elif action == "rollback":
-                    message = f"已回退到测试版本 {store.rollback()}。"
+                    message = f"已回退到测试版本 {store.rollback(expected_state=expected_rollback)}。"
                 elif action == "uninstall":
                     store.uninstall()
                     message = "已卸载测试应用，保留测试存档。"
@@ -164,8 +181,12 @@ def add_fixture_panel(parent, fixture_dir: Path | None, *, download=None):
             except FixtureBusyError as error:
                 responses.put((f"本次操作未执行：{error}", None, False, True))
             except (OSError, ValueError) as error:
-                message = ("无法打开测试应用安装文件夹。请检查当前版本状态。"
-                           if action == "open-folder" else f"操作未完成：{error}")
+                if action == "open-folder":
+                    message = "无法打开测试应用安装文件夹。请检查当前版本状态。"
+                elif action == "rollback":
+                    message = "未执行回退。版本可能已改变，或目标未通过验证；请重新核对。"
+                else:
+                    message = f"操作未完成：{error}"
                 responses.put((message, True if action == "uninstall" else None, is_switch, False))
             else:
                 responses.put((message, False if action == "uninstall" else None, False, False))

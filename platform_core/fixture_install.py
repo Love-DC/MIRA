@@ -123,9 +123,11 @@ class FixtureStore:
                 self._write(self._pointer, (slot + (active or "-")).encode("ascii"))
         return slot
 
-    def rollback(self):
+    def rollback(self, *, expected_state=None):
         with self._locked():
             active, previous = self.state()
+            if expected_state is not None and expected_state != (active, previous):
+                raise ValueError("测试版本已改变，请重新核对回退目标")
             if previous is None:
                 raise ValueError("没有可恢复的测试版本")
             _verified(self._binary(previous), previous)
