@@ -1,0 +1,3 @@
+# Keep the two pinned upstream notices byte-identical on Windows checkouts.
+experiments/assembly/upstream/GridSearch-LICENSE.txt text eol=lf
+experiments/assembly/upstream/SymmetricShadowcasting-CC0.txt text eol=lf
