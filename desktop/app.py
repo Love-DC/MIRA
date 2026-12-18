@@ -146,6 +146,27 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     copy_id_button = ttk.Button(identity_actions, text="复制应用 ID", command=copy_app_id,
                                 state="disabled", name="copy_app_id")
     copy_id_button.pack(side="left")
+    folder_button = None
+
+    def open_selected_install_folder():
+        picked = listing.curselection()
+        if help_open or pending_operation is not None or not picked:
+            return
+        host = local_windows_test_launch
+        row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+
+        def open_folder():
+            host.open_install_folder(row)
+            return None, "已请求打开安装目录。"
+
+        do_test_operation(row, open_folder,
+                          progress="正在核验安装目录。",
+                          failed="无法打开安装目录：当前安装版本未获批准、正在变更或未通过校验。")
+
+    if local_windows_test_launch is not None:
+        folder_button = ttk.Button(identity_actions, text="打开安装目录", command=open_selected_install_folder,
+                                   state="disabled", name="open_approved_install_folder")
+        folder_button.pack(side="left", padx=(6, 0))
     ttk.Label(identity_actions, textvariable=clipboard_notice).pack(side="left", padx=(6, 0))
 
     def show_detail(message):
@@ -198,6 +219,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         help_button.configure(text="返回")
         title.set("预览说明")
         copy_id_button.state(["disabled"])
+        if folder_button is not None:
+            folder_button.state(["disabled"])
         clipboard_notice.set("")
         show_detail(
             "不安装任何游戏也可以使用 MIRA。\n\n"
@@ -370,6 +393,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             enabled = bool(selected) and not busy_here and local_windows_test_launch.available(selected)
             actions[1].configure(text="启动已批准测试版" if enabled else "启动",
                                  command=launch_selected_test, state="normal" if enabled else "disabled")
+            folder_button.state(["!disabled"] if enabled and not globally_busy and not help_open else ["disabled"])
             rollback_shown = local_windows_test_launch.rollback_candidate(selected) if selected and not globally_busy else None
             rollback_button.configure(command=rollback_selected_test,
                                       state="normal" if rollback_shown is not None else "disabled")
