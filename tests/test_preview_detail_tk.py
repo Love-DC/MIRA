@@ -311,6 +311,78 @@ class PreviewDetailTkTests(unittest.TestCase):
         finally:
             self._close_window(root)
 
+    @unittest.skipUnless(os.name == "nt", "Windows fixture state controls")
+    def test_windows_fixture_distinguishes_empty_damaged_files_and_unknown_record(self):
+        from unittest.mock import Mock
+
+        rows = [{"app_id": f"catalog-{i}", "channel": "preview"} for i in range(8)]
+        rows.append({"app_id": "platform-check", "channel": "preview"})
+        names = ("install_a", "install_b", "download_a", "download_b")
+        with TemporaryDirectory() as work:
+            profile = Path(work) / "isolated-store"
+            profile.mkdir()
+            pointer = profile / "windows-active"
+            save = profile / "player-data.txt"
+            save.write_bytes(b"kept")
+            fake_download = Mock(side_effect=AssertionError("record validation must precede download"))
+            for state in ("empty", "damaged-file", "unknown-record"):
+                with self.subTest(state=state), patch("desktop.fixture_ui.default_store", return_value=profile):
+                    if state == "damaged-file":
+                        pointer.write_bytes(b"A-")
+                        (profile / "windows-A.bin").write_bytes(b"damaged-fixture-payload")
+                    elif state == "unknown-record":
+                        pointer.write_bytes(b"A?")
+                    root, listing, title, _ = make_window(
+                        rows, platform_check_dir=Path(work) / "configured-bundle", fixture_download=fake_download
+                    )
+                    try:
+                        listing.selection_clear(0, "end")
+                        listing.selection_set(8)
+                        listing.event_generate("<<ListboxSelect>>")
+                        root.update()
+                        self.assertEqual(title.get(), "Platform Check")
+                        panel = listing.master.grid_slaves(row=4, column=0)[0]
+                        status = root.getvar(panel.nametowidget("fixture_status").cget("textvariable"))
+                        enabled = {name: panel.nametowidget(name).instate(["!disabled"]) for name in names}
+                        print(f"MIRA_FIXTURE_RECORD state={state} allowed={enabled!r}")
+                        self.assertTrue(panel.nametowidget("launch_installed").instate(["disabled"]))
+                        if state == "empty":
+                            self.assertIn("当前：未安装", status)
+                            self.assertTrue(all(enabled.values()))
+                        elif state == "damaged-file":
+                            self.assertIn("当前：A（0.1.0）（缺失或校验失败）", status)
+                            self.assertIn("修复当前版本", status)
+                            self.assertTrue(all(enabled.values()))
+                        else:
+                            self.assertIn("无法读取测试应用安装状态", status)
+                            self.assertIn("已暂停测试版本操作", status)
+                            self.assertFalse(any(enabled.values()))
+                            for control in panel.children.values():
+                                if control.winfo_class() == "TButton":
+                                    self.assertTrue(control.instate(["disabled"]))
+                            with patch("tkinter.messagebox.askyesno", return_value=True) as confirm:
+                                panel.nametowidget("download_a").invoke()
+                                root.update()
+                                confirm.assert_not_called()
+                            self.assertEqual(pointer.read_bytes(), b"A?")
+                            self.assertEqual((profile / "windows-A.bin").read_bytes(), b"damaged-fixture-payload")
+                        listing.focus_force()
+                        root.update()
+                        listing.event_generate("<Control-f>")
+                        root.update()
+                        lookup = listing.master.nametowidget("inline_lookup")
+                        query = lookup.nametowidget("app_query")
+                        lookup.nametowidget("only_managed_entries").invoke()
+                        query.event_generate("<Return>")
+                        root.update()
+                        expected = "未找到可安装或启动的条目" if state == "unknown-record" else "1/1"
+                        self.assertEqual(lookup.nametowidget("lookup_result").cget("text"), expected)
+                        self.assertEqual(listing.curselection(), (8,))
+                        self.assertEqual(save.read_bytes(), b"kept")
+                        fake_download.assert_not_called()
+                    finally:
+                        self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 
