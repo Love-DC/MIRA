@@ -60,12 +60,17 @@ def player_changes(original, terrain, fog, relay):
                     in zip(("地图", "中继", "迷雾"), before, after) if left != right)
 
 
+def route_player_change(before, after):
+    if before == after:
+        return ""
+    titles = {"grid_astar": "原生 A*", "external": "GridSearch"}
+    return f"寻路 {titles.get(before, before)}→{titles.get(after, after)}"
+
+
 def mod_player_changes(draft, updated):
     """Reuse the game-facing effect labels; an Assembly MOD only controls two choices."""
-    changes = []
-    if draft["routes"] != updated["routes"]:
-        titles = {"grid_astar": "原生 A*", "external": "GridSearch"}
-        changes.append(f"寻路 {titles[draft['routes']]}→{titles[updated['routes']]}")
+    route_change = route_player_change(draft["routes"], updated["routes"])
+    changes = [route_change] if route_change else []
     fog_change = player_changes(draft, updated["terrain"], updated["fog"],
                                 updated.get("relay_site", "east_relay"))
     if fog_change:
@@ -854,10 +859,11 @@ class Composer(ttk.Frame):
                         else TERRAIN_PLAY_HINTS.get(self._terrain_id()))
             changes = ""
             site = self.relay_site.current()
-            if self.import_origin is not None and (not has_relay or site >= 0):
-                changes = player_changes(value, self._terrain_id(), None if self.fog.get() == NO_FOG else self.fog.get(),
-                                         compose.RELAY_SITES[site] if has_relay else None)
             route, fog = self.routes.get(), self.fog.get()
+            if self.import_origin is not None and (not has_relay or site >= 0):
+                effects = player_changes(value, self._terrain_id(), None if fog == NO_FOG else fog,
+                                         compose.RELAY_SITES[site] if has_relay else None)
+                changes = "；".join(part for part in (route_player_change(value["routes"], route), effects) if part)
             self.preview.set(
                 f"{role}：指挥 {value['orders']}、快照 {value['snapshot']}\n"
                 f"新组合：地图 {self.terrain.get()}、寻路 {route}、迷雾 {fog}"
