@@ -50,6 +50,9 @@ def run(argv):
             action = creator_action(root, FILES)
             if action is not None:
                 options["open_creator"] = action
+    if frozen_root is not None and sys.platform == "win32":
+        from desktop.windows_private_mod_library import open_private_parent
+        options["prepare_private_mod_parent"] = open_private_parent
     if frozen_root is not None and fixture is None:
         options["default_fixture_unavailable"] = True
     main(argv, default_catalog=root / "fixtures" / "preview", default_fixture_dir=fixture, **options)
