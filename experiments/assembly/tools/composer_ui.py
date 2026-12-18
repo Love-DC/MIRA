@@ -581,6 +581,10 @@ class Composer(ttk.Frame):
         self.status.trace_add("write", lambda *_args: canvas.yview_moveto(0))
 
     def _new(self):
+        if self.parent_value is not None and self._draft_state() != self._clean_draft:
+            if not messagebox.askokcancel("放弃未保存的改动？", "新建会替换当前草稿。确定放弃改动并新建吗？",
+                                          parent=self.winfo_toplevel(), default=messagebox.CANCEL):
+                return
         self._forget_mod_trial()
         self._forget_mod_export()
         self._clear_play_selection()
