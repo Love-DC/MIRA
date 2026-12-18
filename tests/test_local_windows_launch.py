@@ -363,6 +363,63 @@ class LocalWindowsLaunchTest(TestCase):
         finally:
             root.destroy()
 
+    def test_existing_window_button_copies_short_status_for_selected_app_only(self):
+        import tkinter as tk
+
+        gc.collect()
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        feed = Mock(side_effect=AssertionError("copy must not contact the release source"))
+        host = replace(config, sequence=1, install_sequence=2, open_updater=feed)
+        with (
+            patch("desktop.steam_shortcuts.is_windows", return_value=True),
+            patch.object(installer, "os", SimpleNamespace(name="nt")),
+            patch.object(installer.subprocess, "Popen") as launch,
+        ):
+            try:
+                root, listing, _, actions = make_window([self.row, self.other], local_windows_test_launch=host)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.update()
+                detail = listing.master.grid_slaves(row=1, column=1)[0]
+                identity = detail.grid_slaves(row=1, column=0)[0]
+                support = identity.nametowidget("copy_app_status")
+                self.assertTrue(support.winfo_viewable())
+                self.assertTrue(support.instate(["!disabled"]))
+                support.invoke()
+                report = root.clipboard_get()
+                self.assertEqual(report.splitlines(), [
+                    "应用：mira-test-game", "应用 ID：mira-test-game", "渠道：测试渠道",
+                    "当前版本：1.0（发行序号 1）", "状态：可更新到获批发行序号 2",
+                ])
+                for secret in (str(self.store.home), self.zip_sha, self.pin, "game.exe", "save-test-marker"):
+                    self.assertNotIn(secret, report)
+                listing.selection_clear(0, "end")
+                listing.selection_set(1)
+                support.invoke()
+                self.assertEqual(root.clipboard_get(), report)  # never copy stale status between rows
+                listing.event_generate("<<ListboxSelect>>")
+                root.update()
+                support.invoke()
+                expected = ["应用：Unbroken Frontier", "应用 ID：unbroken-frontier", "渠道：测试渠道",
+                            "状态：仅展示，未开放安装或启动"]
+                self.assertEqual(root.clipboard_get().splitlines(), expected)
+                help_button = listing.master.nametowidget("preview_help")
+                help_button.invoke()
+                self.assertTrue(support.instate(["disabled"]))
+                support.invoke()
+                self.assertEqual(root.clipboard_get().splitlines(), expected)
+                self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+                self.assertEqual(self.store.state()["current"], records[1])
+                self.assertEqual(self.save.read_text(), "preserve")
+                feed.assert_not_called()
+                launch.assert_not_called()
+            finally:
+                root.destroy()
+
     def test_existing_window_button_disambiguates_catalog_channels(self):
         import tkinter as tk
 
