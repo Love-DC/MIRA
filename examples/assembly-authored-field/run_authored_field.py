@@ -14,6 +14,8 @@ from tempfile import TemporaryDirectory
 EXAMPLE = Path(__file__).resolve().parent
 ASSEMBLY = EXAMPLE.parents[1] / "experiments" / "assembly"
 FIXTURE = EXAMPLE / "field.txt"
+ROUTES = ("grid_astar", "external")
+FOGS = ("simple_fog", "shadow_fog", "none")
 
 
 def check_board(payload):
@@ -37,7 +39,12 @@ def read_board(path):
     return check_board(data)
 
 
-def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None, emit_text=None):
+def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None, emit_text=None,
+        routes="grid_astar", fog="simple_fog"):
+    if routes not in ROUTES or fog not in FOGS:
+        raise ValueError("Choose a bundled routing and fog provider.")
+    if verify and (routes, fog) != ("grid_astar", "simple_fog"):
+        raise ValueError("The fixed fixture proof requires its default providers. Use --verify-share for variants.")
     if not godot.is_absolute() or godot.as_posix().startswith("//") or not godot.is_file():
         raise ValueError("Choose a trusted local Godot executable by absolute path.")
     if (verify and verify_share) or (not verify_share and (expected_sha256 is not None or emit_text is not None)):
@@ -76,7 +83,7 @@ def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None
         catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
         draft = work / "authored-selection.json"
         selected = json.loads((project / "composition.json").read_text(encoding="utf-8"))
-        selected.update(terrain="authored_field", routes="grid_astar")
+        selected.update(terrain="authored_field", routes=routes, fog=None if fog == "none" else fog)
         draft.write_text(json.dumps(selected), encoding="utf-8")
         args = [str(godot), "--path", str(project)]
         if verify or verify_share:
@@ -98,6 +105,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--godot", type=Path, required=True)
     parser.add_argument("map", type=Path)
+    parser.add_argument("--routes", choices=ROUTES, default="grid_astar", help="use a bundled route provider")
+    parser.add_argument("--fog", choices=FOGS, default="simple_fog", help="use a bundled fog provider or none")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="prove the included fixture without a window")
     mode.add_argument("--verify-share", action="store_true", help="verify an authored map before handing off its text")
@@ -106,7 +115,7 @@ def main():
     args = parser.parse_args()
     try:
         return run(args.godot, args.map, verify=args.verify, verify_share=args.verify_share,
-                   expected_sha256=args.expect_sha256, emit_text=args.emit_text)
+                   expected_sha256=args.expect_sha256, emit_text=args.emit_text, routes=args.routes, fog=args.fog)
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
         parser.exit(1, f"Authored Field did not open: {error}\n")
 

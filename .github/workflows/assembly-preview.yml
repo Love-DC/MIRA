@@ -278,6 +278,38 @@ jobs:
           }
           Write-Host 'MIRA_AUTHORED_TRANSFER normalized=1 renamed=1 rejected_wrong=1'
           exit 0  # The deliberately rejected digest set LASTEXITCODE to 1.
+      - name: Verify real route selection and fog contrast on one authored map
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scratch = Join-Path $env:RUNNER_TEMP "mira-authored-variants-$([guid]::NewGuid())"
+          New-Item -ItemType Directory $scratch | Out-Null
+          $field = Join-Path $scratch 'wall-in-front-of-a.txt'
+          $rows = @(Get-Content -LiteralPath 'examples/assembly-authored-field/field.txt')
+          $rows[4] = '....A#......#...................'
+          [IO.File]::WriteAllText($field, (($rows -join "`n") + "`n"))
+          $tool = 'examples/assembly-authored-field/run_authored_field.py'
+          function Assert-Variant([string]$routes, [string]$fog, [int]$occluded) {
+            $reported = @(python $tool --godot $env:GODOT $field --verify-share --routes $routes --fog $fog)
+            $code = $LASTEXITCODE
+            $reported | ForEach-Object { Write-Host $_ }
+            $hash = @($reported | Where-Object { $_ -match '^MIRA_AUTHORED_HANDOFF sha256=[0-9a-f]{64} spawns=1 topology=1 route=1 draft=1$' })
+            if ($code -ne 0 -or $hash.Count -ne 1 -or
+                $reported -notcontains "MIRA_AUTHORED_COMPONENTS routes=$routes fog=$fog occluded=$occluded moved=1") {
+              throw "The selected components did not produce the expected Player behavior."
+            }
+            return ($hash[0] -split ' ')[1]
+          }
+          $clearHash = Assert-Variant external none 0
+          $shadowHash = Assert-Variant grid_astar shadow_fog 1
+          if ($clearHash -ne $shadowHash) { throw 'Map hash must be independent of component choices.' }
+          & python $tool --godot $env:GODOT $field --routes unknown-provider
+          if ($LASTEXITCODE -ne 2) { throw 'An unknown route provider was accepted.' }
+          Write-Host 'MIRA_AUTHORED_VARIANTS same_map=1 different_fog=1 moved=1 unknown_refused=1'
+          exit 0
       - name: Verify JSON-only composition handoff to a separate workspace
         shell: pwsh
         env:
