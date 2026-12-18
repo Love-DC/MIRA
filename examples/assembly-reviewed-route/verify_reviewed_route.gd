@@ -13,18 +13,29 @@ func click(world: Node, tile: Vector2i, button: MouseButton, press: bool) -> voi
 
 func run() -> void:
 	if "--draft-preview" not in OS.get_cmdline_user_args():
+		print("MIRA_REVIEWED_ROUTE_PHASE arguments")
 		quit(2)
 		return
 	if change_scene_to_file("res://main.tscn") != OK:
+		print("MIRA_REVIEWED_ROUTE_PHASE scene_load")
 		quit(1)
 		return
-	await process_frame
+	await scene_changed
 	var world: Node = current_scene
-	if world == null or world.call("path_provider") != "reviewed_relaxation":
+	if world == null:
+		print("MIRA_REVIEWED_ROUTE_PHASE scene_ready")
+		quit(1)
+		return
+	if world.call("path_provider") != "reviewed_relaxation":
+		print("MIRA_REVIEWED_ROUTE_PHASE selection")
 		quit(1)
 		return
 	world.set_process(false)
 	var provider: Object = world.get("_routes")
+	if provider == null:
+		print("MIRA_REVIEWED_ROUTE_PHASE registration")
+		quit(1)
+		return
 	var start := Vector2i(0, 0)
 	var goal := Vector2i(2, 0)
 	var bounds := Vector2i(3, 2)
@@ -38,7 +49,12 @@ func run() -> void:
 	var same: Array = provider.call("find_route", start, start, bounds, blocked)
 	var sealed: Array = provider.call("find_route", start, goal, bounds, {Vector2i(1, 0): true, Vector2i(1, 1): true})
 	var invalid: bool = outside.is_empty() and impassable.is_empty() and same.is_empty() and sealed.is_empty()
-	var scout: Vector2i = world.call("unit_cells")[0]
+	var scouts: Array = world.call("unit_cells")
+	if scouts.is_empty():
+		print("MIRA_REVIEWED_ROUTE_PHASE scout_setup")
+		quit(1)
+		return
+	var scout: Vector2i = scouts[0]
 	var destination := Vector2i(22, 11)
 	click(world, scout, MOUSE_BUTTON_LEFT, true)
 	click(world, scout, MOUSE_BUTTON_LEFT, false)
