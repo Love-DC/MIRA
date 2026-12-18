@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import edit_authored_field as editor
 from run_authored_field import FIXTURE, read_board
+from authored_play_args import read_play_args
 
 
 class FieldEditorTest(unittest.TestCase):
@@ -30,6 +31,55 @@ class FieldEditorTest(unittest.TestCase):
         reachable, destination = editor.connected_field(rows)
         self.assertIn(destination, reachable)
         self.assertNotIn((0, 1), reachable)
+
+    def test_play_args_accept_only_three_fixed_fields_and_bundled_providers(self):
+        digest = "0" * 64
+        good = f"--expect-sha256 {digest} --routes external --fog none"
+        self.assertEqual(read_play_args(good), (digest, "external", "none"))
+        for supplied in (good + ' --path "C:/private/file"', "```" + good + "```",
+                         "python run.py " + good, good.replace("external", "anything.py"),
+                         good.replace("none", "https://example.test"), good.replace(digest, "A" * 64),
+                         "x" * 161):
+            with self.subTest(supplied=supplied), self.assertRaises(ValueError):
+                read_play_args(supplied)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_paste_sets_options_only_for_the_current_loaded_map(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        self.assertEqual(str(tool.paste_play_button.cget("state")), "disabled")
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        received = folder / "received.txt"
+        received.write_bytes(read_board(FIXTURE))
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(received)):
+            tool.open_board()
+        original = received.read_bytes()
+        digest = sha256(read_board(received)).hexdigest()
+        self.assertTrue(tool.paste_play_button.winfo_viewable())
+
+        def clipboard(digest, routes, fog):
+            root.clipboard_clear()
+            root.clipboard_append(f"--expect-sha256 {digest} --routes {routes} --fog {fog}")
+            tool.paste_play_button.invoke()
+
+        with patch.object(editor, "read_board", side_effect=AssertionError("paste should not open a file")), \
+             patch.object(editor.subprocess, "Popen") as launch:
+            clipboard("0" * 64, "external", "none")
+            self.assertIn("不匹配", tool.player_status.get())
+            self.assertEqual((tool.routes.get(), tool.fog.get()), ("grid_astar", "simple_fog"))
+            clipboard(digest, "arbitrary.gd", "none")
+            self.assertIn("不是受支持", tool.player_status.get())
+            self.assertEqual((tool.routes.get(), tool.fog.get()), ("grid_astar", "simple_fog"))
+            clipboard(digest, "external", "none")
+            self.assertIn("已采用匹配", tool.player_status.get())
+            self.assertEqual((tool.routes.get(), tool.fog.get()), ("external", "none"))
+            launch.assert_not_called()
+        self.assertEqual(received.read_bytes(), original)
+        self.assertEqual(tool.field.bytes(), original)
+        self.assertEqual(list(folder.iterdir()), [received])
+        print("MIRA_AUTHORED_PASTE_PLAY matched=1 mismatch_unchanged=1 unsafe_refused=1 no_play=1", flush=True)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_connectivity_overlay_updates_and_does_not_edit_the_board(self):

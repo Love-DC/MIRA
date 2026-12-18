@@ -55,7 +55,7 @@ bundled IDs, never file names or scripts. A proof can report the selected
 providers, a visible occlusion witness where the board allows one, and
 movement to an available tile on the checked route.
 
-After saving in the editor, click **复制试玩参数** to copy `--expect-sha256`, `--routes` and `--fog` for that map without local paths. Send the text map and the copied options. The recipient can append them to the normal `run_authored_field.py --godot <local-engine> <received-map>` invocation. Ordinary Play from the editor uses the same map check.
+After saving in the editor, click **复制试玩参数** to copy `--expect-sha256`, `--routes` and `--fog` for that map without local paths. Send the text map and the copied options. The recipient can append them to the normal `run_authored_field.py --godot <local-engine> <received-map>` invocation. Ordinary Play from the editor uses the same map check. A recipient can also open the received text map, copy just the shared three options to the clipboard, and click **粘贴试玩参数**. The editor adopts the two bundled choices only when the map already loaded matches the supplied digest; it does not open a file or launch Play.
 
 When sending a reproducible **gameplay configuration**, share the two option
 values as well as the text and hash. The map's SHA-256 identifies only map
