@@ -85,6 +85,14 @@ jobs:
           $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
           & $env:GODOT --headless --path $project --script res://scout_waypoint_test.gd
           if ($LASTEXITCODE -ne 0) { throw 'Queued movement did not preserve the first waypoint.' }
+      - name: Stop only the selected moving scout through the Player keyboard
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://scout_stop_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Stopping selected orders did not isolate real movement.' }
       - name: Verify read-only route previews against both bundled route providers
         shell: pwsh
         env:
