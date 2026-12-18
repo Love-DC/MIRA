@@ -32,3 +32,6 @@ Source: "..\..\dist\FrontierHub\*"; DestDir: "{app}"; Flags: ignoreversion recur
 [Icons]
 Name: "{group}\{#MiraPreviewName}"; Filename: "{app}\FrontierHub.exe"
 Name: "{userdesktop}\{#MiraPreviewName}"; Filename: "{app}\FrontierHub.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\FrontierHub.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,{#MiraPreviewName}}"; Flags: postinstall skipifsilent unchecked nowait runasoriginaluser
