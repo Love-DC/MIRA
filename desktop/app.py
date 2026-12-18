@@ -432,10 +432,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         def check_original():
             # The configured host still identifies the pre-update approval.
             # Read its files and publisher again; never execute the old app.
-            checked = host.verify_installation(row)
-            if checked != previous_current.version:
-                raise ValueError("原版本在等待时发生改变")
-            return checked
+            return host.verify_installation(row, expected_current=previous_current)
 
         do_test_operation(row, install, progress=progress, failed=failed,
                           failed_update_check=check_original if updating else None)
