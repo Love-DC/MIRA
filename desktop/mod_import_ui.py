@@ -55,7 +55,7 @@ def read_library(parent):
             except (OSError, ValueError, RecursionError):
                 damaged += 1
                 continue
-            records.append((item["id"], item["version"]))
+            records.append((item["id"], item["version"], actual))
     return sorted(records), damaged, limited
 
 
@@ -70,23 +70,56 @@ def show_library(root, parent):
         return
     window = tk.Toplevel(root)
     window.title("本地 MOD 库（导入预览）")
-    body = ttk.Frame(window, padding=12)
+    body = ttk.Frame(window, padding=12, name="library")
     body.pack(fill="both", expand=True)
     body.columnconfigure(0, weight=1)
     body.rowconfigure(1, weight=1)
     ttk.Label(body, text="只显示已验证的导入记录，不代表已启用。").grid(row=0, columnspan=2, sticky="w")
-    listing = tk.Listbox(body, width=48, height=8)
+    listing = tk.Listbox(body, width=52, height=8, name="records", exportselection=False)
     scrollbar = ttk.Scrollbar(body, command=listing.yview)
     listing.configure(yscrollcommand=scrollbar.set)
     listing.grid(row=1, column=0, sticky="nsew", pady=6)
     scrollbar.grid(row=1, column=1, sticky="ns", pady=6)
-    for mod_id, version in records:
-        listing.insert("end", f"{mod_id} · 版本 {version} · 已导入")
+    for mod_id, version, digest in records:
+        listing.insert("end", f"{digest[:12]} · {mod_id} · 版本 {version} · 已导入")
     summary = f"已验证 {len(records)} 项；无法验证 {damaged} 项（未列入）。"
     if limited:
         summary += " 目录较大，只检查了前 512 条。"
     ttk.Label(body, text=summary, wraplength=380).grid(row=2, columnspan=2, sticky="w")
-    ttk.Button(body, text="关闭", command=window.destroy).grid(row=3, sticky="e", pady=(6, 0))
+    digest_detail = ttk.Label(body, name="digest", wraplength=380)
+    digest_detail.grid(row=3, columnspan=2, sticky="w", pady=(6, 0))
+    status = ttk.Label(body, name="status", wraplength=380)
+    status.grid(row=4, columnspan=2, sticky="w")
+    actions = ttk.Frame(body, name="actions")
+    actions.grid(row=5, columnspan=2, sticky="ew", pady=(6, 0))
+
+    def selected_digest():
+        selected = listing.curselection()
+        return records[selected[0]][2] if selected else None
+
+    def refresh_selection(_event=None):
+        digest = selected_digest()
+        digest_detail.configure(text=f"清单 SHA-256：{digest}" if digest else "")
+        copy_button.configure(state="normal" if digest else "disabled")
+        status.configure(text="")
+
+    def copy_digest():
+        digest = selected_digest()
+        if not digest:
+            return
+        try:
+            window.clipboard_clear()
+            window.clipboard_append(digest)
+        except tk.TclError:
+            status.configure(text="未能复制 SHA-256。")
+            return
+        status.configure(text="已复制完整 SHA-256。")
+
+    copy_button = ttk.Button(actions, text="复制 SHA-256", name="copy_digest",
+                             command=copy_digest, state="disabled")
+    copy_button.pack(side="left")
+    ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
+    listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
 def choose_and_import(root, parent):
