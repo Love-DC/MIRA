@@ -398,6 +398,16 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             title.set("空应用库")
             show_detail(empty_detail)
 
+    if local_windows_test_launch is not None:
+        def close_window():
+            if pending_operation is not None:
+                from tkinter import messagebox
+                messagebox.showinfo("版本操作仍在进行", "请等当前版本操作完成后，再关闭 MIRA。", parent=root)
+                return
+            root.destroy()
+
+        root.protocol("WM_DELETE_WINDOW", close_window)
+
     # Measure the requested controls and five detail lines with the current
     # Tk font scaling before selecting any title from an external catalog.
     root.update_idletasks()
