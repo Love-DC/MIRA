@@ -33,6 +33,7 @@ var _draw_terrain: Dictionary = {}
 var _explored: Dictionary = {}
 var _visible: Dictionary = {}
 var _dragging := false
+var _drag_shift := false
 var _drag_start := Vector2.ZERO
 var _drag_end := Vector2.ZERO
 var _elapsed := 0.0
@@ -375,11 +376,13 @@ func _unhandled_input(event: InputEvent) -> void:
 					return
 				_drag_start = pos
 				_drag_end = pos
+				_drag_shift = event.shift_pressed
 				_dragging = true
 			elif _dragging:
 				_dragging = false
 				_drag_end = pos
-				_orders.call("select_pixels", Rect2(_drag_start, _drag_end - _drag_start).abs(), _cell(pos), Callable(self, "tile_center"))
+				_orders.call("select_pixels", Rect2(_drag_start, _drag_end - _drag_start).abs(), _cell(pos),
+					Callable(self, "tile_center"), _drag_shift)
 			queue_redraw()
 		elif event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 			var goal := _cell(pos)
@@ -545,8 +548,8 @@ func _draw() -> void:
 	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
 	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
 		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "",
-		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")), "",
-		"Selected: %d" % selected_count()]
+		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")),
+		"Shift: edit selection", "Selected: %d" % selected_count()]
 	for i in range(rows.size()):
 		draw_string(font, Vector2(x, 125 + 24 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))
 	draw_string(font, Vector2(24, 650), _status, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#fbd5a0"))

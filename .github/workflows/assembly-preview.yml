@@ -59,6 +59,14 @@ jobs:
           $godot = Join-Path $editor "Godot_v${tag}_win64_console.exe"
           if (-not (Test-Path $godot)) { throw "Console editor not found" }
           "godot=$godot" >> $env:GITHUB_OUTPUT
+      - name: Verify additive and toggle scout selection in the Player
+        shell: pwsh
+        env:
+          GODOT: ${{ steps.sdk.outputs.godot }}
+        run: |
+          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
+          & $env:GODOT --headless --path $project --script res://shift_scout_selection_test.gd
+          if ($LASTEXITCODE -ne 0) { throw 'Shift selection failed in the Assembly Player.' }
       - name: Verify interchangeable adapter behavior
         shell: pwsh
         env:
