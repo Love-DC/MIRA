@@ -954,6 +954,84 @@ class LocalWindowsLaunchTest(TestCase):
                     root.after_cancel(callback)
                 root.destroy()
 
+    def test_existing_window_button_failed_update_verifies_original_before_claiming_recovery(self):
+        import tkinter as tk
+
+        gc.collect()
+        config, records = self.approved_rollback_state()
+        self.set_active(records[1])
+        feed = Mock(side_effect=AssertionError("isolated failure fixture must not use a real feed"))
+        host = replace(config, sequence=1, install_sequence=2, open_updater=feed)
+        attempts = []
+        sidecar = self.tree / "data" / "rules"
+
+        async def fail_candidate(current, row, offer):
+            attempts.append(offer.sequence)
+            if len(attempts) == 2:
+                # Independent damage occurs while the new candidate is failing.
+                sidecar.write_bytes(b"corruption during failed update")
+            raise ValueError("the approved candidate was rejected")
+
+        with (
+            patch.object(installer, "os", SimpleNamespace(name="nt")),
+            patch.object(installer, "verify_installer", side_effect=self.signed_fixture) as publisher_check,
+            patch.object(installer.subprocess, "Popen") as launch,
+            patch.object(LocalWindowsTestLaunch, "install", new=fail_candidate),
+        ):
+            try:
+                root, listing, _, actions = make_window([self.row], local_windows_test_launch=host)
+            except tk.TclError:
+                if os.environ.get("MIRA_TEST_TK") == "1":
+                    raise
+                self.skipTest("requires a desktop Tk display")
+            try:
+                root.update()
+                body = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                update = actions[0]
+
+                def click_and_wait(text):
+                    self.assertTrue(update.instate(["!disabled"]))
+                    x, y = update.winfo_width() // 2, update.winfo_height() // 2
+                    update.event_generate("<Enter>", x=x, y=y)
+                    update.event_generate("<ButtonPress-1>", x=x, y=y)
+                    root.update()
+                    update.event_generate("<ButtonRelease-1>", x=x, y=y)
+                    root.update()
+                    deadline = monotonic() + 3
+                    while monotonic() < deadline:
+                        root.update()
+                        label = body.get("1.0", "end")
+                        if text in label and update.instate(["!disabled"]):
+                            return label
+                        sleep(0.01)
+                    self.fail(text)
+
+                healthy = click_and_wait("原版本 1.0 已重新通过校验，可继续手动启动。")
+                self.assertIn("未确认更新到发行序号 2", healthy)
+                self.assertEqual(attempts, [2])
+                self.assertEqual(self.store.state()["current"], records[1])
+                publisher_check.assert_called_once_with(
+                    self.tree / "game.exe", expected_sha256=digest(self.contents["game.exe"]),
+                    publisher_sha256=self.pin,
+                )
+
+                damaged = click_and_wait("未确认原版本仍可用")
+                self.assertIn("未确认更新到发行序号 2", damaged)
+                self.assertNotIn("可继续手动启动", damaged)
+                self.assertNotIn(str(self.tree), damaged)
+                self.assertNotIn(self.pin, damaged)
+                self.assertEqual(self.store.state()["current"], records[1])
+                self.assertEqual(sidecar.read_bytes(), b"corruption during failed update")
+                self.assertEqual(publisher_check.call_count, 1)
+                self.assertEqual(attempts, [2, 2])
+                self.assertEqual(self.save.read_text(), "preserve")
+                feed.assert_not_called()
+                launch.assert_not_called()
+            finally:
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
     def test_existing_window_button_retains_failed_update_until_explicit_retry(self):
         import tkinter as tk
         gc.collect()
@@ -987,6 +1065,7 @@ class LocalWindowsLaunchTest(TestCase):
             return replace(current, sequence=2)
 
         with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+              patch.object(installer, "verify_installer", side_effect=self.signed_fixture),
               patch.object(LocalWindowsTestLaunch, "install_candidate", new=candidate),
               patch.object(LocalWindowsTestLaunch, "install", new=simulated_install),
               patch.object(installer.subprocess, "Popen") as launch):
