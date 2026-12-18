@@ -214,6 +214,39 @@ class PreviewDetailTkTests(unittest.TestCase):
             finally:
                 self._close_window(root)
 
+    def test_windows_preview_help_shows_only_short_build_or_unlabelled(self):
+        revision = "0123456789abcdef" * 2 + "01234567"
+        samples = (
+            (revision, "0123456789ab"),
+            (None, "未标注"),
+            ("C:\\Users\\developer\\private-source", "未标注"),
+        )
+        with patch("desktop.steam_shortcuts.is_windows", return_value=True):
+            for value, expected in samples:
+                with self.subTest(expected=expected):
+                    root, listing, _, actions = make_window([], build_revision=value)
+                    try:
+                        root.update()
+                        self.assertEqual(root.title(), "MIRA · 应用库")
+                        shell = listing.master
+                        detail = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                        listing.focus_force()
+                        root.update()
+                        listing.event_generate("<F1>")
+                        root.update()
+                        self.assertEqual(root.title(), f"MIRA · 预览说明 · 构建 {expected}")
+                        text = detail.get("1.0", "end")
+                        self.assertIn(f"构建基准：{expected}", text)
+                        self.assertIn("不代表是否为最新版本", text)
+                        self.assertNotIn(revision, text)
+                        self.assertNotIn("private-source", text)
+                        self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+                        detail.event_generate("<Escape>")
+                        root.update()
+                        self.assertEqual(root.title(), "MIRA · 应用库")
+                    finally:
+                        self._close_window(root)
+
     def test_missing_bundle_and_empty_library_offer_keyboard_help(self):
         root, listing, _, actions = make_window([])
         self.addCleanup(self._close_window, root)
