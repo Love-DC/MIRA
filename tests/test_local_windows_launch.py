@@ -591,7 +591,8 @@ class LocalWindowsLaunchTest(TestCase):
             {"app_id": "platform-check", "channel": "preview"},
         ]
         for with_actions in (True, False):
-            with self.subTest(configured_lifecycle=with_actions), (
+            with (
+                self.subTest(configured_lifecycle=with_actions),
                 patch.object(installer.subprocess, "Popen") as launch,
                 patch.object(LocalWindowsTestLaunch, "install") as install,
                 patch("desktop.fixture_ui.default_store", return_value=self.store.home / "isolated-fixture"),
