@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 import authored_board
+from authored_play_args import read_play_args, write_play_args
 from run_authored_field import FIXTURE, check_board, read_board, run
 
 
@@ -111,3 +112,30 @@ print("MIRA_AUTHORED_PATH_IMPORT old_static_missing=1 fixed_local=1 clean_sys_pa
             launch.assert_not_called()
         self.assertEqual(self.source.read_bytes(), self.received)
         self.assertFalse((self.temp / "should-not-exist.txt").exists())
+
+
+class AuthoredPlayArgsRoundtripTest(unittest.TestCase):
+    def test_native_receiver_format_roundtrips_all_bundled_choices(self):
+        digest = sha256(read_board(FIXTURE)).hexdigest()
+        for routes in authored_board.ROUTES:
+            for fog in authored_board.FOGS:
+                with self.subTest(routes=routes, fog=fog):
+                    text = write_play_args(digest, routes, fog)
+                    self.assertEqual(text, f"--expect-sha256 {digest} --routes {routes} --fog {fog}")
+                    self.assertEqual(read_play_args(text), (digest, routes, fog))
+
+    def test_formatter_refuses_unsafe_values_and_receiver_rejects_a_different_map(self):
+        original = read_board(FIXTURE)
+        digest = sha256(original).hexdigest()
+        for args in ((None, "external", "none"), ("x" * 64, "grid_astar", "simple_fog"),
+                     (digest, "C:/private/provider.gd", "none"), (digest, "external", "none C:/map")):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                write_play_args(*args)
+
+        other_map = check_board(original.replace(b".", b"#", 1))
+        self.assertNotEqual(other_map, original)
+        self.assertNotEqual(sha256(other_map).hexdigest(), digest)
+        received = read_play_args(write_play_args(digest, "external", "none"))
+        self.assertEqual((received[0] == sha256(original).hexdigest(),
+                          received[0] == sha256(other_map).hexdigest()), (True, False))
+        print("MIRA_AUTHORED_SHARE_ARGS ordinary_receiver=1 unsafe_refused=1 wrong_map_digest=1", flush=True)
