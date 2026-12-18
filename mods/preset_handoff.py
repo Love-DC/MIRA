@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
 from mods import profile
-from mods.import_package import MAX_ZIP, import_package, verify_package
+from mods.import_package import MAX_ZIP, _verified_archive, import_package, verify_package
 from mods.library_profiles import _validated_pins, plan_library_selection, private_library, review_library_preset
 
 
@@ -106,12 +106,14 @@ def inspect_received_handoff(folder, library):
         matches = {name: [] for name in pins}
         issues = []
         staged = scratch / "verify.zip"
+        received = scratch / "verified-data"
+        received.mkdir(mode=0o700)
         for item in sorted(items, key=lambda path: (path.name.casefold(), path.name)):
             if item.suffix.lower() != ".zip":
                 continue
             try:
                 staged.write_bytes(_small_file(item, MAX_ZIP))
-                manifest = verify_package(staged)
+                _, payload, manifest = _verified_archive(staged, scratch, require_content=None)
             except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError):
                 issues.append(("无法验证", item.name))
                 continue
@@ -122,11 +124,28 @@ def inspect_received_handoff(folder, library):
             elif pin["version"] != manifest["version"] or pin["sha256"] != manifest["sha256"]:
                 issues.append(("版本或 SHA-256 不匹配", item.name))
             else:
+                if not matches[name]:
+                    (received / (pin["sha256"] + ".json")).write_bytes(payload)
                 matches[name].append(item.name)
         try:
             local = review_library_preset(library, preset)
         except (OSError, ValueError, RecursionError):
             local = None
+        # Existing exact local records already received the same plan check.
+        # Otherwise determine whether the verified incoming dataset is usable
+        # before exposing the import confirmation; never publish these scratch records.
+        if (not issues and all(len(files) == 1 for files in matches.values())
+                and (local is None or local["missing"])):
+            try:
+                plan_library_selection(received, selection)
+            except profile.DependencyNotSelected as error:
+                issues.append(("交接预设缺少依赖", f"{error.dependency_id} 版本 {error.version} 未选入"))
+            except profile.DependencyVersionMismatch as error:
+                issues.append(("交接预设依赖版本不符",
+                               f"{error.module_id} 需要 {error.dependency_id} 版本 {error.required_version}，"
+                               f"预设选择版本 {error.selected_version}"))
+            except (OSError, ValueError, RecursionError):
+                issues.append(("交接预设依赖未通过校验", "请作者核对依赖与冲突后重新导出"))
         return {"pins": pins, "matches": matches, "issues": issues, "local": local}
 
 
