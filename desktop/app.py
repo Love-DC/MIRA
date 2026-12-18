@@ -808,8 +808,35 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         listing.focus_set()
         return "break"
 
+    def keyboard_navigate_library(event):
+        # Keep modified shortcuts with Tk; plain keys only operate in the list.
+        if event.state & 0x000D:  # Shift, Control, or Alt/Mod1
+            return None
+        count = listing.size()
+        if not count:
+            return "break"
+        if event.keysym == "Home":
+            target = 0
+        elif event.keysym == "End":
+            target = count - 1
+        else:
+            current = listing.curselection()
+            at = current[0] if current else listing.index("active")
+            page = listing.nearest(listing.winfo_height() - 1) - listing.nearest(0) + 1
+            target = at + (page if event.keysym == "Next" else -page)
+        target = min(count - 1, max(0, target))
+        listing.selection_clear(0, "end")
+        listing.selection_anchor(target)
+        listing.selection_set(target)
+        listing.activate(target)
+        listing.see(target)
+        refresh()
+        return "break"
+
     listing.bind("<<ListboxSelect>>", refresh)
     if windows_library:
+        for key in ("Home", "End", "Prior", "Next"):
+            listing.bind(f"<{key}>", keyboard_navigate_library)
         listing.bind("<Return>", keyboard_show_selected_detail)
         listing.bind("<KP_Enter>", keyboard_show_selected_detail)
         body.bind("<Escape>", keyboard_return_to_library)
