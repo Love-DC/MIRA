@@ -394,6 +394,75 @@ class PreviewDetailTkTests(unittest.TestCase):
                     finally:
                         self._close_window(root)
 
+    @unittest.skipUnless(os.name == "nt", "Windows standard fixture recovery")
+    def test_windows_missing_builtin_target_uses_safe_recovery_without_local_path(self):
+        from hashlib import sha256
+        from time import monotonic, sleep
+
+        from platform_core.fixture_install import FixtureStore
+
+        pins = {slot: sha256(slot.encode()).hexdigest() for slot in ("A", "B")}
+        rows = [{"app_id": "unbroken-frontier", "channel": "preview"},
+                {"app_id": "platform-check", "channel": "preview"}]
+        with TemporaryDirectory() as home, patch("platform_core.fixture_install.PINS", {"Windows": pins}):
+            profile = Path(home) / "isolated-user-profile"
+            bundle = Path(home) / "isolated-launcher-bundle"
+            windows_store = FixtureStore(profile)
+            for slot in ("A", "B"):
+                payload = bundle / slot / "platform-check.exe"
+                payload.parent.mkdir(parents=True)
+                payload.write_bytes(slot.encode())
+            windows_store.install("A", bundle / "A" / "platform-check.exe")
+            save = profile / "player-data"
+            save.write_bytes(b"known-data")
+            with (
+                patch("desktop.fixture_ui.default_store", return_value=profile),
+                patch("platform_core.fixture_install.launch") as launch,
+            ):
+                root, listing, _, _ = make_window(rows, platform_check_dir=bundle, prefer_bundled_preview_fixture=True)
+                try:
+                    root.geometry("545x400")
+                    root.update()
+                    panel = listing.master.grid_slaves(row=4, column=0)[0]
+                    status = panel.nametowidget("fixture_status")
+                    install_b = panel.nametowidget("install_b")
+                    payload_b = bundle / "B" / "platform-check.exe"
+
+                    def wait_for(message):
+                        deadline = monotonic() + 5
+                        while monotonic() < deadline:
+                            root.update()
+                            text = root.getvar(status.cget("textvariable"))
+                            if message in text:
+                                return text
+                            sleep(0.02)
+                        self.fail(f"{message!r} not reached: {text!r}")
+
+                    self.assertTrue(install_b.winfo_viewable())
+                    self.assertTrue(install_b.instate(["!disabled"]))
+                    payload_b.unlink()  # The bundled target disappeared after MIRA opened.
+                    install_b.invoke()
+                    warning = wait_for("找不到内置测试版本 B")
+                    self.assertIn("从原来的可信渠道重新安装完整 MIRA 预览", warning)
+                    self.assertIn("当前：A（0.1.0）", warning)
+                    self.assertNotIn(str(bundle), warning)
+                    self.assertNotIn(str(profile), warning)
+                    self.assertEqual(windows_store.state(), ("A", None))
+                    self.assertTrue(panel.nametowidget("launch_installed").instate(["!disabled"]))
+                    self.assertEqual(save.read_bytes(), b"known-data")
+
+                    # Restoring the same trusted bytes does not activate anything on its own.
+                    payload_b.write_bytes(b"B")
+                    self.assertEqual(windows_store.state(), ("A", None))
+                    install_b.invoke()
+                    wait_for("已安装测试版本 B。")
+                    self.assertEqual(windows_store.state(), ("B", "A"))
+                    self.assertEqual(save.read_bytes(), b"known-data")
+                    launch.assert_not_called()
+                    print("MIRA_MISSING_FIXTURE previous_A_preserved=true private_path_absent=true explicit_B_retry=true")
+                finally:
+                    self._close_window(root)
+
     def test_missing_bundle_cleanup_cancels_child_owned_timers_once(self):
         import tkinter as tk
 
