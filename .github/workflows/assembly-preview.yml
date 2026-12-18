@@ -269,6 +269,7 @@ jobs:
             throw 'Wrong map hash did not refuse the handoff before export.'
           }
           Write-Host 'MIRA_AUTHORED_TRANSFER normalized=1 renamed=1 rejected_wrong=1'
+          exit 0  # The deliberately rejected digest set LASTEXITCODE to 1.
       - name: Verify JSON-only composition handoff to a separate workspace
         shell: pwsh
         env:
