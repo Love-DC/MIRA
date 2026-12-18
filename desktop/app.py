@@ -330,12 +330,24 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         from asyncio import run
         host, shown = local_windows_test_launch, rollback_shown
         row = {k: rows[picked[0]][k] for k in ("app_id", "channel")}
+        current, target = shown
+        from tkinter import messagebox
+        channel = "测试渠道" if row["channel"] == "preview" else "稳定渠道"
+        if not messagebox.askyesno(
+            "确认回退版本",
+            f"{details(row)[0]}（{channel}）\n"
+            f"当前版本：{current.version}（发行序号 {current.sequence}）\n"
+            f"回退目标：{target.version}（发行序号 {target.sequence}）\n\n"
+            "通过验证后才会切换版本，不会自动启动应用。",
+            parent=root, default="no",
+        ):
+            return
 
         def rollback():
-            return run(host.rollback(row, shown)), "已回退到获批版本，未启动。"
+            return run(host.rollback(row, shown)), f"已回退到获批版本，未启动。当前版本：{target.version}。"
 
         do_test_operation(row, rollback,
-                          progress="正在验证并回退到上个获批版本。",
+                          progress=f"正在验证并回退到获批版本 {target.version}。",
                           failed="此次回退未确认完成：版本可能已变更、正在使用或未通过校验。未自动启动。")
 
     def refresh(_=None, *, preserve_help=False):
