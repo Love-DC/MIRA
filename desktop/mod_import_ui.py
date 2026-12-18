@@ -5,7 +5,7 @@ import stat
 from zipfile import BadZipFile
 
 from mods import profile
-from mods.import_package import import_package
+from mods.import_package import import_package_with_receipt
 from mods.library_profiles import plan_library_selection, review_library_preset
 from mods.preset_handoff import export_original_packages, import_received_handoff, inspect_received_handoff
 from tools.mod_creator import canonical, validate
@@ -400,12 +400,14 @@ def choose_and_import(root, parent):
         library = _private_parent(parent) / LIBRARY_NAME
         library.mkdir(mode=0o700, exist_ok=True)
         _private_parent(library)
-        result = import_package(Path(selected), library)
+        result, added = import_package_with_receipt(Path(selected), library)
     except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError) as error:
         messagebox.showerror("未能导入 MOD", str(error), parent=root)
         return
-    messagebox.showinfo("MOD 已导入预览库",
-                        f"{result['id']} · 版本 {result['version']}\n未启用，未写入游戏。", parent=root)
+    title = "MOD 已导入预览库" if added else "此 MOD 已在预览库"
+    detail = "新增一条已验证记录。" if added else "相同指纹的记录已存在，未重复导入。"
+    messagebox.showinfo(title,
+                        f"{result['id']} · 版本 {result['version']}\n{detail}\n未启用，未写入游戏。", parent=root)
 
 
 def add_mod_import_button(parent_widget, root, private_parent):
