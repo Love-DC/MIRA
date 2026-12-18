@@ -19,6 +19,46 @@ class FieldEditorTest(unittest.TestCase):
             field.paint(7, 10, "A")
         self.assertEqual(field.bytes().decode("ascii").splitlines(), rows)
 
+    def test_four_way_connectivity_rejects_diagonal_and_recognizes_new_opening(self):
+        rows = [list("A#."), list("#B."), list("...")]
+        reachable, destination = editor.connected_field(rows)
+        self.assertEqual(reachable, {(0, 0)})
+        self.assertEqual(destination, (1, 1))
+        rows[0][1] = "."
+        reachable, destination = editor.connected_field(rows)
+        self.assertIn(destination, reachable)
+        self.assertNotIn((0, 1), reachable)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_connectivity_overlay_updates_and_does_not_edit_the_board(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        rows = [list("." * 15 + "#" + "." * 16) for _ in range(24)]
+        rows[4][4], rows[4][24] = "A", "B"
+        raw = ("\n".join("".join(row) for row in rows) + "\n").encode("ascii")
+        tool.field = editor.FieldGrid(raw)
+        tool._draw()
+        self.assertTrue(tool.connectivity_button.winfo_viewable())
+        tool.connectivity_button.invoke()
+        self.assertIn("不连通", tool.connectivity_status.get())
+        _, target, _ = tool._tiles[24, 4]
+        self.assertEqual(tool.canvas.itemcget(target, "outline"), editor.ISOLATED_SPAWN_BORDER)
+        self.assertEqual(tool.field.bytes(), raw)
+        tool.tool.set(".")
+        tool.canvas.event_generate("<ButtonPress-1>", x=15 * editor.CELL + 4, y=4 * editor.CELL + 4)
+        root.update()
+        self.assertIn("与 B 连通", tool.connectivity_status.get())
+        self.assertEqual(tool.canvas.itemcget(target, "outline"), editor.REACHABLE_BORDER)
+        repaired = tool.field.bytes()
+        tool.connectivity_button.invoke()
+        self.assertEqual(tool.connectivity_status.get(), "")
+        self.assertEqual(tool.canvas.itemcget(target, "outline"), editor.CELL_BORDER)
+        self.assertEqual(tool.field.bytes(), repaired)
+        self.assertIsNone(tool.saved)
+        print("MIRA_AUTHORED_CONNECTIVITY sealed=1 opened=1 overlay_only=1", flush=True)
+
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_paint_and_save_real_map_before_explicit_play(self):
         root = tk.Tk()
