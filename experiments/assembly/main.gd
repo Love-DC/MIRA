@@ -205,18 +205,35 @@ func _show_startup_failure() -> void:
 	panel.add_child(margin)
 	margin.add_child(rows)
 	add_child(panel)
-	_add_failure_line(rows, "Title", "This work did not open", 24)
+	var title := "This work did not open"
+	var recovery := "Close this window (Esc), then reopen the work in Creator. Try the bundled sample if you need a known working example."
+	var safety := "No fallback map was opened and no progress was loaded or changed."
+	var display_font: Font
+	if CANAL_RELAY.wants_simplified_chinese(TranslationServer.get_locale()):
+		var chinese: Array[String] = [
+			"未能打开这个作品",
+			"按 Esc 或关闭窗口，回到创作器重新打开作品。想先确认播放器正常，可试自带示例。",
+			"未打开替代地图，也未读取或更改进度。",
+		]
+		display_font = SCOUT_NAMES.font_for(chinese)
+		if display_font != null:
+			title = chinese[0]
+			recovery = chinese[1]
+			safety = chinese[2]
+	_add_failure_line(rows, "Title", title, 24, display_font)
+	# Keep the exact validator diagnostic, not a guessed localized explanation.
 	_add_failure_line(rows, "Reason", _failure, 18)
-	_add_failure_line(rows, "Recovery",
-		"Close this window (Esc), then reopen the work in Creator. Try the bundled sample if you need a known working example.", 18)
-	_add_failure_line(rows, "Safety", "No fallback map was opened and no progress was loaded or changed.", 16)
+	_add_failure_line(rows, "Recovery", recovery, 18, display_font)
+	_add_failure_line(rows, "Safety", safety, 16, display_font)
 
-func _add_failure_line(rows: VBoxContainer, label_name: String, text: String, font_size: int) -> void:
+func _add_failure_line(rows: VBoxContainer, label_name: String, text: String, font_size: int, font: Font = null) -> void:
 	var label := Label.new()
 	label.name = label_name
 	label.text = text
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	label.add_theme_font_size_override("font_size", font_size)
+	if font != null:
+		label.add_theme_font_override("font", font)
 	rows.add_child(label)
 
 func _load_scout_names() -> void:
