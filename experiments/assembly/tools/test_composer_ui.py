@@ -25,6 +25,35 @@ class ComposerTest(unittest.TestCase):
         self.engine.touch()
         self.engine.chmod(0o700)
 
+    def test_receiving_help_is_visible_and_does_not_touch_work_or_launch_player(self):
+        bundle, _ = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        root.update()
+        link = ui.nametowidget("receiving_help_link")
+        self.assertTrue(link.winfo_ismapped())
+        self.assertIn("F1", link.cget("text"))
+        self.assertTrue(root.bind("<F1>"))
+        before = (ui._draft_state(), ui.saved_preview, ui.status.get())
+        with patch("composer_ui.subprocess.Popen") as launch:
+            link.event_generate("<Button-1>", x=4, y=4)
+            root.update()
+            window = root.nametowidget("receiving_help")
+            self.assertTrue(window.winfo_viewable())
+            frame = next(iter(window.children.values()))
+            self.assertIn("不用解压", frame.nametowidget("work").cget("text"))
+            self.assertIn("试玩已保存组合", frame.nametowidget("work").cget("text"))
+            self.assertIn("不是完整作品", frame.nametowidget("mod").cget("text"))
+            self.assertIn("不读写进度", frame.nametowidget("play").cget("text"))
+            self.assertIn("不覆盖朋友的包", frame.nametowidget("remix").cget("text"))
+            link.event_generate("<Button-1>", x=4, y=4)
+            root.update()
+            self.assertIs(root.nametowidget("receiving_help"), window)
+            frame.nametowidget("close").invoke()
+            root.update()
+            self.assertNotIn("receiving_help", root.children)
+            launch.assert_not_called()
+        self.assertEqual((ui._draft_state(), ui.saved_preview, ui.status.get()), before)
+
     def test_paired_creator_exports_only_unsaved_supported_changes(self):
         from assembly_mod_profile import import_assembly_mod
         from zipfile import ZipFile

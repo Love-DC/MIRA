@@ -15,9 +15,10 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from zipfile import BadZipFile
 
 if __package__:
-    from . import compose_demo as compose, scout_names, share_assembly
+    from . import compose_demo as compose, creator_receiving_help, scout_names, share_assembly
 else:
     import compose_demo as compose
+    import creator_receiving_help
     import scout_names
     import share_assembly
 
@@ -438,8 +439,14 @@ class Composer(ttk.Frame):
         self.preview = tk.StringVar()
         self.status = tk.StringVar()
 
-        ttk.Label(self, text="打开或创建组合", font="TkHeadingFont").grid(
-            row=0, columnspan=2, sticky="w")
+        ttk.Label(self, text="打开或创建组合", font="TkHeadingFont").grid(row=0, sticky="w")
+        help_link = ttk.Label(self, name="receiving_help_link", text="接收作品帮助（F1）", foreground="#275c96", cursor="hand2")
+        help_link.grid(row=0, column=1, sticky="e")
+        def show_receiving_help(_event=None):
+            creator_receiving_help.open_receiving_help(master, preview_configured=self.preview_configured)
+            return "break"
+        help_link.bind("<Button-1>", show_receiving_help)
+        master.bind("<F1>", show_receiving_help, add="+")
         instructions = "从零新建，或打开自己保存、别人分享的作品。"
         ttk.Label(self, text=instructions).grid(
             row=1, columnspan=2, sticky="w", pady=(4, 12))
