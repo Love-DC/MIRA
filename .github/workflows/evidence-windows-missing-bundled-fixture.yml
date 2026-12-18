@@ -1,0 +1,25 @@
+name: Exact Windows recovery from a missing bundled test file
+on:
+  push:
+    branches: ['evidence/windows-missing-bundled-fixture-84f7360']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 84f7360d9fa98bb4b27975eb39ef94109535f9ea
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Remove a single isolated bundle file after native startup
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne '84f7360d9fa98bb4b27975eb39ef94109535f9ea') { throw 'checkout mismatch' }
+          git rev-parse HEAD
+          $env:MIRA_TEST_TK = '1'
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k windows_missing_builtin_target_uses_safe_recovery -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
