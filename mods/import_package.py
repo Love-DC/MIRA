@@ -58,8 +58,8 @@ def verify_package(package: Path, *, require_content=None):
         return verified
 
 
-def import_package(package: Path, library: Path, *, require_content=None):
-    """Return the verified descriptor. Optional game validation runs before publication."""
+def import_package_with_receipt(package: Path, library: Path, *, require_content=None):
+    """Return (verified descriptor, newly published) after exact content validation."""
     package, library = Path(package), Path(library)
     profile.need(stat.S_ISDIR(library.lstat().st_mode), "本地库必须是真实目录")
     if os.name == "posix":
@@ -73,6 +73,13 @@ def import_package(package: Path, library: Path, *, require_content=None):
         except FileExistsError:
             existing, digest = profile.read(destination)
             profile.need(digest == verified["sha256"] and canonical(existing) == payload, "本地库摘要不匹配")
+            return verified, False
+    return verified, True
+
+
+def import_package(package: Path, library: Path, *, require_content=None):
+    """Return the verified descriptor. Optional game validation runs before publication."""
+    verified, _ = import_package_with_receipt(package, library, require_content=require_content)
     return verified
 
 
