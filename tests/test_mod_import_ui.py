@@ -639,6 +639,75 @@ class ModImportUITests(unittest.TestCase):
         self.assertIn("本地库缺少", preview.nametowidget("preset_preview.heading").cget("text"))
         self.assertIn(pins["studio.loom"]["sha256"], preview.nametowidget("preset_preview.result").get("1.0", "end"))
 
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_pasted_exact_reference_selects_only_matching_existing_variant(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        digests = {}
+        for name, factor in (("studio.shared", 1), ("studio.shared", 2), ("studio.other", 1)):
+            source = parent / "fixture.json"
+            source.write_text(json.dumps({
+                "schema": 1, "id": name, "version": 1, "default_enabled": False,
+                "provider": "content", "work_time_factor": factor,
+            }), encoding="utf-8")
+            payload, descriptor = validate(source)
+            package = parent / "fixture.zip"
+            package.write_bytes(archive(payload, descriptor))
+            import_package(package, library)
+            digests[name, factor] = descriptor["sha256"]
+        before = {p.name: p.read_bytes() for p in library.iterdir()}
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        listing = view.nametowidget("library.records")
+        target = digests["studio.shared", 2]
+        other = digests["studio.other", 1]
+        indices = {row.split()[0]: i for i, row in enumerate(listing.get(0, "end"))}
+        listing.selection_set(indices[other[:12]])
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        root.clipboard_clear()
+        root.clipboard_append("不要自动读取剪贴板")
+        errors = []
+
+        def review(attempt=0):
+            dialog = next((w for w in view.winfo_children() if isinstance(w, tk.Toplevel)), None)
+            if not (dialog and dialog.winfo_viewable()) and attempt < 30:
+                root.after(50, lambda: review(attempt + 1))
+                return
+            if dialog is None:
+                errors.append(AssertionError("Exact reference dialog did not open"))
+                root.destroy()
+                return
+            try:
+                self.assertEqual(dialog.title(), "按版本标识定位本地 MOD")
+                self.assertEqual(dialog.entry.get("1.0", "end-1c"), "")
+                dialog.entry.insert("1.0", f"id=studio.shared\nversion=1\nsha256={'0' * 64}")
+                self.assertFalse(dialog.validate())
+                self.assertIn("指纹不同", dialog.error.cget("text"))
+                self.assertEqual(listing.curselection(), (indices[other[:12]],))
+                dialog.entry.delete("1.0", "end")
+                dialog.entry.insert("1.0", f"id=studio.shared\nversion=1\nsha256={target}")
+                dialog.ok()
+            except Exception as error:
+                errors.append(error)
+                dialog.cancel()
+
+        root.after(150, review)
+        view.nametowidget("library.locate_exact_record").invoke()
+        if errors:
+            raise errors[0]
+        self.assertEqual({listing.get(i).split()[0] for i in listing.curselection()}, {target[:12], other[:12]})
+        self.assertEqual(root.clipboard_get(), "不要自动读取剪贴板")
+        self.assertIn("没有导入、启用或导出", view.nametowidget("library.status").cget("text"))
+        self.assertEqual(set(parent.iterdir()), {source, package, library})
+        self.assertEqual({p.name: p.read_bytes() for p in library.iterdir()}, before)
+
     def _received_pair(self):
         parent = Path(self.enterContext(TemporaryDirectory()))
         library = parent / LIBRARY_NAME
