@@ -1,0 +1,27 @@
+name: Windows approved destination free space evidence
+on:
+  push:
+    branches: [evidence/windows-approved-install-free-space-a5e2dc7]
+permissions:
+  contents: read
+jobs:
+  windows-approved-install-space:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a5e2dc72c0e30d07755639d5f7aba15b0ef3c1e6
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - run: python -m pip install -r requirements-release.txt
+      - name: Exercise actual Windows destination free space and recovery from failed query
+        env:
+          MIRA_TEST_TK: '1'
+        shell: pwsh
+        run: |
+          $checked = git rev-parse HEAD
+          if ($checked -cne 'a5e2dc72c0e30d07755639d5f7aba15b0ef3c1e6') { throw 'Unexpected checkout' }
+          python -m unittest discover -s tests -p test_local_windows_launch.py -k checks_approved_install_free_space_without_downloading -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
