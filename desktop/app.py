@@ -424,7 +424,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 if install_shown is not None:
                     if update_shown:
                         current = install_shown.expected_state[0]
-                        hint = (f"当前：{current.version}。发行序号 {install_shown.sequence} 已获本地批准，可更新。"
+                        hint = (f"当前：{current.version}（发行序号 {current.sequence}）。"
+                                f"发行序号 {install_shown.sequence} 已获本地批准，可更新。"
                                 "点击更新才会核验并下载，不会自动启动。")
                         if rollback_shown is not None:
                             hint += f"\n上个获批：{rollback_shown[1].version}。回退不会自动启动。"
@@ -432,6 +433,14 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                         hint = f"发行序号 {install_shown.sequence} 已获本地批准。点击安装才会核验并下载，不会自动启动。"
                     if enabled:
                         hint += "\n当前安装版本仍可单独启动。"
+                elif enabled and not globally_busy:
+                    if rollback_shown is None:
+                        if uninstall_shown is not None:
+                            current = uninstall_shown[0]
+                            hint += f"\n当前：{current.version}（发行序号 {current.sequence}）。"
+                        else:
+                            hint += f"\n当前发行序号：{local_windows_test_launch.sequence}。"
+                    hint += "\n当前没有可用的获批更新。"
                 if busy_here:
                     hint = pending_operation[1] + "你可以继续浏览其他条目。"
                 elif globally_busy:
