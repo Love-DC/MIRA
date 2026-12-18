@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile
 
 from mods import profile
-from mods.import_package import MAX_ZIP, verify_package
+from mods.import_package import MAX_ZIP, import_package, verify_package
 from mods.library_profiles import _validated_pins, plan_library_selection, private_library, review_library_preset
 
 
@@ -128,3 +128,48 @@ def inspect_received_handoff(folder, library):
         except (OSError, ValueError, RecursionError):
             local = None
         return {"pins": pins, "matches": matches, "issues": issues, "local": local}
+
+
+def import_received_handoff(folder, library, reviewed, *, confirmed=False):
+    """Import reviewed data into an existing vault, without enabling a preset."""
+    profile.need(confirmed is True, "尚未确认导入")
+    library = private_library(library)
+    folder = Path(folder)
+    current = inspect_received_handoff(folder, library)
+    profile.need(current == reviewed and current["local"] is not None and not current["issues"]
+                 and all(len(files) == 1 for files in current["matches"].values()),
+                 "交接或本地库已变化，请重新检查")
+    pins = current["pins"]
+    missing = {item["id"] for item in current["local"]["missing"]}
+    copied = []
+    with TemporaryDirectory(prefix=".mira-handoff-", dir=library) as folder_tmp:
+        scratch = Path(folder_tmp)
+        stage = scratch / "library"
+        stage.mkdir(mode=0o700)
+        source = scratch / "verify.zip"
+        for name, pin in sorted(pins.items()):
+            source.write_bytes(_small_file(folder / current["matches"][name][0], MAX_ZIP))
+            actual = import_package(source, stage)
+            profile.need(actual["id"] == name and actual["version"] == pin["version"]
+                         and actual["sha256"] == pin["sha256"], "交接 ZIP 已变化")
+            if name not in missing:
+                existing = library / (pin["sha256"] + ".json")
+                profile.need(_small_file(existing, profile.MAX) == (stage / existing.name).read_bytes(),
+                             "本地精确记录已变化")
+        plan_library_selection(stage, {"schema": 1, "pins": pins})
+        try:
+            for name in sorted(missing):
+                filename = pins[name]["sha256"] + ".json"
+                staged = stage / filename
+                dest = library / filename
+                os.link(staged, dest)
+                copied.append((staged, dest))
+        except OSError:
+            for staged, dest in reversed(copied):
+                try:
+                    if os.path.samestat(staged.stat(), dest.lstat()):
+                        dest.unlink()
+                except OSError:
+                    pass
+            raise
+    return len(copied)
