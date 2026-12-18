@@ -180,3 +180,61 @@ class ModImportUITests(unittest.TestCase):
             click(export)
             self.assertFalse((lib / "not-inside.json").exists())
         self.assertEqual({path.name: path.read_bytes() for path in lib.iterdir()}, before)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_opens_preset_and_distinguishes_an_exact_missing_variant(self):
+        import json
+        import tkinter as tk
+
+        def click(widget):
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                widget.event_generate(event, x=8, y=8)
+                widget.update()
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        lib = parent / LIBRARY_NAME
+        lib.mkdir(mode=0o700)
+        variants = []
+        for factor in (1, 2):
+            source = parent / "source.json"
+            source.write_text(json.dumps({"schema": 1, "id": "maker.same", "version": 1,
+                                          "default_enabled": False, "provider": "content",
+                                          "work_time_factor": factor}), encoding="utf-8")
+            payload, descriptor = validate(source)
+            package = parent / f"variant-{factor}.zip"
+            package.write_bytes(archive(payload, descriptor))
+            variants.append((package, descriptor["sha256"]))
+        similar, exact = variants
+        import_package(similar[0], lib)
+        preset = parent / "received.json"
+        preset.write_text(json.dumps({"schema": 1, "pins": {
+            "maker.same": {"version": 1, "sha256": exact[1], "enabled": True}
+        }}), encoding="utf-8")
+        original_preset = preset.read_bytes()
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        action = window.nametowidget("library.actions.open_preset")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(preset)):
+            for have_exact in (False, True):
+                if have_exact:
+                    import_package(exact[0], lib)
+                before = {path.name: path.read_bytes() for path in lib.iterdir()}
+                click(action)
+                preview = next(child for child in window.winfo_children() if isinstance(child, tk.Toplevel))
+                panel = preview.nametowidget("preset_preview")
+                label = panel.nametowidget("heading").cget("text")
+                view = panel.nametowidget("result")
+                result = view.get("1.0", "end")
+                self.assertIn("maker.same · 版本 1", result)
+                self.assertIn(exact[1], result)
+                self.assertNotIn(similar[1], result)
+                self.assertEqual(view.cget("state"), "disabled")
+                self.assertIn("校验通过" if have_exact else "缺少", label)
+                self.assertEqual({path.name: path.read_bytes() for path in lib.iterdir()}, before)
+                self.assertEqual(preset.read_bytes(), original_preset)
+                preview.destroy()
+                root.update()
