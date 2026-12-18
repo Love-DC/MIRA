@@ -456,6 +456,11 @@ class LocalWindowsLaunchTest(TestCase):
                         if query is not None:
                             entry.insert(0, query)
                         entry.event_generate("<Escape>" if query is None else "<Return>", when="tail")
+                        def close_unhandled():
+                            if dialog.winfo_exists():
+                                seen.append(False)
+                                dialog.cancel()
+                        alarm = root.after(1000, close_unhandled)
                     elif monotonic() < deadline:
                         alarm = root.after(20, respond)
                     elif dialog is not None:
