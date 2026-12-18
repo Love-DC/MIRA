@@ -748,6 +748,89 @@ class LocalWindowsLaunchTest(TestCase):
                     root.after_cancel(callback)
                 root.destroy()
 
+    def test_existing_window_button_opens_only_the_selected_verified_install_folder(self):
+        import tkinter as tk
+        gc.collect()
+        try:
+            probe = tk.Tk()
+        except tk.TclError:
+            if os.environ.get("MIRA_TEST_TK") == "1":
+                raise
+            self.skipTest("requires a desktop Tk display")
+        probe.destroy()
+
+        opened = []
+        started, release = Event(), Event()
+        ui_thread = get_ident()
+        real_open = LocalWindowsTestLaunch.open_install_folder
+
+        def hold_open(host, row):
+            self.assertNotEqual(get_ident(), ui_thread)
+            started.set()
+            if not release.wait(3):
+                raise OSError("fixture synchronization timeout")
+            return real_open(host, row)
+
+        fake_windows = SimpleNamespace(name="nt", startfile=lambda path, verb: opened.append((path, verb)))
+        with (patch.object(installer, "os", fake_windows),
+              patch.object(installer, "verify_installer", side_effect=self.signed_fixture),
+              patch.object(installer.subprocess, "Popen") as start,
+              patch.object(LocalWindowsTestLaunch, "open_install_folder", new=hold_open)):
+            root, listing, _, _ = make_window([self.other, self.row], local_windows_test_launch=self.config)
+
+            def cleanup():
+                release.set()
+                for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                    root.after_cancel(callback)
+                root.destroy()
+
+            self.addCleanup(cleanup)
+            detail = listing.master.grid_slaves(row=1, column=1)[0]
+            folder = detail.grid_slaves(row=1, column=0)[0].nametowidget("open_approved_install_folder")
+
+            def wait_notice(expected):
+                body = detail.nametowidget("description")
+                deadline = monotonic() + 3
+                while monotonic() < deadline:
+                    root.update()
+                    if expected in body.get("1.0", "end"):
+                        return
+                    sleep(0.01)
+                self.fail(f"folder operation notice missing: {expected}")
+            root.update()  # Map the native list before generating its selection event.
+            self.assertTrue(listing.winfo_ismapped())
+            self.assertTrue(folder.instate(["disabled"]))
+            folder.invoke()
+            self.assertEqual(opened, [])
+            listing.selection_clear(0, "end")
+            listing.selection_set(1)
+            self.assertEqual(listing.curselection(), (1,))
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            self.assertFalse(folder.instate(["disabled"]))
+            self.assertEqual(opened, [])
+            listing.master.nametowidget("preview_help").invoke()
+            self.assertTrue(folder.instate(["disabled"]))
+            folder.invoke()
+            self.assertEqual(opened, [])
+            listing.master.nametowidget("preview_help").invoke()
+            self.assertFalse(folder.instate(["disabled"]))
+            folder.invoke()
+            self.assertTrue(started.wait(1))
+            wait_notice("正在核验安装目录")
+            self.assertTrue(folder.instate(["disabled"]))
+            self.assertEqual(opened, [])
+            release.set()
+            wait_notice("已请求打开安装目录")
+            expected = self.tree
+            self.assertEqual(opened, [(str(expected), "open")])
+            self.assertFalse(folder.instate(["disabled"]))
+            (expected / "game.exe").write_bytes(b"tampered")
+            folder.invoke()
+            wait_notice("无法打开安装目录")
+            self.assertEqual(opened, [(str(expected), "open")])
+            start.assert_not_called()
+
     def test_existing_window_button_only_for_selected_opt_in_version(self):
         import tkinter as tk
         gc.collect()
