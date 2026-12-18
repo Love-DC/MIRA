@@ -98,6 +98,12 @@ class ReviewedWindowsPackageTest(TestCase):
                 with self.assertRaises(ValueError):
                     check_package(**self.args)
 
+    def test_reuses_the_existing_windows_archive_read_limit(self):
+        with patch("tools.check_reviewed_windows_package._MAX_ARCHIVE",
+                   self.archive.stat().st_size - 1):
+            with self.assertRaisesRegex(ValueError, "Windows delivery size limit"):
+                check_package(**self.args)
+
     def test_refuses_resealed_archive_and_unreviewed_entry_or_sidecars(self):
         self.files["fixture.exe"] = b"non-executable test bytex"
         original_size = self.archive.stat().st_size
