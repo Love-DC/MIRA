@@ -314,7 +314,7 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
 
     try:
         library = _private_parent(parent) / LIBRARY_NAME
-        review = review_library_preset(library, selected)
+        review = review_library_preset(library, selected, include_disabled_details=True)
     except profile.DependencyNotSelected as error:
         messagebox.showerror(
             "MOD 预设未启用所需依赖",
@@ -399,11 +399,12 @@ def show_preset_preview(root, parent, selected, *, on_import=None):
 
             ttk.Button(actions, name="restore_missing", text="补回一个精确缺项…",
                        command=restore_one).pack(side="left", padx=(6, 0))
-    elif review["plan"]["ordered"]:
+    elif review["plan"]["ordered"] or review["plan"].get("disabled_records"):
         ttk.Button(actions, name="show_contents", text="查看预设内容…",
                    command=lambda: show_preset_contents(window, library, review["plan"])).pack(side="left", padx=(0, 6))
-        ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
-                   command=lambda: choose_handoff(window, library, selected)).pack(side="left")
+        if review["plan"]["ordered"]:
+            ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
+                       command=lambda: choose_handoff(window, library, selected)).pack(side="left")
 
     def compare():
         from desktop.mod_preset_compare_ui import choose_preset_comparison
