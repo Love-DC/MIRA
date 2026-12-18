@@ -1,0 +1,27 @@
+name: Windows approved installed file integrity evidence
+on:
+  push:
+    branches: [evidence/windows-approved-installed-file-check-74bd799]
+permissions:
+  contents: read
+jobs:
+  windows-approved-install-integrity:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 74bd79906e2cfa8e10e25853fd3720a7007dd954
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - run: python -m pip install -r requirements-release.txt
+      - name: Exercise real installed file digests and mocked publisher verification
+        env:
+          MIRA_TEST_TK: '1'
+        shell: pwsh
+        run: |
+          $checked = git rev-parse HEAD
+          if ($checked -cne '74bd79906e2cfa8e10e25853fd3720a7007dd954') { throw 'Unexpected checkout' }
+          python -m unittest discover -s tests -p test_local_windows_launch.py -k verifies_installed_files_without_launching_or_repairing -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
