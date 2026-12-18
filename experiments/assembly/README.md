@@ -52,7 +52,7 @@ python -m unittest discover -s experiments/assembly/tools -p test_compose_runtim
 
 ## 谁负责什么
 
-`components.json` 识别本地提供者与能力；两个 `composition*.json` 选定实现。地图拥有区块格和阻挡数据；单位模块拥有坐标、选择和移动；寻路只读输入并返回步序；迷雾只返回可见格；存档只管隔离路径上的坐标快照。场景处理输入和绘制，再组合这些结果。清单只加载项目中已知本地脚本，不下载并执行代码。矩形地图和整数格约定仅供本次实验，不是通用标准。
+`components.json` 识别本地提供者与能力；两个 `composition*.json` 选定实现。地图拥有区块格和阻挡数据；单位模块拥有坐标、选择和移动；寻路只读输入并返回步序；迷雾只返回可见格；存档只管隔离路径上的坐标快照。场景处理输入和绘制，再组合这些结果。清单只加载项目中已知本地脚本，不下载并执行代码。矩形地图和整数格约定仅供本次实验，不是通用标准。 要独立编写寻路提供者，见 [routes.cardinal v1 契约与验证](../../docs/assembly-routes-cardinal-v1.md)。
 
 第三方适配资料与许可：[GridSearch](upstream/GridSearch.md) · [MIT 许可证](upstream/GridSearch-LICENSE.txt)。外部模块保持出处，演示不要求安装 Python 或 NumPy。
 
