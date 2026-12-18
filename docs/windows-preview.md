@@ -22,7 +22,7 @@ Python、Go、Godot 或游戏。
 ## 手动走一遍（约 5 分钟）
 
 1. 解压 ZIP，打开 `FrontierHub-Preview-Windows-x64.exe`。安装向导和开始菜单显示
-   **MIRA Preview**，EXE 沿用旧文件名。按默认路径安装即可；不要指向现有游戏目录。
+   **MIRA Preview**，EXE 沿用旧文件名。按默认路径安装即可；不要指向现有游戏目录。初次安装默认不创建桌面快捷方式；需要的话，在向导中勾选 `Create a desktop shortcut`。不勾选也能从开始菜单打开。
    如果 Windows 或组织策略拦截这个未签名预览，请停止并记录原文，不要关闭防护或绕过限制。
 2. 从开始菜单打开 **MIRA Preview**，选 **Platform Check（仅测试）**。在下方点
    「安装 / 切换 A」，看到「当前：A」后再点「启动已安装版本」。应弹出
