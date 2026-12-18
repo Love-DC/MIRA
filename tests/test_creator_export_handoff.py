@@ -11,7 +11,9 @@ class ExportCallbacks:
     _export_mod = composer.Composer._export_mod
     _forget_mod_export = composer.Composer._forget_mod_export
     _copy_mod_export_path = composer.Composer._copy_mod_export_path
+    _copy_mod_export_reference = composer.Composer._copy_mod_export_reference
     _mod_export_stamp = staticmethod(composer.Composer._mod_export_stamp)
+    _mod_export_reference = staticmethod(composer.Composer._mod_export_reference)
     _mod_adapter = staticmethod(lambda: mods)
 
     def __init__(self):
@@ -19,6 +21,7 @@ class ExportCallbacks:
         self.parent_value = composer.compose.new_selection()
         self.status = Mock()
         self.copy_mod_path_button = Mock()
+        self.copy_mod_reference_button = Mock()
         self.clipboard_clear = Mock()
         self.clipboard_append = Mock()
 
@@ -57,6 +60,18 @@ class CreatorExportHandoffTest(unittest.TestCase):
         self.ui.clipboard_clear.assert_called_once()
         self.ui.clipboard_append.assert_called_once_with(str(self.archive.absolute()))
         self.assertIn("请发送 ZIP 文件本身", self.ui.status.set.call_args.args[0])
+
+    def test_success_copies_only_the_exact_exported_manifest_reference(self):
+        self.ui._copy_mod_export_reference()
+        self.ui.clipboard_clear.assert_not_called()
+        self.export(str(self.archive))
+        record = mods.verify_package(self.archive)
+        self.ui.copy_mod_reference_button.pack.assert_called_once()
+        self.ui.clipboard_clear.assert_not_called()
+        self.ui._copy_mod_export_reference()
+        self.ui.clipboard_clear.assert_called_once()
+        self.ui.clipboard_append.assert_called_once_with(
+            f"id=studio.fogless\nversion=1\nsha256={record['sha256']}")
 
     def test_cancelled_or_refused_next_export_cannot_copy_old_path(self):
         for refuse in ("", str(self.archive)):
