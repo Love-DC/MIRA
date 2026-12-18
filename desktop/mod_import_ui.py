@@ -196,17 +196,26 @@ def show_library(root, parent):
     ttk.Button(actions, text="打开 MOD 预设", name="open_preset",
                command=lambda: choose_preset_preview(window, parent)).pack(side="left", padx=(6, 0))
     ttk.Button(actions, text="关闭", command=window.destroy).pack(side="right")
-    def refresh_library():
+    def refresh_library(*, keep_selection=False):
         fresh, rejected, truncated = read_library(parent)
-        records[:] = fresh
-        listing.delete(0, "end")
-        for mod_id, version, digest in records:
-            listing.insert("end", f"{digest[:12]} · {mod_id} · 版本 {version} · 已导入")
-        message = f"已验证 {len(records)} 项；无法验证 {rejected} 项（未列入）。"
+        message = f"已验证 {len(fresh)} 项；无法验证 {rejected} 项（未列入）。"
         if truncated:
             message += " 目录较大，只检查了前 512 条。"
+        if keep_selection and fresh == records and message == summary_label.cget("text"):
+            return
+        selected = {records[index][2] for index in listing.curselection()} if keep_selection else set()
+        records[:] = fresh
+        listing.delete(0, "end")
+        for index, (mod_id, version, digest) in enumerate(records):
+            listing.insert("end", f"{digest[:12]} · {mod_id} · 版本 {version} · 已导入")
+            if digest in selected:
+                listing.selection_set(index)
         summary_label.configure(text=message)
         refresh_selection()
+
+    def import_one_zip():
+        choose_and_import(window, parent)
+        refresh_library(keep_selection=True)
 
     def return_to_records():
         window.lift()
@@ -216,6 +225,8 @@ def show_library(root, parent):
                command=lambda: choose_received_handoff(
                    window, parent, refresh_library, on_return=return_to_records,
                )).grid(row=6, columnspan=2, sticky="w", pady=(8, 0))
+    ttk.Button(body, text="导入单个 MOD ZIP…", name="import_single_zip",
+               command=import_one_zip).grid(row=6, columnspan=2, sticky="e", pady=(8, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
