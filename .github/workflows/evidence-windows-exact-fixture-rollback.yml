@@ -1,0 +1,27 @@
+name: Windows exact fixture rollback evidence
+on:
+  push:
+    branches: [evidence/windows-exact-fixture-rollback-342dc02]
+permissions:
+  contents: read
+jobs:
+  windows-fixture-exact-rollback:
+    runs-on: windows-2025
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 342dc027e69b5d5919477770aa9219614ee2c42b
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12', architecture: x64}
+      - run: python -m pip install -r requirements-release.txt
+      - name: Exercise exact Windows rollback target and stale-state refusal
+        env:
+          MIRA_TEST_TK: '1'
+        shell: pwsh
+        run: |
+          $checked = git rev-parse HEAD
+          if ($checked -cne '342dc027e69b5d5919477770aa9219614ee2c42b') { throw 'Unexpected checkout' }
+          python -m unittest discover -s tests -p test_preview_detail_tk.py -k missing_bundle -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
