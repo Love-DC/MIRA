@@ -348,6 +348,8 @@ jobs:
         env:
           GODOT_BIN: ${{ steps.sdk.outputs.godot }}
         run: |
+          python -m unittest discover -s experiments/assembly/tools -p test_compose_demo.py -k validate -v
+          if ($LASTEXITCODE -ne 0) { throw 'Read-only local composition preflight did not pass.' }
           python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k recipient -v
           if ($LASTEXITCODE -ne 0) { throw 'JSON-only composition handoff failed.' }
           python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k relay_sites -v
