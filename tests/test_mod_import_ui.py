@@ -425,6 +425,56 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(list(library.iterdir()), [])
 
 
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_visible_single_zip_import_refreshes_without_enabling_or_losing_selection(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        package = parent / "朋友分享的单个模组.zip"
+        source = parent / "manifest.json"
+        source.write_text(json.dumps({
+            "schema": 1, "id": "studio.loom", "version": 2,
+            "default_enabled": False, "provider": "content",
+        }), encoding="utf-8")
+        payload, desc = validate(source)
+        original = archive(payload, desc)
+        package.write_bytes(original)
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        view = next(w for w in root.winfo_children() if isinstance(w, tk.Toplevel))
+        button = view.nametowidget("library.import_single_zip")
+        listing = view.nametowidget("library.records")
+        self.assertTrue(button.winfo_viewable())
+        self.assertTrue(button.instate(["!disabled"]))
+        self.assertEqual(listing.size(), 0)
+        self.assertFalse(library.exists())
+        with (patch("tkinter.filedialog.askopenfilename", side_effect=["", str(package), ""]) as chooser,
+              patch("tkinter.messagebox.showinfo") as receipt,
+              patch("tkinter.messagebox.showerror") as error):
+            button.invoke()
+            self.assertFalse(library.exists())
+            receipt.assert_not_called()
+            button.invoke()
+            self.assertEqual(chooser.call_args.kwargs["parent"], view)
+            self.assertIn("未启用", receipt.call_args.args[1])
+            self.assertEqual(listing.size(), 1)
+            self.assertIn("studio.loom · 版本 2", listing.get(0))
+            self.assertEqual(listing.curselection(), ())
+            listing.selection_set(0)
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+            button.invoke()
+            self.assertEqual(listing.curselection(), (0,))
+            receipt.assert_called_once()
+            error.assert_not_called()
+        self.assertEqual(list(library.iterdir()), [library / (desc["sha256"] + ".json")])
+        self.assertEqual((library / (desc["sha256"] + ".json")).read_bytes(), payload)
+        self.assertEqual(package.read_bytes(), original)
+
     def _received_pair(self):
         parent = Path(self.enterContext(TemporaryDirectory()))
         library = parent / LIBRARY_NAME
