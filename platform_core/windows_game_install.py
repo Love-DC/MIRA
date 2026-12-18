@@ -301,6 +301,23 @@ def launch_approved_windows_app(store: VersionStore, *, platform: str, arch: str
         subprocess.Popen([str(executable)], cwd=installed, shell=False)
 
 
+def open_approved_windows_install_folder(store: VersionStore, **options) -> None:
+    """Open the exact active, approved payload directory; never open a file."""
+    if not _windows_launch_supported():
+        raise OSError("opening an installed Windows folder requires Windows")
+    _real_private_directory(store.home)
+    if store.home.resolve(strict=True) != store.home:
+        raise ValueError("the Windows test store must have a canonical path")
+    with store._writer():
+        receipt = verify_approved_windows_launch(store, **options)
+        installed = store.home / "installed" / receipt["sha256"]
+        _real_private_directory(installed.parent)
+        _real_private_directory(installed)
+        if installed.resolve(strict=True) != installed:
+            raise ValueError("the approved Windows folder must have a canonical path")
+        os.startfile(str(installed), "open")
+
+
 @dataclass(frozen=True)
 class WindowsUninstallApproval:
     sequence: int
