@@ -1,6 +1,7 @@
 """Source-mode graphical editor for the data-only authored Assembly field."""
 from collections import deque
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 import subprocess
 import sys
@@ -9,7 +10,16 @@ from tkinter import filedialog, messagebox, ttk
 
 from authored_play_args import read_play_args
 from field_connectivity import connected_field
-from run_authored_field import EXAMPLE, FIXTURE, FOGS, ROUTES, check_board, read_board
+from authored_board import FOGS, ROUTES, check_board
+
+EXAMPLE = Path(__file__).resolve().parent
+FIXTURE = EXAMPLE / "field.txt"
+
+
+def read_board(path):
+    # The standalone editor retains the source runner's local-file policy.
+    # A host supplies its own reader and never loads that runner.
+    return import_module("run_authored_field").read_board(path)
 
 CELL = 18
 CELL_BORDER = "#314b55"
@@ -60,12 +70,15 @@ class FieldGrid:
 
 
 class FieldEditor(ttk.Frame):
-    def __init__(self, root, *, play_verified_board=None):
+    def __init__(self, root, *, play_verified_board=None, board_reader=None, initial_board=None):
         super().__init__(root, padding=12)
         self.pack(fill="both", expand=True)
         # The host may offer an already trusted player, not an executable path.
         self.play_verified_board = play_verified_board
-        self.field = FieldGrid(read_board(FIXTURE))
+        self._read_board = read_board if board_reader is None else board_reader
+        if board_reader is not None and play_verified_board is None:
+            raise ValueError("A hosted map reader requires a hosted player.")
+        self.field = FieldGrid(self._read_board(FIXTURE) if initial_board is None else initial_board)
         self.saved = None
         self.baseline = self.field.bytes()
         self.player = None
@@ -244,7 +257,7 @@ class FieldEditor(ttk.Frame):
         if not source:
             return
         try:
-            incoming = read_board(Path(source))
+            incoming = self._read_board(Path(source))
         except (OSError, ValueError) as error:
             self.status.set(f"地图未打开：{error}")
             return
@@ -306,7 +319,7 @@ class FieldEditor(ttk.Frame):
             self.player_status.set("请选择编辑器内置的寻路和迷雾选项。")
             return None
         try:
-            saved_bytes = read_board(self.saved)
+            saved_bytes = self._read_board(self.saved)
         except (OSError, ValueError):
             saved_bytes = None
         if saved_bytes != self.baseline:
