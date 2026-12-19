@@ -562,7 +562,8 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
 
         source = checked_local_file(selected, existing=True, suffix=".mira-mod-handoff.zip")
         return staged_received_archive(source, expected_digest=expected_digest)
-    if on_received_preset is not None:
+    # A single attachment is only a candidate until the receiver saves its preset.
+    if not single_file and on_received_preset is not None:
         on_received_preset(None, None)
     try:
         library = _private_parent(parent) / LIBRARY_NAME

@@ -1107,6 +1107,30 @@ class ModImportUITests(unittest.TestCase):
             rejected.assert_called_once()
             self.assertEqual(bundle.read_bytes(), bundle_bytes)
 
+        # Reviewing another candidate must not discard the last preset the user actually saved.
+        saved_preview = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+        saved_preview.destroy()
+        reopen_saved = recipient_dialog.nametowidget("library.reopen_received_preset")
+        self.assertTrue(reopen_saved.winfo_viewable())
+        broken = parent / "broken.mira-mod-handoff.zip"
+        broken.write_bytes(b"not a handoff container")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(broken)), \
+             patch("tkinter.messagebox.showerror") as rejected:
+            click(direct_open)
+            rejected.assert_called_once()
+        self.assertTrue(reopen_saved.winfo_viewable())
+
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(bundle)):
+            click(direct_open)
+        candidate = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+        click(candidate.nametowidget("handoff_preview.close_handoff"))
+        self.assertTrue(reopen_saved.winfo_viewable())
+        click(reopen_saved)
+        reopened = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+        self.assertTrue(reopened.nametowidget("preset_preview.actions.handoff").winfo_viewable())
+        self.assertEqual(saved_by_receiver.read_bytes(), original_preset)
+        self.assertEqual(bundle.read_bytes(), bundle_bytes)
+
     def test_single_handoff_container_rejects_unrecognized_or_nonstored_members(self):
         from zipfile import ZIP_DEFLATED, ZipFile
         from mods.preset_handoff import staged_received_archive
