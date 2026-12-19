@@ -160,11 +160,16 @@ class FieldEditor(ttk.Frame):
                 self._tiles[x, y] = (mark, tile, label)
         if self.show_connections.get():
             self._draw_connectivity()
-        ready = "normal" if self.saved is not None and self.field.bytes() == self.baseline else "disabled"
+        dirty = self.field.bytes() != self.baseline
+        ready = "normal" if self.saved is not None and not dirty else "disabled"
+        hosted_draft = self.play_verified_board is not None and ready == "disabled"
         self.undo_button.configure(state="normal" if self._undo else "disabled")
         self.redo_button.configure(state="normal" if self._redo else "disabled")
-        self.play_button.configure(state=ready)
-        self.restore_button.configure(state="normal" if self.field.bytes() != self.baseline else "disabled")
+        self.play_button.configure(
+            state="normal" if hosted_draft else ready,
+            text="试玩草稿（不保存）" if hosted_draft else "试玩已保存地图…",
+        )
+        self.restore_button.configure(state="normal" if dirty else "disabled")
         self.copy_play_button.configure(state=ready)
         self.paste_play_button.configure(state=ready)
 
@@ -204,7 +209,8 @@ class FieldEditor(ttk.Frame):
                 self._undo.append(previous)
                 self._redo.clear()
                 self._stroke_recorded = True
-            self.status.set("地图已修改；先另存再试玩。")
+            self.status.set("地图已修改；可先试玩草稿，也可另存地图。"
+                            if self.play_verified_board is not None else "地图已修改；先另存再试玩。")
             self._draw()
         elif blocked:
             self.status.set(blocked)
@@ -392,7 +398,22 @@ class FieldEditor(ttk.Frame):
         self.player_status.set("已采用匹配地图的组件选项。需要时再点试玩。")
 
     def play_board(self):
-        if self.saved is None or self.field.bytes() != self.baseline:
+        current = self.field.bytes()
+        if self.saved is None or current != self.baseline:
+            if self.play_verified_board is None:
+                return
+            routes, fog = self.routes.get(), self.fog.get()
+            if routes not in ROUTES or fog not in FOGS:
+                self.player_status.set("请选择编辑器内置的寻路和迷雾选项。")
+                return
+            try:
+                # Only validated in-memory map cells, not a file or path. The
+                # host controls the already configured temporary player.
+                self.play_verified_board(current, routes, fog)
+            except (OSError, ValueError, RuntimeError):
+                self.player_status.set("未能启动草稿试玩。草稿保留，未写入地图文件。")
+            else:
+                self.player_status.set("已请求草稿试玩；未保存地图或游戏进度。")
             return
         if self.player is not None and self.player.poll() is None:
             self.player_status.set("上一次试玩进程仍在运行。若试玩窗口已打开，请先关闭它。")
