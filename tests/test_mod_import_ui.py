@@ -255,6 +255,18 @@ class ModImportUITests(unittest.TestCase):
                 [(name, digests[name, 1]) for name in ("maker.z_flax", "maker.a_loom")],
             )
             previous = destination.read_bytes()
+            reopen = body.nametowidget("preview_exported_preset")
+            click(reopen)
+            preview = next(child for child in window.winfo_children() if isinstance(child, tk.Toplevel))
+            self.assertTrue(preview.nametowidget("preset_preview.actions.handoff").winfo_ismapped())
+            self.assertEqual(destination.read_bytes(), previous)
+            preview.destroy()
+            destination.write_bytes(previous + b"\n")
+            with patch("tkinter.messagebox.showerror") as changed:
+                click(reopen)
+                changed.assert_called_once()
+                self.assertFalse(reopen.winfo_ismapped())
+            destination.write_bytes(previous)
             click(export)
             self.assertIn("未覆盖", status.cget("text"))
             self.assertEqual(destination.read_bytes(), previous)
