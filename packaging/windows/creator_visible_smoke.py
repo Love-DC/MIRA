@@ -244,6 +244,48 @@ def check_draft(player, title, creator_window, offsets, temporary, profile, env,
           flush=True)
 
 
+def rendered_board(handle, wall_cells, open_cell, first, second):
+    user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+    user.GetDC.argtypes = (W.HWND,)
+    user.GetDC.restype = W.HDC
+    user.ReleaseDC.argtypes = (W.HWND, W.HDC)
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi.GetPixel.argtypes = (W.HDC, ctypes.c_int, ctypes.c_int)
+    gdi.GetPixel.restype = W.DWORD
+
+    def visible_authored_tiles():
+        if user.GetForegroundWindow() != handle:
+            return False
+        rect = W.RECT()
+        if not user.GetClientRect(handle, ctypes.byref(rect)):
+            return False
+        scale = min(rect.right / 960, rect.bottom / 660)
+        margins = ((rect.right - 960 * scale) / 2, (rect.bottom - 660 * scale) / 2)
+        desktop = user.GetDC(None)
+        if not desktop:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            # Check actual pixels in the hardware-rendered client. Include the
+            # adjacent open tile so a uniformly colored region cannot pass.
+            samples = [*((cell, (139, 105, 84)) for cell in wall_cells),
+                       (open_cell, (59, 100, 100)),
+                       (first, (255, 211, 140)), (second, (165, 233, 242))]
+            for (x, y), rgb in samples:
+                point = W.POINT(round(margins[0] + (24 + 24 * x + 12) * scale),
+                                round(margins[1] + (64 + 24 * y + 12) * scale))
+                if not user.ClientToScreen(handle, ctypes.byref(point)):
+                    return False
+                color = gdi.GetPixel(desktop, point.x, point.y)
+                if color == 0xFFFFFFFF or any(abs(((color >> (8 * c)) & 255) - wanted) > 8
+                                              for c, wanted in enumerate(rgb)):
+                    return False
+            return True
+        finally:
+            user.ReleaseDC(None, desktop)
+
+    return visible_authored_tiles
+
+
 def check_installed_authored_map(player, title, creator, creator_window, offset, temporary, profile, work):
     """Use the installed dialog, then look at the real Player framebuffer."""
     wall_cells = ((5, 4), (5, 5))
@@ -278,44 +320,7 @@ def check_installed_authored_map(player, title, creator, creator_window, offset,
     if json.loads(recipe.read_bytes())["fog"] is not None:
         raise RuntimeError("Authored map did not keep the explicitly selected no-fog component")
 
-    user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
-    user.GetDC.argtypes = (W.HWND,)
-    user.GetDC.restype = W.HDC
-    user.ReleaseDC.argtypes = (W.HWND, W.HDC)
-    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
-    gdi.GetPixel.argtypes = (W.HDC, ctypes.c_int, ctypes.c_int)
-    gdi.GetPixel.restype = W.DWORD
-
-    def visible_authored_tiles():
-        if user.GetForegroundWindow() != handle:
-            return False
-        rect = W.RECT()
-        if not user.GetClientRect(handle, ctypes.byref(rect)):
-            return False
-        scale = min(rect.right / 960, rect.bottom / 660)
-        margins = ((rect.right - 960 * scale) / 2, (rect.bottom - 660 * scale) / 2)
-        desktop = user.GetDC(None)
-        if not desktop:
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            # Check actual pixels in the hardware-rendered client. Include the
-            # adjacent open tile so a uniformly colored region cannot pass.
-            samples = [*((cell, (139, 105, 84)) for cell in wall_cells),
-                       ((6, 4), (59, 100, 100)),
-                       (first, (255, 211, 140)), (second, (165, 233, 242))]
-            for (x, y), rgb in samples:
-                point = W.POINT(round(margins[0] + (24 + 24 * x + 12) * scale),
-                                round(margins[1] + (64 + 24 * y + 12) * scale))
-                if not user.ClientToScreen(handle, ctypes.byref(point)):
-                    return False
-                color = gdi.GetPixel(desktop, point.x, point.y)
-                if color == 0xFFFFFFFF or any(abs(((color >> (8 * c)) & 255) - wanted) > 8
-                                              for c, wanted in enumerate(rgb)):
-                    return False
-            return True
-        finally:
-            user.ReleaseDC(None, desktop)
-
+    visible_authored_tiles = rendered_board(handle, wall_cells, (6, 4), first, second)
     foreground(handle, "installed authored field paints its exact visible tiles")
     wait_for(visible_authored_tiles, "authored walls, open tile and both actual scouts rendered", timeout=8)
     keypress(0x78)  # F9 – should not move the authored scouts to old checkpoint cells.
@@ -330,6 +335,113 @@ def check_installed_authored_map(player, title, creator, creator_window, offset,
         raise RuntimeError("Authored preview changed the original map or a checkpoint")
     print("MIRA_GUI authored_map=installed native_picker=creator owned_player=verified "
           "walls_floor_and_spawns=rendered F9_F5=unchanged cleanup=passed", flush=True)
+
+
+def check_installed_hosted_editor(creator, player, player_title, composer, offsets, temporary, profile, work):
+    def request_close(handle):
+        if not user.PostMessageW(handle, 0x0010, 0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def owned(title):
+        dialog = wait_for(lambda: window(title), title)
+        if process_path(dialog) != creator:
+            raise RuntimeError("Hosted editor window has the wrong owner")
+        return dialog
+
+    def cancel_dialog(title):
+        dialog = owned(title)
+        foreground(dialog, title)
+        keypress(0x1B)
+        wait_for(lambda: not window(title), "cancel " + title)
+
+    def confirm_dialog(title):
+        dialog = owned(title)
+        user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
+        user.GetDlgItem.restype = W.HWND
+        user.GetWindowRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+        ok = user.GetDlgItem(dialog, 1)
+        rect = W.RECT()
+        pointer = W.POINT(0, 0)
+        if not ok or not user.GetWindowRect(ok, ctypes.byref(rect)) or not user.ClientToScreen(dialog, ctypes.byref(pointer)):
+            raise RuntimeError("Cannot locate the native OK control")
+        click(dialog, ((rect.left + rect.right) // 2 - pointer.x,
+                       (rect.top + rect.bottom) // 2 - pointer.y), title + " OK")
+        wait_for(lambda: not window(title), "confirm " + title)
+
+    edit, source_size, blank, first_wall, second_wall, fog, save, play, composer_fog = offsets
+    foreground(composer, "installed Edit Map")
+    user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+    user.WindowFromPoint.argtypes = (W.POINT,)
+    user.WindowFromPoint.restype = W.HWND
+    user.GetAncestor.argtypes = (W.HWND, W.UINT)
+    user.GetAncestor.restype = W.HWND
+    area, pointer = W.RECT(), W.POINT(*edit)
+    in_client = (user.GetClientRect(composer, ctypes.byref(area))
+                 and 0 <= pointer.x < area.right and 0 <= pointer.y < area.bottom)
+    hit = (in_client and user.ClientToScreen(composer, ctypes.byref(pointer))
+           and user.GetAncestor(user.WindowFromPoint(pointer), 2) == composer)
+    print(f"MIRA_GUI hosted_open source_client={source_size[0]}x{source_size[1]} "
+          f"installed_client={area.right}x{area.bottom} offset={edit} client_hit={int(bool(hit))}",
+          flush=True)
+    if not hit:
+        raise RuntimeError("The calibrated Edit Map pointer missed the installed Creator client")
+    click(composer, edit, "installed Edit Map")
+    editor_title = "Assembly · 自制地图"
+    editor = owned(editor_title)
+    if editor == composer or window(player_title):
+        raise RuntimeError("Opening editor changed the main window or auto-played")
+
+    click(editor, blank, "installed New Blank Map")
+    click(editor, first_wall, "paint one wall on the blank map")
+    source = work / "painted on installed Creator.txt"
+    click(editor, save, "installed Save Map As")
+    fill_save_dialog(owned("另存纯文本地图"), source)
+    wait_for(lambda: source.is_file() and not window("另存纯文本地图"), "painted file saved")
+    before = source.read_bytes()
+    scene = [list("." * 32) for _ in range(24)]
+    scene[4][4], scene[4][24], scene[5][5] = "A", "B", "#"
+    expected = ("\n".join("".join(row) for row in scene) + "\n").encode("ascii")
+    if before != expected:
+        raise RuntimeError("Saved map did not consist of blank terrain, two spawns, and exactly the painted wall")
+
+    click(editor, fog, "installed hosted fog selector")
+    commit_no_fog(editor)
+    click(editor, play, "installed Play Saved Map")
+    handle = wait_for(lambda: window(player_title), "installed Player from hosted editor")
+    if process_path(handle) != player:
+        raise RuntimeError("Hosted editor did not open the paired Player")
+    recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
+                      "hosted editor volatile recipe")
+    if json.loads(recipe.read_bytes())["fog"] is not None:
+        raise RuntimeError("Hosted editor did not pass the selected fog option")
+    visible = rendered_board(handle, ((5, 5),), (6, 5), (4, 4), (24, 4))
+    foreground(handle, "hosted map Player")
+    wait_for(visible, "painted wall and both scouts in real paired Player")
+    request_close(handle)
+    wait_for(lambda: not window(player_title) and not recipe.parent.parent.exists(), "hosted preview cleanup")
+
+    click(editor, second_wall, "dirty hosted editor")
+    click(composer, composer_fog, "dirty Creator composition")
+    commit_no_fog(composer)
+    map_warning = "丢弃草稿？"
+    composition_warning = "放弃未保存的改动？"
+    request_close(composer)
+    cancel_dialog(map_warning)
+    if window(editor_title) != editor or not user.IsWindowVisible(composer):
+        raise RuntimeError("Cancelling the map prompt closed an editor or composition")
+    request_close(composer)
+    confirm_dialog(map_warning)
+    cancel_dialog(composition_warning)
+    if window(editor_title) != editor or not user.IsWindowVisible(composer) or source.read_bytes() != before:
+        raise RuntimeError("Cancelling the composition prompt closed a window or changed the saved map")
+    # A repeated close still asks about the dirty map; the first confirmation
+    # was a preflight only and did not discard edits before the second veto.
+    request_close(composer)
+    cancel_dialog(map_warning)
+    if tuple(profile.rglob("selection-v1-*.json")):
+        raise RuntimeError("Hosted draft unexpectedly wrote a checkpoint")
+    print("MIRA_GUI hosted_editor=installed drawn=exact saved=exact paired_player=rendered "
+          "editor_veto=preserved composer_veto=preserved", flush=True)
 
 
 def check_lane(lane):
@@ -380,18 +492,55 @@ def check_lane(lane):
               f"{control.winfo_rooty() - root.winfo_rooty()}", flush=True)
     root.destroy()
 
+    # The installed entry supplies the editor factory on every lane. Rehearse
+    # the same controls, even if this lane never opens the map editor.
+    sys.path.insert(0, str(repo / "examples/assembly-authored-field"))
+    from hosted_field_editor import open_hosted_field_editor
+    from edit_authored_field import CELL
     root = tk.Tk()
-    layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
+    layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True,
+                      field_editor_factory=open_hosted_field_editor)
     sample_offset = button_offset(root, layout.sample_button)
+    sample_bounds = root.winfo_width(), root.winfo_height()
+    source_pointer = root.winfo_containing(root.winfo_rootx() + sample_offset[0],
+                                          root.winfo_rooty() + sample_offset[1])
+    if lane == "sample" and source_pointer is not layout.sample_button:
+        raise RuntimeError("The calibrated pointer does not hit the sample button in the equivalent source layout")
     open_package_offset = button_offset(root, layout.open_button)
     new_offset = button_offset(root, layout.new_button)
     fog_x, fog_y = button_offset(root, layout.fog)
     fog_offset = (fog_x + layout.fog.winfo_width() // 2 - 8, fog_y)
     initial_fog = layout.fog.current()
+    if lane == "hosted":
+        # Installed Creator is still on the untouched first screen when its
+        # Edit Map button is clicked. A dirty draft changes the details height.
+        edit = button_offset(root, layout.edit_map_button)
+        edit_source_size = root.winfo_width(), root.winfo_height()
+        source_hit = root.winfo_containing(root.winfo_rootx() + edit[0], root.winfo_rooty() + edit[1])
+        if source_hit is not layout.edit_map_button:
+            raise RuntimeError("The clean-source pointer does not hit the Edit Map button")
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     draft_offset = button_offset(root, layout.draft_play_button)
     authored_offset = button_offset(root, layout.authored_map_button)
+    hosted_offsets = None
+    if lane == "hosted":
+        from tkinter import ttk
+        layout._open_field_editor()  # Geometry only; installed lane uses the real pointer.
+        editor = layout._field_editor
+        child = editor.winfo_toplevel()
+        clear = button_offset(child, editor.new_blank_button)
+        canvas_x = editor.canvas.winfo_rootx() - child.winfo_rootx()
+        canvas_y = editor.canvas.winfo_rooty() - child.winfo_rooty()
+        walls = ((canvas_x + 5 * CELL + CELL // 2, canvas_y + 5 * CELL + CELL // 2),
+                 (canvas_x + 6 * CELL + CELL // 2, canvas_y + 5 * CELL + CELL // 2))
+        fog_field = next(widget for widget in editor.copy_play_button.master.winfo_children()
+                         if isinstance(widget, ttk.Combobox) and str(widget["textvariable"]) == str(editor.fog))
+        fog_pos = button_offset(child, fog_field)
+        fog_pos = (fog_pos[0] + fog_field.winfo_width() // 2 - 8, fog_pos[1])
+        hosted_offsets = (edit, edit_source_size, clear, *walls, fog_pos, button_offset(child, editor.save_button),
+                          button_offset(child, editor.play_button), fog_offset)
+        child.destroy()
     # Geometry-only source rehearsal must not leave a dirty Tk editor and
     # block on its real discard modal before the installed test has begun.
     layout.fog.current(initial_fog)
@@ -402,6 +551,7 @@ def check_lane(lane):
         raise RuntimeError("Source Tk could not calibrate the loaded fixture")
     before_status = layout.status.get()
     before_offset = button_offset(root, layout.save_button)
+    open_to_play = tab_hops(layout.open_button, layout.play_button)
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     after_offset = button_offset(root, layout.save_button)
@@ -450,10 +600,29 @@ def check_lane(lane):
                 return window(player_title)
 
             sample_start_files = set(profile.rglob("*.json"))
-            click(composer_window, sample_offset, "Composer try-sample button")
+            stage = "installed Creator sample button"
+            foreground(composer_window, stage)
+            user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+            user.WindowFromPoint.argtypes = (W.POINT,)
+            user.WindowFromPoint.restype = W.HWND
+            user.GetAncestor.argtypes = (W.HWND, W.UINT)
+            user.GetAncestor.restype = W.HWND
+            area, pointer = W.RECT(), W.POINT(*sample_offset)
+            in_client = (user.GetClientRect(composer_window, ctypes.byref(area))
+                         and 0 <= pointer.x < area.right and 0 <= pointer.y < area.bottom)
+            hit = (in_client and user.ClientToScreen(composer_window, ctypes.byref(pointer))
+                   and user.GetAncestor(user.WindowFromPoint(pointer), 2) == composer_window)
+            print(f"MIRA_GUI sample_click source_client={sample_bounds[0]}x{sample_bounds[1]} "
+                  f"installed_client={area.right}x{area.bottom} "
+                  f"source_button_hit={int(source_pointer is layout.sample_button)} client_hit={int(bool(hit))}",
+                  flush=True)
+            if not hit:
+                raise RuntimeError("The calibrated sample pointer missed the installed Creator client")
+            click(composer_window, sample_offset, stage)
             sample = wait_for(sample_window, "installed sample window without a save dialog")
             if process_path(sample) != player or destination.exists():
                 raise RuntimeError("Unexpected sample identity or composition save")
+            print("MIRA_GUI sample_child=verified_installed_player", flush=True)
             if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
                 raise ctypes.WinError(ctypes.get_last_error())
             wait_for(lambda: not sample_window(), "sample window closes", timeout=8)
@@ -467,6 +636,11 @@ def check_lane(lane):
                         temporary, profile, isolated(profile, temporary), work)
             check_installed_authored_map(player, player_title, creator, composer_window, authored_offset,
                                          temporary, profile, work)
+            return
+
+        if lane == "hosted":
+            check_installed_hosted_editor(creator, player, player_title, composer_window,
+                                          hosted_offsets, temporary, profile, work)
             return
 
         open_title = "打开组合或作品包"
@@ -598,6 +772,17 @@ def check_lane(lane):
         if window(player_title):
             raise RuntimeError("Receiving the work unexpectedly launched the game")
         print("MIRA_GUI work_package=cold_installed_recipient_opened_exact_B", flush=True)
+        foreground(cold, "recipient foreground after opening B")
+        tab_through(cold, open_to_play)
+        space()
+        cold_player = wait_for(lambda: window(player_title), "recipient chooses Play on received B")
+        if (process_path(cold_player) != player or not recipient_loaded(handoff)
+                or sha256(handoff.package.read_bytes()).hexdigest() != handoff.fingerprint):
+            raise RuntimeError("Cold recipient did not open the paired Player for unchanged B")
+        if not user.PostMessageW(cold_player, 0x0010, 0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not window(player_title), "cold recipient Player closes")
+        print("MIRA_GUI work_package=cold_installed_recipient_played_exact_B", flush=True)
     finally:
         # This is an isolated disposable runner and the PID is only ours.
         for owned in (recipient_process, process):
@@ -606,7 +791,7 @@ def check_lane(lane):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-LANES = ("sample", "authored", "work")
+LANES = ("sample", "authored", "hosted", "work")
 
 
 def main():
@@ -615,6 +800,10 @@ def main():
         return
 
     install, work = map(lambda name: Path(name).resolve(), sys.argv[1:3])
+    # Each lane's original UTF-8 file is the evidence. The parent process must
+    # not abort the remaining lanes when echoing a localized failure to CI.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     results = {}
     for lane in LANES:
         lane_root = work / ("creator-visible-" + lane)

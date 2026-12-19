@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import tempfile
 import tkinter as tk
 import unittest
@@ -480,7 +481,7 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(self.parent.read_bytes(), self.original)
 
     def make_window(self, *, godot=None, preview_available=True, paired_root=None, mod_library=None,
-                    allow_library_choice=False):
+                    allow_library_choice=False, field_editor_factory=None):
         try:
             root = tk.Tk()
         except tk.TclError as exc:
@@ -489,7 +490,8 @@ class ComposerTest(unittest.TestCase):
             self.skipTest(f"Tk display unavailable: {exc}")
         self.addCleanup(root.destroy)
         ui = Composer(root, self.parent, godot=godot, preview_available=preview_available,
-                      paired_root=paired_root, mod_library=mod_library, allow_library_choice=allow_library_choice)
+                      paired_root=paired_root, mod_library=mod_library, allow_library_choice=allow_library_choice,
+                      field_editor_factory=field_editor_factory)
         root.update()
         self.assertTrue(ui.winfo_viewable())
         return root, ui
@@ -1980,6 +1982,68 @@ class ComposerTest(unittest.TestCase):
                     self.assertIsNone(ui._draft_timer)
                     self.assertFalse(remaining.exists())
                     self.assertFalse(remaining.parent.parent.exists())
+
+    def test_hosted_editor_draw_save_play_and_two_window_close(self):
+        editor_path = Path(__file__).resolve().parents[3] / "examples" / "assembly-authored-field"
+        with patch.object(sys, "path", [str(editor_path), *sys.path]):
+            from hosted_field_editor import open_hosted_field_editor
+
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, field_editor_factory=open_hosted_field_editor)
+        root.geometry("481x439")
+        root.update()
+        edit = ui.edit_map_button
+        self.assertTrue(edit.winfo_viewable())
+        x = edit.winfo_rootx() + edit.winfo_width() // 2
+        y = edit.winfo_rooty() + edit.winfo_height() // 2
+        self.assertIs(root.winfo_containing(x, y), edit)
+        edit.invoke()
+        editor = ui._field_editor
+        child = editor.winfo_toplevel()
+        root.update()
+        self.assertTrue(child.winfo_viewable())
+        edit.invoke()
+        self.assertIs(ui._field_editor, editor)
+        map_path = self.parent.with_name("own-board.txt")
+        editor.new_blank_button.invoke()
+        editor.tool.set("#")
+        editor.canvas.event_generate("<ButtonPress-1>", x=27, y=27)
+        editor.canvas.event_generate("<ButtonRelease-1>", x=27, y=27)
+        root.update()
+        self.assertEqual(editor.field.rows[1][1], "#")
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(map_path)):
+            editor.save_button.invoke()
+        self.assertTrue(map_path.is_file())
+        before = map_path.read_bytes()
+        editor.routes.set("external")
+        editor.fog.set("none")
+        with patch.object(ui, "_start_volatile_preview") as play:
+            editor.play_button.invoke()
+            play.assert_called_once()
+            self.assertEqual(play.call_args.kwargs["board"], before.decode("ascii").replace("\n", ""))
+            self.assertEqual(play.call_args.args[0]["routes"], "external")
+            self.assertIsNone(play.call_args.args[0]["fog"])
+            self.assertNotIn(str(map_path), repr(play.call_args))
+        editor.field.paint(1, 1, ".")
+        changed_fog = NO_FOG if ui.fog.get() != NO_FOG else "simple_fog"
+        ui.fog.set(changed_fog)
+        close = lambda: root.tk.call(root.protocol("WM_DELETE_WINDOW"))
+        with patch("tkinter.messagebox.askokcancel", side_effect=[False, True, False, True, True]) as ask:
+            close()
+            self.assertEqual(ask.call_count, 1)
+            self.assertTrue(child.winfo_exists())
+            close()
+            self.assertEqual(ask.call_count, 3)
+            self.assertTrue(child.winfo_exists())
+            self.assertTrue(root.winfo_exists())
+            self.assertEqual(editor.field.rows[1][1], ".")
+            self.assertEqual(ui.fog.get(), changed_fog)
+            self.assertEqual(map_path.read_bytes(), before)
+            # Test cleanup destroys Tk normally; intercept only the final commit.
+            with patch.object(root, "destroy") as destroy:
+                close()
+                destroy.assert_called_once()
+            self.assertEqual(ask.call_count, 5)
 
     def test_fixed_sample_starts_without_dialog_or_editing_the_current_work(self):
         bundle, engine = self.make_paired_player()

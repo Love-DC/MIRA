@@ -506,7 +506,7 @@ class LocalModDialog(simpledialog.Dialog):
 
 class Composer(ttk.Frame):
     def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None,
-                 mod_library=None, allow_library_choice=False):
+                 mod_library=None, allow_library_choice=False, field_editor_factory=None):
         super().__init__(master, padding=16)
         self.grid(sticky="nsew")
         self.columnconfigure(1, weight=1)
@@ -522,6 +522,8 @@ class Composer(ttk.Frame):
         self.godot = godot if preview_available else None
         self.paired_root = paired_root if preview_available else None
         self.preview_configured = self.godot is not None or self.paired_root is not None
+        self._field_editor_factory = field_editor_factory if self.paired_root is not None else None
+        self._field_editor = None
         self.saved_preview = None
         self.saved_names = ()
         self._shared_result = None
@@ -592,6 +594,11 @@ class Composer(ttk.Frame):
         if self.preview_configured:
             self.draft_play_button = ttk.Button(self, text="试玩草稿（不保存进度）", command=self._play_draft)
             self.draft_play_button.grid(row=10, columnspan=2, sticky="w", pady=(6, 0))
+        if self._field_editor_factory is not None:
+            self.edit_map_button = ttk.Button(
+                self, text="编辑地图…", name="open_field_editor", command=self._open_field_editor,
+            )
+            self.edit_map_button.grid(row=10, column=1, sticky="e", pady=(6, 0))
         if _reviewed_source_runner(self.godot, self.paired_root) is not None:
             self.reviewed_sample_button = ttk.Button(
                 self, text="试玩受审寻路示例", command=self._play_reviewed_sample, name="play_reviewed_sample",
@@ -681,8 +688,33 @@ class Composer(ttk.Frame):
         station = self.relay_site.current() if terrain == compose.RELAY_TERRAIN else None
         return terrain, station, self.routes.get(), self.fog.get(), self.scout_names
 
+    def _open_field_editor(self):
+        if self._field_editor_factory is None:
+            return
+        if self._field_editor is not None and self._field_editor.winfo_exists():
+            child = self._field_editor.winfo_toplevel()
+            child.deiconify()
+            child.lift()
+            child.focus_set()
+            return
+        try:
+            self._field_editor = self._field_editor_factory(
+                self.winfo_toplevel(), admit_local_path=compose._local_manifest,
+                play_verified_board=self._play_editor_board,
+            )
+        except (OSError, ValueError, RuntimeError, tk.TclError):
+            self.status.set("未能打开配套地图编辑器。请检查安装，当前组合没有改动。")
+
+    def _play_editor_board(self, cells, routes, fog):
+        # The editor has already re-read and matched its saved map. Only the
+        # canonical cells, not the source filename, reach the paired Player.
+        self._play_paired_board(cells.decode("ascii").replace("\n", ""), routes, fog)
+
     def _request_close(self):
         window = self.winfo_toplevel()
+        editor = self._field_editor
+        if editor is not None and editor.winfo_exists() and not editor.confirm_close():
+            return
         if self.parent_value is not None and self._draft_state() != self._clean_draft:
             if not messagebox.askokcancel("放弃未保存的改动？", "当前草稿尚未保存。确定放弃改动并关闭吗？",
                                           parent=window, default=messagebox.CANCEL):
@@ -1722,6 +1754,16 @@ class Composer(ttk.Frame):
                         pass
             raise
 
+    def _play_paired_board(self, board, routes, fog):
+        if self.paired_root is None or self._preview_running():
+            raise RuntimeError("The paired player is unavailable or already running.")
+        fog = None if fog in (NO_FOG, "none") else fog
+        if routes not in ROUTE_COMPONENT_DETAILS or (fog is not None and fog not in FOG_COMPONENT_DETAILS):
+            raise ValueError("请选择内置寻路与迷雾。")
+        value = dict(schema=1, terrain="chunk_map", orders="rts_units",
+                     routes=routes, fog=fog, snapshot="local_json")
+        self._start_volatile_preview(value, board=board)
+
     def _play_authored_map(self):
         runner = _authored_source_runner(self.godot, self.paired_root)
         if (self.paired_root is None and runner is None) or self._preview_running():
@@ -1733,13 +1775,7 @@ class Composer(ttk.Frame):
         if self.paired_root is not None:
             try:
                 board = read_paired_authored_board(Path(path))
-                routes, fog = self.routes.get(), self.fog.get()
-                fog = None if fog == NO_FOG else fog
-                if routes not in ROUTE_COMPONENT_DETAILS or (fog is not None and fog not in FOG_COMPONENT_DETAILS):
-                    raise ValueError("请先选择内置寻路与迷雾。")
-                value = dict(schema=1, terrain="chunk_map", orders="rts_units",
-                             routes=routes, fog=fog, snapshot="local_json")
-                self._start_volatile_preview(value, board=board)
+                self._play_paired_board(board, self.routes.get(), self.fog.get())
             except (OSError, ValueError, RuntimeError):
                 self.status.set("未试玩。请选择本机普通 .txt 地图（24×32，A/B 各一），并确认配套播放器完整。")
             else:

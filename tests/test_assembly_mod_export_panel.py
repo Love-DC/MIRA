@@ -121,17 +121,18 @@ class AssemblyModExportPanelTests(unittest.TestCase):
             failures = []
 
             def press_visible_button(attempt=0):
-                # Native Windows geometry may not yet have processed its map
-                # message even though Tk's idle layout callbacks have run.
-                if not root.winfo_viewable() and attempt < 30:
+                # Windows maps child widgets separately from their already
+                # visible toplevel. Wait for the actual button, not just root.
+                buttons = [item for frame in root.winfo_children() for item in frame.winfo_children()
+                           if isinstance(item, ttk.Button)]
+                mapped = root.winfo_viewable() and len(buttons) == 1 and buttons[0].winfo_viewable()
+                if not mapped and attempt < 30:
                     root.after(50, lambda: press_visible_button(attempt + 1))
                     return
                 try:
                     self.assertTrue(root.winfo_viewable(),
                                     "the real Windows Tk panel did not become visible")
                     self.assertEqual(root.title(), "Assembly · 导出数据 MOD")
-                    buttons = [item for frame in root.winfo_children() for item in frame.winfo_children()
-                               if isinstance(item, ttk.Button)]
                     self.assertEqual([item.cget("text") for item in buttons], ["导出 MOD ZIP…"])
                     self.assertTrue(buttons[0].winfo_viewable(), "export button did not become visible")
                     self.assertTrue(buttons[0].instate(["!disabled"]), "export button was disabled")
