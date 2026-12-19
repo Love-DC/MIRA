@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from unittest.mock import patch
 
 from creator_mod_library_smoke import enter_exact_folder
 from creator_visible_smoke import (
-    button_offset, click, fill_save_dialog, foreground, process_path, space, tab_hops, tab_through,
-    user, wait_for, window,
+    button_offset, click, fill_save_dialog, foreground, keypress, process_path, rendered_board,
+    space, tab_hops, tab_through, user, wait_for, window,
 )
 
 
@@ -100,7 +101,116 @@ def diagnostic(stage, state):
           flush=True)
 
 
-def main():
+def standard_library_preset(root, fixture):
+    """Drive the actual standard MOD library with deterministic picker answers."""
+    import tkinter as tk
+    from desktop.mod_import_ui import LIBRARY_NAME, show_library
+    from assembly_mod_profile import export_assembly_mod
+
+    packets = []
+    for version, values in ((1, {"routes": "grid_astar", "fog": "simple_fog"}),
+                            (2, {"routes": "external", "fog": None})):
+        package = fixture / f"version-{version}.zip"
+        descriptor = export_assembly_mod(package, "studio.installed_route", version, values)
+        packets.append((package, descriptor))
+    show_library(root, fixture)
+    root.update()
+    window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+    body = window.nametowidget("library")
+    listing = body.nametowidget("records")
+
+    def click_source(widget, point=None):
+        x, y = point or (widget.winfo_width() // 2, widget.winfo_height() // 2)
+        for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+            widget.event_generate(event, x=x, y=y)
+            root.update()
+
+    for package, _ in packets:
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(package)),
+              patch("tkinter.messagebox.showinfo") as receipt,
+              patch("tkinter.messagebox.showerror", side_effect=RuntimeError("valid local MOD was rejected"))):
+            click_source(body.nametowidget("import_single_zip"))
+            receipt.assert_called_once()
+    expected = packets[-1][1]
+    row = next(i for i, text in enumerate(listing.get(0, "end"))
+               if text.startswith(expected["sha256"][:12]))
+    listing.see(row)
+    root.update()
+    _, y, _, height = listing.bbox(row)
+    click_source(listing, (8, y + height // 2))
+    if listing.curselection() != (row,):
+        raise RuntimeError("Standard library did not select the exact version-2 row")
+    preset = fixture / "standard-export.json"
+    with (patch("tkinter.filedialog.asksaveasfilename", return_value=str(preset)),
+          patch("tkinter.messagebox.showerror", side_effect=RuntimeError("exact preset was not saved"))):
+        click_source(body.nametowidget("actions.export_preset"))
+    exact = {"version": 2, "sha256": expected["sha256"], "enabled": True}
+    if json.loads(preset.read_bytes()) != {"schema": 1, "pins": {expected["id"]: exact}}:
+        raise RuntimeError("Standard library did not export just the explicit exact pin")
+    vault = fixture / LIBRARY_NAME
+    if {item.stem for item in vault.iterdir()} != {record["sha256"] for _, record in packets}:
+        raise RuntimeError("Standard MOD vault missing a distinct version")
+    window.destroy()
+    print("MIRA_GUI preset_standard=two_versions exact_v2_clicked=1 explicit_export=1", flush=True)
+    return vault, preset, packets
+
+
+def direct_preset_checkpoint(player, expected, profile, temporary, fixture):
+    """Create one real normal checkpoint with a moved scout, in the isolated profile."""
+    from composer_ui import preview_args, save_new_selection
+
+    def snapshots():
+        return {path: (path.stat().st_mtime_ns, path.read_bytes())
+                for path in profile.rglob("selection-v1-*.json") if path.is_file()}
+
+    def tile_pointer(handle, position, down, up):
+        rect = W.RECT()
+        if not user.GetClientRect(handle, ctypes.byref(rect)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        scale = min(rect.right / 960, rect.bottom / 660)
+        x, y = position
+        point = W.POINT(round((rect.right - 960 * scale) / 2 + (24 + 24 * x + 12) * scale),
+                        round((rect.bottom - 660 * scale) / 2 + (64 + 24 * y + 12) * scale))
+        if not user.ClientToScreen(handle, ctypes.byref(point)) or not user.SetCursorPos(point.x, point.y):
+            raise RuntimeError("normal Player pointer could not reach the neutral tile")
+        user.mouse_event(down, 0, 0, 0, 0)
+        user.mouse_event(up, 0, 0, 0, 0)
+
+    recipe = fixture / "same-normal-composition.json"
+    if error := save_new_selection(recipe, expected):
+        raise RuntimeError(error)
+    title = "MIRA Assembly Field"
+    if snapshots() or window(title):
+        raise RuntimeError("Expected an empty direct-preset fixture profile")
+    proc = subprocess.Popen(preview_args(None, recipe, expected, paired_root=player.parent.parent), cwd=player.parent,
+                            env={**os.environ, "APPDATA": str(profile), "LOCALAPPDATA": str(profile),
+                                 "TMP": str(temporary), "TEMP": str(temporary)})
+    try:
+        handle = wait_for(lambda: window(title), "dedicated normal Player checkpoint")
+        if process_path(handle) != player:
+            raise RuntimeError("Expected the exact paired Player")
+        foreground(handle, "normal Player for pre-flight checkpoint")
+        wait_for(rendered_board(handle, [(15, 5)], (16, 4), (3, 4), (5, 6)), "fog-off map and original scout pixels")
+        tile_pointer(handle, (3, 4), 0x0002, 0x0004)
+        tile_pointer(handle, (7, 4), 0x0008, 0x0010)
+        wait_for(rendered_board(handle, [(15, 5)], (16, 4), (7, 4), (5, 6)), "moved normal scout pixels")
+        keypress(0x74)
+        wait_for(snapshots, "actual normal checkpoint with distinct position")
+        if not user.PostMessageW(handle, 0x0010, 0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not window(title), "normal checkpoint process window closes")
+        proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=5)
+    before = snapshots()
+    if len(before) != 1:
+        raise RuntimeError("Expected only the real normal composition's checkpoint")
+    return snapshots, before
+
+
+def main(*, direct=False):
     import tkinter as tk
 
     install, work = (Path(argument).resolve() for argument in sys.argv[1:3])
@@ -111,20 +221,30 @@ def main():
 
     fixture = work / "creator-preset-proof"
     fixture.mkdir()
-    library = fixture / "library"
     profile = fixture / "profile"
     temporary = fixture / "temporary"
-    for folder in (library, profile, temporary):
+    for folder in (profile, temporary):
         folder.mkdir(mode=0o700)
-    archive = fixture / "route-and-fog.zip"
     expected_bits = {"routes": "external", "fog": None}
-    export_assembly_mod(archive, "studio.installed_preset", 1, expected_bits)
-    pin = import_assembly_mod(archive, library)
-    preset = fixture / "pinned-preset.json"
-    preset.write_text(json.dumps({"schema": 1, "pins": {pin.mod_id: {
-        "version": pin.version, "sha256": pin.sha256, "enabled": True,
-    }}}), encoding="utf-8")
-    unchanged = {file: file.read_bytes() for file in (archive, preset, *library.iterdir())}
+    if direct:
+        source_root = tk.Tk()
+        try:
+            library, preset, archives = standard_library_preset(source_root, fixture)
+        finally:
+            source_root.destroy()
+        archive_paths = tuple(archive for archive, _ in archives)
+    else:
+        library = fixture / "library"
+        library.mkdir(mode=0o700)
+        archive = fixture / "route-and-fog.zip"
+        export_assembly_mod(archive, "studio.installed_preset", 1, expected_bits)
+        pin = import_assembly_mod(archive, library)
+        preset = fixture / "pinned-preset.json"
+        preset.write_text(json.dumps({"schema": 1, "pins": {pin.mod_id: {
+            "version": pin.version, "sha256": pin.sha256, "enabled": True,
+        }}}), encoding="utf-8")
+        archive_paths = (archive,)
+    unchanged = {file: file.read_bytes() for file in (*archive_paths, preset, *library.iterdir())}
 
     creator = install / "_internal/creator/MIRA-Composer.exe"
     player = creator.parent / "_internal/assembly-player/MIRA-Assembly.exe"
@@ -135,9 +255,15 @@ def main():
     folder_title = "选择本地 MOD 库"
     preset_title = "试用本地 MOD 预设"
     confirm_title = "选择如何使用此预设"
+    if direct:
+        snapshots, prior_checkpoint = direct_preset_checkpoint(
+            player, {**compose.new_selection(), **expected_bits}, profile, temporary, fixture)
     root = tk.Tk()
     try:
-        layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
+        sys.path.insert(0, str(repo / "examples/assembly-authored-field"))
+        from hosted_field_editor import open_hosted_field_editor
+        layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True,
+                          field_editor_factory=open_hosted_field_editor)
         chooser = layout.nametowidget("local_mod_actions.choose_local_library")
         choose_offset = button_offset(root, chooser)
         # Only derive the same-build Tk tab order in this source calibration.
@@ -150,6 +276,9 @@ def main():
         preset_hops = tab_hops(chooser, layout.preset_trial_button)
         layout.status.set("已应用到草稿，尚未保存或启用 MOD。" + layout._mod_draft_preview_hint())
         draft_offset = button_offset(root, layout.draft_play_button)
+        preset_offset = button_offset(root, layout.preset_trial_button)
+        layout.status.set("已启动预设的临时试玩。不读写原进度，不会保存或修改草稿。")
+        untouched_save_offset = button_offset(root, layout.save_button)
     finally:
         root.destroy()
 
@@ -173,7 +302,7 @@ def main():
         enter_exact_folder(folder, library)
         wait_for(lambda: not owned(folder_title), "visit vault and close picker")
         foreground(app, "Creator after choosing vault")
-        expected_status = "已选本地 MOD 库：library。仅本次会话使用，不会启用 MOD。"
+        expected_status = f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。"
         diagnostic("before_click", inspect_native_creator(app, expected_status))
         # Native folder selection restores focus to the chooser. Traverse the
         # actual window with desktop keys, as in the installed local ZIP proof.
@@ -189,18 +318,30 @@ def main():
             raise
         diagnostic("picker_ready_native", creator_dialog_flags(app, preset_title))
         fill_save_dialog(dialog, preset)
-        confirm = wait_for(lambda: owned(confirm_title), "explicit draft-only confirmation")
-        # Safe default is Cancel; one Tab wraps to Apply without pressing Play.
-        foreground(confirm, "Creator preset action dialog")
-        tab_through(confirm, 1)
-        space()
-        wait_for(lambda: not owned(confirm_title), "confirm draft-only application")
-        if window(game_title) or list(temporary.glob("mira-assembly-draft-*")):
-            raise RuntimeError("Preset application implicitly launched Player")
-        print("MIRA_GUI installed_preset=confirmed_without_launch", flush=True)
-
-        foreground(app, "Creator after preset confirmation")
-        click(app, draft_offset, "explicitly play the unsaved preset draft")
+        confirm = wait_for(lambda: owned(confirm_title), "explicit preset action confirmation")
+        if direct:
+            foreground(confirm, "Cancel the first reviewed preset")
+            keypress(0x1B)
+            wait_for(lambda: not owned(confirm_title), "close receipt without choosing Play")
+            if window(game_title) or list(temporary.glob("mira-assembly-draft-*")) or snapshots() != prior_checkpoint:
+                raise RuntimeError("Cancelling launched a Player or changed the checkpoint")
+            click(app, preset_offset, "review the same exact preset again")
+            fill_save_dialog(wait_for(lambda: owned(preset_title), "second preset picker"), preset)
+            confirm = wait_for(lambda: owned(confirm_title), "second explicit preset action")
+            foreground(confirm, "Choose temporary preview")
+            tab_through(confirm, 2)  # Cancel -> Apply -> Play; no action is preselected.
+            space()
+            wait_for(lambda: not owned(confirm_title), "close receipt after explicit Play")
+        else:
+            foreground(confirm, "Creator preset action dialog")
+            tab_through(confirm, 1)  # Cancel -> Apply, not Play.
+            space()
+            wait_for(lambda: not owned(confirm_title), "confirm draft-only application")
+            if window(game_title) or list(temporary.glob("mira-assembly-draft-*")):
+                raise RuntimeError("Preset application implicitly launched Player")
+            print("MIRA_GUI installed_preset=confirmed_without_launch", flush=True)
+            foreground(app, "Creator after preset confirmation")
+            click(app, draft_offset, "explicitly play the unsaved preset draft")
         handle = wait_for(lambda: window(game_title), "same-install paired Player window")
         if process_path(handle) != player:
             raise RuntimeError("Unexpected Player executable")
@@ -208,15 +349,38 @@ def main():
                           "live temporary preset recipe")
         if json.loads(recipe.read_bytes()) != {**compose.new_selection(), **expected_bits}:
             raise RuntimeError("Paired Player did not receive the exact preset selections")
+        if direct:
+            foreground(handle, "fixed paired Player reveals real fog-off board")
+            wait_for(rendered_board(handle, [(15, 5)], (16, 4), (3, 4), (5, 6)), "fog-off map and original scout pixels")
+            keypress(0x78)  # F9 must not restore the moved normal scout.
+            time.sleep(0.3)
+            wait_for(rendered_board(handle, [(15, 5)], (16, 4), (3, 4), (5, 6)), "fog-off map and original scout pixels")
+            keypress(0x74)
+            time.sleep(0.3)
+            if snapshots() != prior_checkpoint:
+                raise RuntimeError("Temporary preset Play changed the existing normal checkpoint")
         if not user.PostMessageW(handle, 0x0010, 0, 0):
             raise RuntimeError("Could not close paired Player")
         wait_for(lambda: not window(game_title) and not recipe.parent.parent.exists(),
                  "paired Player exit and disposable draft cleanup")
         if (any(file.read_bytes() != expected for file, expected in unchanged.items())
-                or set(library.iterdir()) != set(unchanged) - {archive, preset}
-                or list(profile.rglob("selection-v1-*.json"))):
+                or set(library.iterdir()) != set(unchanged) - {preset, *archive_paths}
+                or (snapshots() != prior_checkpoint if direct else list(profile.rglob("selection-v1-*.json")))):
             raise RuntimeError("Installed preset proof mutated fixture inputs or a checkpoint")
-        print("MIRA_GUI installed_preset=exact_routes_and_fog paired_player=explicit cleanup=passed", flush=True)
+        if direct:
+            proposed = fixture / "verify-unchanged-creator-draft.json"
+            click(app, untouched_save_offset, "show original Creator draft in a fresh fixture output")
+            output = wait_for(lambda: owned("另存新组合"), "installed preview's unchanged draft Save As")
+            fill_save_dialog(output, proposed)
+            wait_for(lambda: proposed.is_file() and proposed.stat().st_size > 0, "test-only draft comparison file")
+            if (json.loads(proposed.read_bytes()) != compose.new_selection()
+                    or snapshots() != prior_checkpoint
+                    or any(file.read_bytes() != expected for file, expected in unchanged.items())):
+                raise RuntimeError("Temporary preset Play changed original draft, vault, source or checkpoint")
+            print("MIRA_GUI installed_direct_preset=cancel_no_launch exact_v2_recipe fog_off_pixels "
+                  "normal_checkpoint_unchanged draft_unchanged cleanup=passed", flush=True)
+        else:
+            print("MIRA_GUI installed_preset=exact_routes_and_fog paired_player=explicit cleanup=passed", flush=True)
     finally:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
