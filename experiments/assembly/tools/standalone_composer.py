@@ -134,10 +134,15 @@ def main(argv=None):
             parser.error("a received work cannot be opened in verification mode")
         run_smoke(args.verify_save, verify_player=args.verify_player)
         return
+    editor_factory = None
+    if PAIRED_ROOT is not None:
+        from hosted_field_editor import open_hosted_field_editor
+        editor_factory = open_hosted_field_editor
+
     root = tk.Tk()
     composer = composer_ui.Composer(
         root, preview_available=PAIRED_ROOT is not None, paired_root=PAIRED_ROOT,
-        allow_library_choice=PAIRED_ROOT is not None,
+        allow_library_choice=PAIRED_ROOT is not None, field_editor_factory=editor_factory,
     )
     if args.work is not None:
         _receive_startup_work(composer, args.work)
