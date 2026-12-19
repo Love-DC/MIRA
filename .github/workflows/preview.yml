@@ -187,6 +187,7 @@ jobs:
         run: |
           ./packaging/windows/test-native-security.ps1 -FixtureRoot (Join-Path $env:RUNNER_TEMP 'mira-pinned-windows')
       - name: Install, start and uninstall the preview in an isolated runner directory
+        timeout-minutes: 12
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -199,6 +200,7 @@ jobs:
           $shortcutName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview with Creator.lnk' } else { 'MIRA Preview.lnk' }
           $shortcut = Join-Path (Join-Path $programs $group) $shortcutName
           function Install-Preview([string]$log) {
+            Write-Host "MIRA_INSTALL_STAGE install.start ($log)"
             $start = Start-Process -FilePath $setup -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOCANCEL',
               '/SP-', ('/GROUP="' + $group + '"'), ('/DIR="' + $installed + '"'), ('/LOG="' + (Join-Path $work $log) + '"')
@@ -211,6 +213,7 @@ jobs:
             }
             'Start menu shortcut points to the GUI executable without arguments' |
               Tee-Object -FilePath (Join-Path $work 'shortcut.log') -Append
+            Write-Host "MIRA_INSTALL_STAGE install.ok ($log)"
           }
           $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
           $appName = if ($env:MIRA_PACK_CREATOR -eq '1') { 'MIRA Preview with Creator' } else { 'MIRA Preview' }
@@ -219,6 +222,7 @@ jobs:
           $otherKey = Join-Path $uninstallRoot ($otherName + '_is1')
           $otherBefore = Get-ItemProperty -LiteralPath $otherKey -Name DisplayName, UninstallString -ErrorAction SilentlyContinue | ConvertTo-Json -Compress
           Install-Preview 'setup.log'
+          Write-Host 'MIRA_INSTALL_STAGE license-check.start'
           foreach ($name in @('GridSearch-LICENSE.txt', 'GridSearch.md')) {
             $installedNotice = Join-Path $installed "licenses/assembly/$name"
             if ($env:MIRA_PACK_CREATOR -eq '1') {
@@ -259,8 +263,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Installed Creator preset proof failed' }
           } elseif ($env:MIRA_PACK_CREATOR -eq '1' -and '${{ runner.environment }}' -eq 'github-hosted') {
             $env:PYTHONPATH = $PWD.Path
+            Write-Host 'MIRA_INSTALL_STAGE mod-library-smoke.start'
             python packaging/windows/creator_mod_library_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-mod-library.log')
             $modLibraryProof = $LASTEXITCODE
+            Write-Host "MIRA_INSTALL_STAGE mod-library-smoke.exit=$modLibraryProof"
+            Write-Host 'MIRA_INSTALL_STAGE creator-visible-smoke.start'
             python packaging/windows/creator_visible_smoke.py $installed $work | Tee-Object -FilePath (Join-Path $work 'creator-visible.log')
             $visibleCreatorProof = $LASTEXITCODE
             Write-Host "Installed proof exit codes: local MOD library=$modLibraryProof; visible creator/player=$visibleCreatorProof"
@@ -305,10 +312,12 @@ jobs:
           $env:LOCALAPPDATA = $userData
 
           function Remove-Preview([string]$log) {
+            Write-Host "MIRA_INSTALL_STAGE uninstall.start ($log)"
             $remove = Start-Process -FilePath (Join-Path $installed 'unins000.exe') -ArgumentList @(
               '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/LOG="' + (Join-Path $work $log) + '"')
             ) -Wait -PassThru
             if ($remove.ExitCode -ne 0 -or (Test-Path $launcher) -or (Test-Path $cli) -or (Test-Path -LiteralPath $shortcut)) { throw "Uninstall failed: $($remove.ExitCode)" }
+            Write-Host "MIRA_INSTALL_STAGE uninstall.ok ($log)"
           }
           Remove-Preview 'remove.log'
           Install-Preview 'setup-reinstall.log'
@@ -336,6 +345,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: {name: "${{ env.MIRA_PACK_CREATOR == '1' && 'mira-windows-with-creator-test-only' || 'frontier-hub-windows-preview-test-only' }}", path: packaging/windows/output/*.exe, if-no-files-found: error}
   android-preview:
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'windows-with-creator') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

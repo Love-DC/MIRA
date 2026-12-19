@@ -244,7 +244,95 @@ def check_draft(player, title, creator_window, offsets, temporary, profile, env,
           flush=True)
 
 
-def main():
+def check_installed_authored_map(player, title, creator, creator_window, offset, temporary, profile, work):
+    """Use the installed dialog, then look at the real Player framebuffer."""
+    wall_cells = ((5, 4), (5, 5))
+    first, second = (3, 4), (10, 5)
+    board = [list("." * 32) for _ in range(24)]
+    for x, y in wall_cells:
+        board[y][x] = "#"
+    for (x, y), name in ((first, "A"), (second, "B")):
+        board[y][x] = name
+    original = ("\r\n".join("".join(row) for row in board) + "\r\n").encode("ascii")
+    source = work / "authored field.txt"
+    source.write_bytes(original)
+    def snapshots():
+        return {p.relative_to(profile): (p.stat().st_mtime_ns, sha256(p.read_bytes()).hexdigest())
+                for p in profile.rglob("selection-v1-*.json") if p.is_file()}
+
+    protected = snapshots()
+    if len(protected) != 1 or window(title):
+        raise RuntimeError("Need the earlier ordinary checkpoint and no open Player")
+    click(creator_window, offset, "installed Creator authored map button")
+    dialog_title = "选择本机自绘地图"
+    dialog = wait_for(lambda: window(dialog_title), "installed Creator native authored map picker")
+    if process_path(dialog) != creator:
+        raise RuntimeError("Authored-map picker is not owned by the installed Creator executable")
+    fill_save_dialog(dialog, source)
+    wait_for(lambda: not window(dialog_title), "authored map picker closes")
+    handle = wait_for(lambda: window(title), "installed paired Player displays authored map")
+    if process_path(handle) != player:
+        raise RuntimeError("Authored map did not open the same installed Player")
+    recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
+                      "live volatile authored map recipe")
+    if json.loads(recipe.read_bytes())["fog"] is not None:
+        raise RuntimeError("Authored map did not keep the explicitly selected no-fog component")
+
+    user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+    user.GetDC.argtypes = (W.HWND,)
+    user.GetDC.restype = W.HDC
+    user.ReleaseDC.argtypes = (W.HWND, W.HDC)
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi.GetPixel.argtypes = (W.HDC, ctypes.c_int, ctypes.c_int)
+    gdi.GetPixel.restype = W.DWORD
+
+    def visible_authored_tiles():
+        if user.GetForegroundWindow() != handle:
+            return False
+        rect = W.RECT()
+        if not user.GetClientRect(handle, ctypes.byref(rect)):
+            return False
+        scale = min(rect.right / 960, rect.bottom / 660)
+        margins = ((rect.right - 960 * scale) / 2, (rect.bottom - 660 * scale) / 2)
+        desktop = user.GetDC(None)
+        if not desktop:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            # Check actual pixels in the hardware-rendered client. Include the
+            # adjacent open tile so a uniformly colored region cannot pass.
+            samples = [*((cell, (139, 105, 84)) for cell in wall_cells),
+                       ((6, 4), (59, 100, 100)),
+                       (first, (255, 211, 140)), (second, (165, 233, 242))]
+            for (x, y), rgb in samples:
+                point = W.POINT(round(margins[0] + (24 + 24 * x + 12) * scale),
+                                round(margins[1] + (64 + 24 * y + 12) * scale))
+                if not user.ClientToScreen(handle, ctypes.byref(point)):
+                    return False
+                color = gdi.GetPixel(desktop, point.x, point.y)
+                if color == 0xFFFFFFFF or any(abs(((color >> (8 * c)) & 255) - wanted) > 8
+                                              for c, wanted in enumerate(rgb)):
+                    return False
+            return True
+        finally:
+            user.ReleaseDC(None, desktop)
+
+    foreground(handle, "installed authored field paints its exact visible tiles")
+    wait_for(visible_authored_tiles, "authored walls, open tile and both actual scouts rendered", timeout=8)
+    keypress(0x78)  # F9 – should not move the authored scouts to old checkpoint cells.
+    time.sleep(0.3)
+    keypress(0x74)  # F5 – should not write or replace any checkpoint.
+    time.sleep(0.3)
+    wait_for(visible_authored_tiles, "F9/F5 leave authored scout and terrain pixels unchanged", timeout=4)
+    if not user.PostMessageW(handle, 0x0010, 0, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    wait_for(lambda: not window(title) and not recipe.parent.parent.exists(), "authored Player and draft close")
+    if source.read_bytes() != original or snapshots() != protected:
+        raise RuntimeError("Authored preview changed the original map or a checkpoint")
+    print("MIRA_GUI authored_map=installed native_picker=creator owned_player=verified "
+          "walls_floor_and_spawns=rendered F9_F5=unchanged cleanup=passed", flush=True)
+
+
+def check_lane(lane):
     from desktop.app import load_catalog, make_window
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
@@ -299,10 +387,17 @@ def main():
     new_offset = button_offset(root, layout.new_button)
     fog_x, fog_y = button_offset(root, layout.fog)
     fog_offset = (fog_x + layout.fog.winfo_width() // 2 - 8, fog_y)
+    initial_fog = layout.fog.current()
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     draft_offset = button_offset(root, layout.draft_play_button)
-    layout._new()
+    authored_offset = button_offset(root, layout.authored_map_button)
+    # Geometry-only source rehearsal must not leave a dirty Tk editor and
+    # block on its real discard modal before the installed test has begun.
+    layout.fog.current(initial_fog)
+    layout.fog.event_generate("<<ComboboxSelected>>")
+    if layout._draft_state() != layout._clean_draft:
+        raise RuntimeError("Source geometry rehearsal did not restore the initial clean draft")
     if not layout._open_package(source.package):
         raise RuntimeError("Source Tk could not calibrate the loaded fixture")
     before_status = layout.status.get()
@@ -317,6 +412,14 @@ def main():
     fog_to_save = tab_hops(layout.fog, layout.save_button)
     print(f"MIRA_GUI work_source_geometry old_save={before_offset} edited_save={after_offset} "
           f"open_to_fog={open_to_fog} fog_to_save={fog_to_save}", flush=True)
+    # Separate bounds/hit evidence at the earlier compact Creator dimensions.
+    root.geometry("481x519")
+    root.update()
+    bx, by = button_offset(root, layout.authored_map_button)
+    hit = root.winfo_containing(root.winfo_rootx() + bx, root.winfo_rooty() + by)
+    if not (0 <= bx < root.winfo_width() and 0 <= by < root.winfo_height()) or hit is not layout.authored_map_button:
+        raise RuntimeError("Compact Creator did not expose the actual authored map button")
+    print("MIRA_GUI authored_button=hit window=481x519", flush=True)
     root.destroy()
 
     destination = work / "B.mira-assembly.zip"
@@ -340,25 +443,31 @@ def main():
         if process_path(composer_window) != creator or window(player_title):
             raise RuntimeError("Unexpected Composer identity or implicit game launch")
         print("MIRA_GUI creator=installed visible_pointer_click=passed", flush=True)
-        def sample_window():
-            if window("另存新组合"):
-                raise RuntimeError("Try sample opened the native Save As dialog")
-            return window(player_title)
+        if lane == "sample":
+            def sample_window():
+                if window("另存新组合"):
+                    raise RuntimeError("Try sample opened the native Save As dialog")
+                return window(player_title)
 
-        sample_start_files = set(profile.rglob("*.json"))
-        click(composer_window, sample_offset, "Composer try-sample button")
-        sample = wait_for(sample_window, "installed sample window without a save dialog")
-        if process_path(sample) != player or destination.exists():
-            raise RuntimeError("Unexpected sample identity or composition save")
-        if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
-            raise ctypes.WinError(ctypes.get_last_error())
-        wait_for(lambda: not sample_window(), "sample window closes", timeout=8)
-        if destination.exists() or set(profile.rglob("*.json")) != sample_start_files:
-            raise RuntimeError("Try sample created a composition or profile JSON")
-        print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
+            sample_start_files = set(profile.rglob("*.json"))
+            click(composer_window, sample_offset, "Composer try-sample button")
+            sample = wait_for(sample_window, "installed sample window without a save dialog")
+            if process_path(sample) != player or destination.exists():
+                raise RuntimeError("Unexpected sample identity or composition save")
+            if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
+                raise ctypes.WinError(ctypes.get_last_error())
+            wait_for(lambda: not sample_window(), "sample window closes", timeout=8)
+            if destination.exists() or set(profile.rglob("*.json")) != sample_start_files:
+                raise RuntimeError("Try sample created a composition or profile JSON")
+            print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
+            return
 
-        check_draft(player, player_title, composer_window, (new_offset, fog_offset, draft_offset),
-                    temporary, profile, isolated(profile, temporary), work)
+        if lane == "authored":
+            check_draft(player, player_title, composer_window, (new_offset, fog_offset, draft_offset),
+                        temporary, profile, isolated(profile, temporary), work)
+            check_installed_authored_map(player, player_title, creator, composer_window, authored_offset,
+                                         temporary, profile, work)
+            return
 
         open_title = "打开组合或作品包"
         save_title = "另存作品包"
@@ -374,19 +483,85 @@ def main():
                     or sha256(source.package.read_bytes()).hexdigest() != source.fingerprint):
                 raise RuntimeError("Unexpected write or launch at " + stage)
 
-        click(composer_window, open_package_offset, "open fixture source")
+        user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+        user.WindowFromPoint.argtypes = (W.POINT,)
+        user.WindowFromPoint.restype = W.HWND
+        user.GetAncestor.argtypes = (W.HWND, W.UINT)
+        user.GetAncestor.restype = W.HWND
+        enum_callback = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        user.EnumWindows.argtypes = (enum_callback, W.LPARAM)
+        user.GetClassNameW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+        user.GetWindowTextW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+        owner_pid = W.DWORD()
+        user.GetWindowThreadProcessId(composer_window, ctypes.byref(owner_pid))
+
+        def owned_windows():
+            result = {}
+            @enum_callback
+            def visit(handle, _):
+                pid = W.DWORD()
+                user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+                if pid.value == owner_pid.value and user.IsWindowVisible(handle):
+                    name = ctypes.create_unicode_buffer(128)
+                    title = ctypes.create_unicode_buffer(128)
+                    user.GetClassNameW(handle, name, len(name))
+                    user.GetWindowTextW(handle, title, len(title))
+                    kind = {open_title: "open_work", save_title: "save_work",
+                            "另存新组合": "save_json"}.get(title.value, "other")
+                    result[handle] = (name.value, kind)
+                return True
+            user.EnumWindows(visit, 0)
+            return result
+
+        def checked_work_click(offset, stage):
+            foreground(composer_window, stage)
+            area, point = W.RECT(), W.POINT(*offset)
+            in_client = (user.GetClientRect(composer_window, ctypes.byref(area))
+                         and 0 <= point.x < area.right and 0 <= point.y < area.bottom)
+            hit = (in_client and user.ClientToScreen(composer_window, ctypes.byref(point))
+                   and user.GetAncestor(user.WindowFromPoint(point), 2) == composer_window)
+            print(f"MIRA_GUI work_click stage={stage} client={area.right}x{area.bottom} "
+                  f"offset={offset} client_hit={bool(hit)}", flush=True)
+            if not hit:
+                raise RuntimeError("Calibrated click did not hit the installed Creator client")
+            click(composer_window, offset, stage)
+
+        checked_work_click(open_package_offset, "open_work")
         fill_save_dialog(dialog(open_title), source.package)
-        wait_for(lambda: next(temporary.glob("mira-assembly-work-*/work/composition.json"), None),
-                 "installed sender imports controlled A")
+        wait_for(lambda: not window(open_title), "native open work picker closes")
+        imported = wait_for(lambda: next(temporary.glob("mira-assembly-work-*/work/composition.json"), None),
+                            "installed sender imports controlled A")
+        if json.loads(imported.read_bytes()) != source.recipe:
+            raise RuntimeError("Installed sender did not unpack the exact source recipe")
         foreground(composer_window, "sender foreground after Open")
-        tab_through(composer_window, open_to_fog)
-        keypress(0x28)  # ttk Combobox <Down> posts its list.
-        commit_no_fog(composer_window)
+        before_popup = set(owned_windows())
+        checked_work_click(fog_offset, "open_work_fog")
+        popup = wait_for(
+            lambda: next((handle for handle, (kind, _) in owned_windows().items()
+                          if handle not in before_popup and kind in ("TkTopLevel", "TkChild")), None),
+            "installed work fog list becomes visible")
+        print("MIRA_GUI work_package=owned_fog_popup_visible", flush=True)
+        key(0x11)
+        try:
+            keypress(0x23)
+        finally:
+            key(0x11, True)
+        time.sleep(0.25)
+        keypress(0x0D)
+        wait_for(lambda: popup not in owned_windows(), "installed work fog list closes after selection")
+        foreground(composer_window, "sender foreground after fog edit")
         assert_unsaved("fog edit")
-        tab_through(composer_window, fog_to_save)
-        space()
-        saver = dialog(save_title)
-        print("MIRA_GUI work_package=keyboard_save_dialog", flush=True)
+
+        def open_save_dialog():
+            checked_work_click(after_offset, "open_save_as")
+            try:
+                return dialog(save_title)
+            except RuntimeError:
+                print("MIRA_GUI work_dialog_kinds=" + repr(sorted(owned_windows().values())), flush=True)
+                raise
+
+        saver = open_save_dialog()
+        print("MIRA_GUI work_package=pointer_save_dialog_owned_by_creator", flush=True)
 
         foreground(saver, "Save As before cancel")
         keypress(0x1B)
@@ -395,15 +570,13 @@ def main():
         assert_unsaved("cancelled save")
         print("MIRA_GUI work_package=cancel_kept_draft_unsaved", flush=True)
 
-        space()
-        fill_save_dialog(dialog(save_title), source.package)
+        fill_save_dialog(open_save_dialog(), source.package)
         wait_for(lambda: not window(save_title), "attempt overwrite of isolated source returns")
         foreground(composer_window, "sender foreground after attempting existing path")
         assert_unsaved("existing source path")
         print("MIRA_GUI work_package=existing_source_preserved", flush=True)
 
-        space()
-        fill_save_dialog(dialog(save_title), destination)
+        fill_save_dialog(open_save_dialog(), destination)
         wait_for(destination.is_file, "explicit B package Save As")
         wait_for(lambda: not window(save_title), "successful B save dialog closes")
         if window(player_title):
@@ -431,6 +604,46 @@ def main():
             if owned is not None and owned.poll() is None:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(owned.pid)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+LANES = ("sample", "authored", "work")
+
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[3] in LANES:
+        check_lane(sys.argv[3])
+        return
+
+    install, work = map(lambda name: Path(name).resolve(), sys.argv[1:3])
+    results = {}
+    for lane in LANES:
+        lane_root = work / ("creator-visible-" + lane)
+        lane_root.mkdir()
+        home = lane_root / "source-home"
+        scratch = lane_root / "source-temp"
+        home.mkdir()
+        scratch.mkdir()
+        env = {**os.environ, "APPDATA": str(home), "LOCALAPPDATA": str(home),
+               "TEMP": str(scratch), "TMP": str(scratch)}
+        print(f"MIRA_GUI_LANE lane={lane} stage=start", flush=True)
+        with (work / ("creator-lane-" + lane + ".log")).open("wb") as lane_log:
+            child = subprocess.Popen(
+                [sys.executable, "-u", str(Path(__file__).resolve()), str(install), str(lane_root), lane],
+                env={**env, "PYTHONIOENCODING": "utf-8"}, stdout=lane_log, stderr=subprocess.STDOUT)
+            try:
+                results[lane] = child.wait(timeout=110)
+            except subprocess.TimeoutExpired:
+                results[lane] = "timeout"
+                # This disposable job owns the harness child and its GUI tree.
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(child.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                               timeout=10)
+                child.wait(timeout=10)
+        print((work / ("creator-lane-" + lane + ".log")).read_text(
+            encoding="utf-8", errors="replace"), end="", flush=True)
+        print(f"MIRA_GUI_LANE lane={lane} result={results[lane]}", flush=True)
+    if any(result != 0 for result in results.values()):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

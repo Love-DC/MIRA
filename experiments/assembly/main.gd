@@ -5,6 +5,7 @@ const ORIGIN := Vector2(24, 64)
 const CELL := 24
 const CANAL_RELAY := preload("res://canal_relay.gd")
 const SCOUT_NAMES := preload("res://scout_names.gd")
+const AUTHORED_TERRAIN := preload("res://authored_draft_terrain.gd")
 const SNAPSHOT_NAMESPACE := "user://mira-assembly/selection-v1-"
 
 const MAX_SELECTION_BYTES := 16 * 1024
@@ -152,7 +153,22 @@ func _ready() -> void:
 		return
 	if (_custom_selection or version == 2) and not _check_custom_selection():
 		return
-	_terrain = _load_provider(str(_manifest.get("terrain")), "terrain.cells")
+
+	var board_option := "--authored-board"
+	var board_index := arguments.find(board_option)
+	if board_index == -1:
+		_terrain = _load_provider(str(_manifest.get("terrain")), "terrain.cells")
+	else:
+		# Authored geometry isn't a component ID or part of any saved composition.
+		if not _draft_preview or arguments.count(board_option) != 1 or board_index + 1 != arguments.size() - 1 \
+				or version != 1 or _manifest.get("terrain") != "chunk_map":
+			_failure = "Use one authored map only at the end of a regular draft preview."
+			return
+		var authored := AUTHORED_TERRAIN.new()
+		if not authored.configure(arguments[board_index + 1]):
+			_failure = "Invalid authored map: expected 24 x 32 cells and exactly one A and B."
+			return
+		_terrain = authored
 	_orders = _load_provider(str(_manifest.get("orders")), "units.orders")
 	_route_id = str(_manifest.get("routes"))
 	_routes = _load_provider(_route_id, "routes.cardinal")
@@ -261,6 +277,33 @@ func _export_smoke() -> void:
 	if not _failure.is_empty() or _route_id != expected or fog_enabled() != expect_fog or unit_cells().size() != 2:
 		printerr("MIRA_ASSEMBLY_SMOKE scene/provider setup failed: ", _failure)
 		get_tree().quit(1)
+		return
+
+	var authored_index := OS.get_cmdline_user_args().find("--authored-board")
+	if authored_index != -1:
+		var cells := unit_cells()
+		var reconstructed := ""
+		for y in range(24):
+			for x in range(32):
+				var cell := Vector2i(x, y)
+				if cell == cells[0]:
+					reconstructed += "A"
+				elif cell == cells[1]:
+					reconstructed += "B"
+				else:
+					reconstructed += "." if is_walkable(cell) else "#"
+		_save()
+		var save_disabled := _status == "Draft preview does not save checkpoints."
+		_load()
+		if reconstructed != OS.get_cmdline_user_args()[authored_index + 1] or not save_disabled \
+				or _status != "Draft preview does not load checkpoints." or unit_cells() != cells \
+				or not _snapshot_path.is_empty() or _relay_active:
+			printerr("MIRA_ASSEMBLY_AUTHORED_DRAFT geometry or checkpoint policy mismatch")
+			get_tree().quit(1)
+			return
+		print("MIRA_ASSEMBLY_AUTHORED_DRAFT geometry=exact route=%s fog=%s save=disabled load=disabled" %
+			[_route_id, str(fog_enabled())])
+		get_tree().quit()
 		return
 	var end := Vector2i(22, 11)
 	var route: Array = _route(unit_cells()[0], end)
