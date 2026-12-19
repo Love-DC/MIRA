@@ -413,9 +413,9 @@ def show_library(root, parent):
         open_manifest_folder.grid(row=8, columnspan=2, sticky="w", pady=(6, 0))
         open_manifest_folder.grid_remove()
 
-    manifest_button = ttk.Button(body, text="另存所选 MOD 清单…", name="stage_manifest",
+    manifest_button = ttk.Button(body, text="另存 MOD 清单…", name="stage_manifest",
                                  command=stage_selected_manifest, state="disabled")
-    manifest_button.grid(row=11, columnspan=2, sticky="w", pady=(6, 0))
+    manifest_button.grid(row=11, columnspan=2, sticky="e", pady=(6, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 

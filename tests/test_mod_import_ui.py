@@ -104,8 +104,35 @@ class ModImportUITests(unittest.TestCase):
         select(1)  # same ID, distinct version; exact selected record wins.
         self.assertTrue(export.winfo_viewable())
         self.assertFalse(export.instate(["disabled"]))
+
+        window.geometry("430x400")
+        window.lift()
+        root.update()
+        receive = body.nametowidget("review_handoff_zip")
+        self.assertEqual(window.winfo_width(), 430)
+        self.assertEqual(receive.winfo_y(), export.winfo_y())
+        self.assertLess(receive.winfo_x() + receive.winfo_width(), export.winfo_x())
+
+        def click(button):
+            x, y = button.winfo_width() // 2, button.winfo_height() // 2
+            self.assertGreaterEqual(button.winfo_width(), button.winfo_reqwidth())
+            self.assertGreaterEqual(button.winfo_rootx(), window.winfo_rootx())
+            self.assertLessEqual(button.winfo_rootx() + button.winfo_width(),
+                                 window.winfo_rootx() + window.winfo_width())
+            self.assertLessEqual(button.winfo_rooty() + button.winfo_height(),
+                                 window.winfo_rooty() + window.winfo_height())
+            self.assertIs(window.winfo_containing(button.winfo_rootx() + x, button.winfo_rooty() + y), button)
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                button.event_generate(event, x=x, y=y)
+                root.update()
+
+        with patch("tkinter.filedialog.askopenfilename", return_value="") as choose_zip:
+            click(receive)
+            choose_zip.assert_called_once()
+            self.assertEqual(list(parent.glob("mira-mod-export-*")), [])
+
         with patch("tkinter.messagebox.showinfo") as info, patch("tkinter.messagebox.showerror") as error:
-            export.invoke()
+            click(export)
             info.assert_called_once()
             self.assertIn(mod_id + ".json", info.call_args.args[1])
             self.assertIn("未安装或启用", info.call_args.args[1])
