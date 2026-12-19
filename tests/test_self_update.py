@@ -70,17 +70,22 @@ class SelfUpdateTests(unittest.TestCase):
         name = self.feed("mira")
         candidate_digest = hashlib.sha256(self.targets[name]).hexdigest()
         transport = LocalFixture(self.targets)
-        updater = self.updater(transport)
-        info = approved_update_info(updater, highest_sequence=3, approved_sequence=4,
+        def new_updater():
+            return self.updater(transport)
+
+        info = approved_update_info(new_updater, highest_sequence=3, approved_sequence=4,
                                     approved_sha256=candidate_digest)
         self.assertEqual((info.version, info.sequence, info.download_size), ("4-test", 4, len(self.targets[name])))
         self.assertTrue(any(path.endswith("catalog.json") for path in transport.requests))
         self.assertTrue(any(path.endswith("/preview.json") or path.endswith(".preview.json")
                             for path in transport.requests))
+        second = approved_update_info(new_updater, highest_sequence=3, approved_sequence=4,
+                                      approved_sha256=candidate_digest)
+        self.assertEqual(second, info)
         for floor, sequence, digest in ((4, 4, candidate_digest), (3, 5, candidate_digest),
                                         (3, 4, "0" * 64)):
             with self.assertRaises(ValueError):
-                approved_update_info(updater, highest_sequence=floor, approved_sequence=sequence,
+                approved_update_info(new_updater, highest_sequence=floor, approved_sequence=sequence,
                                      approved_sha256=digest)
         self.assertFalse(any(path.endswith(".zip") for path in transport.requests))
         self.assert_intact()
@@ -89,7 +94,7 @@ class SelfUpdateTests(unittest.TestCase):
         name = self.feed("platform-check")
         transport = LocalFixture(self.targets)
         with self.assertRaises(ValueError):
-            approved_update_info(self.updater(transport), highest_sequence=3, approved_sequence=4,
+            approved_update_info(lambda: self.updater(transport), highest_sequence=3, approved_sequence=4,
                                  approved_sha256=hashlib.sha256(self.targets[name]).hexdigest())
         self.assertFalse(any(path.endswith(".zip") for path in transport.requests))
         self.assert_intact()
