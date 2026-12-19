@@ -65,6 +65,13 @@ def _open_store_search(value):
     os.startfile(_store_search_url(value), "open")
 
 
+def _open_store_page(app_id):
+    if not is_windows():
+        raise ValueError("此快捷方式仅支持 Windows。")
+    steam_uri(app_id)  # Reuse the identical numeric AppID validation.
+    os.startfile(f"https://store.steampowered.com/app/{app_id}/", "open")
+
+
 def _settings():
     return default_store().parent / "steam-shortcuts.json"
 
@@ -163,6 +170,7 @@ def _show_panel(root, path):
         app_id = selected()
         state = "normal" if app_id is not None else "disabled"
         launch.configure(state=state)
+        store_page.configure(state=state)
         remove.configure(state=state)
         rename_button.configure(state=state)
         rename.configure(state="normal")
@@ -252,6 +260,18 @@ def _show_panel(root, path):
             return
         status.configure(text="已向 Windows 请求通过 Steam 打开，实际启动由 Steam 决定。")
 
+    def open_selected_store_page():
+        app_id = selected()
+        if app_id is None:
+            return
+        try:
+            _open_store_page(app_id)
+        except (OSError, ValueError):
+            status.configure(text="无法打开默认浏览器；快捷方式未改变。")
+            return
+        status.configure(text="已请求打开此游戏的 Steam 官方商店页。")
+
+
     def remove_selected():
         nonlocal entries
         app_id = selected()
@@ -277,6 +297,9 @@ def _show_panel(root, path):
     rename_button.grid(row=4, column=2, sticky="e", padx=(6, 0))
     launch = ttk.Button(panel, name="open_steam_game", text="通过 Steam 打开", command=open_selected)
     launch.grid(row=5, column=0, sticky="w", pady=(8, 0))
+    store_page = ttk.Button(panel, name="open_selected_steam_store", text="打开此游戏的 Steam 商店页",
+                            command=open_selected_store_page)
+    store_page.grid(row=5, column=1, sticky="w", padx=(6, 0), pady=(8, 0))
     remove = ttk.Button(panel, name="remove_steam_game", text="移除快捷方式", command=remove_selected)
     remove.grid(row=5, column=2, sticky="e", pady=(8, 0))
     listing.bind("<<ListboxSelect>>", refresh_buttons)
