@@ -494,6 +494,7 @@ class Composer(ttk.Frame):
         self.saved_names = ()
         self._shared_result = None
         self._last_saved_recipe = None
+        self._saved_playpoint = None
         self.active_package = None
         self.import_origin = None
         self.scout_names = ()
@@ -737,6 +738,7 @@ class Composer(ttk.Frame):
         self._clear_play_selection()
         self._shared_result = None
         self._last_saved_recipe = None
+        self._saved_playpoint = None
         try:
             selection = inspect_selection(compose.new_selection())
         except (OSError, ValueError) as exc:
@@ -925,6 +927,7 @@ class Composer(ttk.Frame):
         self.active_package = self.import_origin = None
         self.copy_lineage_button.grid_remove()
         self._last_saved_recipe = None
+        self._saved_playpoint = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
         self.scout_names = self.parent_names = names
@@ -951,8 +954,8 @@ class Composer(ttk.Frame):
             return
         self.scout_names = dialog.result
         self._preview()
-        if self.import_origin is not None and self.saved_preview is not None:
-            self.status.set(self._received_work_unchanged_hint())
+        if self.saved_preview is not None:
+            self.status.set(self._saved_work_unchanged_hint())
             return
         save_hint = "保存为新组合可保留姓名。" if self.parent_path is None else "另存自己的副本可保留姓名，原件不变。"
         self.status.set("姓名只改显示。" + save_hint + self._draft_preview_action())
@@ -964,6 +967,7 @@ class Composer(ttk.Frame):
         self._forget_mod_trial()
         self.saved_preview = (path, selection)
         self._last_saved_recipe = path
+        self._saved_playpoint = (path, selection, names)
         self.saved_names = names
         self._clean_draft = self._draft_state()
         self.share_button.state(["!disabled"])
@@ -980,19 +984,22 @@ class Composer(ttk.Frame):
         index = self.terrain.current()
         return self._terrain_ids[index] if index >= 0 else None
 
-    def _received_work_unchanged_hint(self):
+    def _saved_work_unchanged_hint(self):
         actions = "可试玩或分享。" if self.preview_configured else "可分享。"
-        return "已恢复到打开时的作品，无需另存。" + actions
+        label = "打开时的作品" if self.import_origin is not None else "已保存的组合"
+        return f"已恢复到{label}，无需另存。" + actions
 
     def _preview(self, _event=None):
         if self.mod_trial is not None and not self._matches_mod_trial():
             self._forget_mod_trial()
         self._clear_play_selection()
-        restored = self.import_origin is not None and self._draft_state() == self._clean_draft
+        restored = self._saved_playpoint is not None and self._draft_state() == self._clean_draft
         if restored:
-            self._remember_saved(self.parent_path, self.parent_value, self.parent_names)
+            # A saved local copy may differ from the originally opened parent.
+            # The ordinary Play/Share entry points revalidate this exact copy.
+            self._remember_saved(*self._saved_playpoint)
         if _event is not None and restored:
-            self.status.set(self._received_work_unchanged_hint())
+            self.status.set(self._saved_work_unchanged_hint())
         elif _event is not None:
             save_hint = "保存为新组合。" if self.parent_path is None else "可另存自己的副本，原件不变。"
             self.status.set("改动未保存。" + save_hint + self._draft_preview_action())
