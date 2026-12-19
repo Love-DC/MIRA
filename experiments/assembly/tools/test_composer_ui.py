@@ -548,6 +548,49 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
         self.assertEqual(dialog.call_args.kwargs["initialdir"], str(self.parent.parent))
 
+    def test_local_saved_copy_becomes_playable_after_reverting_all_component_choices(self):
+        root, ui = self.make_window(godot=self.engine)
+
+        def choose(widget, value):
+            widget.current(list(widget["values"]).index(value))
+            widget.event_generate("<<ComboboxSelected>>")
+            root.update()
+
+        choose(ui.routes, "external")  # Save a copy distinctly different from the parent.
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+            ui.save_button.invoke()
+        expected = self.child.read_bytes()
+        saved_fog = ui.fog.get()
+        choose(ui.routes, "grid_astar")
+        choose(ui.fog, next(item for item in ui.fog["values"] if item != saved_fog))
+        choose(ui.routes, "external")
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertTrue(ui.share_button.instate(["disabled"]))
+        choose(ui.fog, saved_fog)
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        self.assertTrue(ui.share_button.instate(["!disabled"]))
+        self.assertEqual(ui.saved_preview[0], self.child)
+        self.assertIn("无需另存", ui.status.get())
+
+        # No invocation happens on revert, and an explicit click still reads
+        # and checks the restored file rather than launching the parent.
+        with patch("composer_ui.subprocess.Popen") as start:
+            start.assert_not_called()
+            ui.play_button.invoke()
+            start.assert_called_once()
+            self.assertIn(str(self.child), start.call_args.args[0])
+            start.return_value.poll.return_value = 0
+            self.child.write_bytes(self.original)
+            start.reset_mock()
+            ui.play_button.invoke()
+            start.assert_not_called()
+            self.assertTrue(ui.status.get().startswith("未启动试玩"))
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertNotEqual(expected, self.child.read_bytes())
+        ui.new_button.invoke()
+        self.assertIsNone(ui.saved_preview)
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+
     def test_received_work_can_play_and_share_again_after_reverting_draft_choices(self):
         from share_assembly import SUFFIX, pack
 
@@ -2915,5 +2958,8 @@ class ComposerTest(unittest.TestCase):
             process.return_value.poll.return_value = None
             ui.play_button.invoke()
             process.assert_called_once()
+            previous = ui.routes.get()
+            ui.routes.current(next(i for i, value in enumerate(ui.routes["values"]) if value != previous))
             ui.routes.event_generate("<<ComboboxSelected>>")
             self.assertTrue(ui.play_button.instate(["disabled"]))
+            process.assert_called_once()
