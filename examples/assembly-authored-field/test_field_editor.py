@@ -54,6 +54,71 @@ class FieldEditorTest(unittest.TestCase):
             launch.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_source_opens_one_field_work_and_saves_exact_derivative_without_touching_parent(self):
+        import field_work
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root, work_io=field_work)
+        root.update()
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        a, b, c = (folder / (name + field_work.SUFFIX) for name in ("a", "b", "c"))
+        out_txt = folder / "plain-copy.txt"
+        created = field_work.create_work(FIXTURE, a, routes="external", fog="none")
+        before = a.read_bytes()
+
+        def open_into(shell, source):
+            with patch.object(editor.filedialog, "askopenfilename", return_value=str(source)):
+                shell.open_button.invoke()
+
+        def save_as(button, target):
+            with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(target)):
+                button.invoke()
+
+        open_into(tool, a)
+        self.assertEqual((tool.field.bytes(), tool.routes.get(), tool.fog.get()),
+                         (created.board, "external", "none"))
+        self.assertTrue(tool.save_work_button.winfo_viewable())
+        self.assertFalse(tool._has_unsaved_work())
+        tool.fog.set("shadow_fog")
+        with patch.object(editor.messagebox, "askokcancel", return_value=False) as discard:
+            self.assertFalse(tool.confirm_close())
+            discard.assert_called_once()
+        self.assertEqual(tool.field.bytes(), created.board)
+        save_as(tool.save_button, out_txt)  # TXT remains geometry only and does not clean the project.
+        self.assertEqual(out_txt.read_bytes(), created.board)
+        self.assertTrue(tool._has_unsaved_work())
+
+        first = next((x, y) for y, row in enumerate(tool.field.rows) for x, value in enumerate(row) if value == ".")
+        for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+            tool.canvas.event_generate(event, x=first[0] * editor.CELL + 3, y=first[1] * editor.CELL + 3)
+        root.update()
+        altered = tool.field.bytes()
+        self.assertNotEqual(altered, created.board)
+        save_as(tool.save_work_button, a)
+        self.assertIn("未覆盖", tool.status.get())
+        self.assertEqual(a.read_bytes(), before)
+        self.assertTrue(tool._has_unsaved_work())
+        save_as(tool.save_work_button, b)
+        self.assertTrue(b.exists())
+        self.assertFalse(tool._has_unsaved_work())
+        saved_b = b.read_bytes()
+        second_root = tk.Toplevel(root)
+        second = editor.FieldEditor(second_root, work_io=field_work)
+        open_into(second, b)
+        self.assertEqual((second.field.bytes(), second.routes.get(), second.fog.get()),
+                         (altered, "external", "shadow_fog"))
+        self.assertEqual(field_work.read_work(b).direct_parent_sha256, created.fingerprint)
+        second.routes.set("grid_astar")
+        b.write_bytes(before)
+        save_as(second.save_work_button, c)
+        self.assertFalse(c.exists())
+        self.assertTrue(second._has_unsaved_work())
+        self.assertEqual(second.field.bytes(), altered)
+        self.assertEqual(a.read_bytes(), before)
+        self.assertNotEqual(saved_b, b.read_bytes())  # only the explicit external replacement wrote B.
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_restore_baseline_discards_only_current_canvas_after_confirmation(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)

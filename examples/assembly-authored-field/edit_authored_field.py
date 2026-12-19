@@ -72,7 +72,8 @@ class FieldGrid:
 
 
 class FieldEditor(ttk.Frame):
-    def __init__(self, root, *, play_verified_board=None, board_reader=None, initial_board=None):
+    def __init__(self, root, *, play_verified_board=None, board_reader=None, initial_board=None,
+                 work_io=None):
         super().__init__(root, padding=12)
         self.pack(fill="both", expand=True)
         # The host may offer an already trusted player, not an executable path.
@@ -83,6 +84,9 @@ class FieldEditor(ttk.Frame):
         self.field = FieldGrid(self._read_board(FIXTURE) if initial_board is None else initial_board)
         self.saved = None
         self.baseline = self.field.bytes()
+        self.work_io = work_io
+        self._work_source = None
+        self._work_options = None
         self.player = None
         self._player_watch = None
         self._tiles = {}
@@ -114,8 +118,10 @@ class FieldEditor(ttk.Frame):
         self.fog = tk.StringVar(master=root, value="simple_fog")
         for label, var, choices in (("寻路", self.routes, ROUTES), ("迷雾", self.fog, FOGS)):
             ttk.Label(options, text=label).pack(side="left")
-            ttk.Combobox(options, textvariable=var, values=choices, state="readonly",
-                         width=13).pack(side="left", padx=(4, 12))
+            choice = ttk.Combobox(options, textvariable=var, values=choices, state="readonly", width=13)
+            choice.pack(side="left", padx=(4, 12))
+            if self.work_io is not None:
+                choice.bind("<<ComboboxSelected>>", self._work_option_changed)
         self.copy_play_button = ttk.Button(options, text="复制试玩参数", command=self.copy_play_args)
         self.copy_play_button.pack(side="left", padx=(2, 0))
         self.paste_play_button = ttk.Button(options, text="粘贴试玩参数", command=self.paste_play_args)
@@ -124,7 +130,9 @@ class FieldEditor(ttk.Frame):
         actions.pack(fill="x", pady=(7, 0))
         self.new_blank_button = ttk.Button(actions, text="新建空白地图", command=self.new_blank_board)
         self.new_blank_button.pack(side="left", padx=(0, 6))
-        ttk.Button(actions, text="打开文本地图…", command=self.open_board).pack(side="left")
+        self.open_button = ttk.Button(actions, text="打开地图或场地作品…" if self.work_io is not None
+                                      else "打开文本地图…", command=self.open_board)
+        self.open_button.pack(side="left")
         self.save_button = ttk.Button(actions, text="另存地图…", command=self.save_board)
         self.save_button.pack(side="left", padx=6)
         self.play_button = ttk.Button(actions, text="试玩已保存地图…", command=self.play_board)
@@ -134,6 +142,9 @@ class FieldEditor(ttk.Frame):
         self.connectivity_button.pack(side="left", padx=6)
         self.restore_button = ttk.Button(actions, text="恢复原稿…", command=self.restore_baseline)
         self.restore_button.pack(side="left", padx=(6, 0))
+        if self.work_io is not None:
+            self.save_work_button = ttk.Button(self, text="另存场地作品…", command=self.save_field_work)
+            self.save_work_button.pack(anchor="w", pady=(6, 0))
         self.connectivity_status = tk.StringVar(master=root)
         ttk.Label(self, textvariable=self.connectivity_status).pack(anchor="w", pady=(7, 0))
         self.status = tk.StringVar(master=root, value="点选工具后画地图；保存为可分享的普通 .txt。")
@@ -162,7 +173,7 @@ class FieldEditor(ttk.Frame):
                 self._tiles[x, y] = (mark, tile, label)
         if self.show_connections.get():
             self._draw_connectivity()
-        dirty = self.field.bytes() != self.baseline
+        dirty = self._has_unsaved_work()
         ready = "normal" if self.saved is not None and not dirty else "disabled"
         hosted_draft = self.play_verified_board is not None and ready == "disabled"
         self.undo_button.configure(state="normal" if self._undo else "disabled")
@@ -257,27 +268,44 @@ class FieldEditor(ttk.Frame):
             self.status.set(f"{message}；没有写入文件。")
         self._draw()
 
+    def _has_unsaved_work(self):
+        return (self.field.bytes() != self.baseline
+                or (self._work_options is not None and (self.routes.get(), self.fog.get()) != self._work_options))
+
+    def _work_option_changed(self, _event):
+        if self._work_source is not None:
+            self.status.set("场地作品含地图、寻路和迷雾。修改后可另存派生，不会覆盖原件。")
+            self._draw()
+
     def confirm_close(self):
         """Ask about unsaved work without destroying the child or its host."""
-        return self.field.bytes() == self.baseline or messagebox.askokcancel(
-            "丢弃草稿？", "地图还有未保存的改动。", parent=self, default=messagebox.CANCEL)
+        detail = ("场地作品的地图或组件还有未保存的改动。"
+                  if self._work_source is not None else "地图还有未保存的改动。")
+        return not self._has_unsaved_work() or messagebox.askokcancel(
+            "丢弃草稿？", detail, parent=self, default=messagebox.CANCEL)
 
     def _close_window(self):
         if self.confirm_close():
             self.winfo_toplevel().destroy()
 
     def restore_baseline(self):
-        if self.field.bytes() == self.baseline or not messagebox.askokcancel(
-                "恢复原稿？", "返回上次打开、另存或新建时的地图。会丢弃未保存的改动，不改地图文件。",
+        detail = ("返回上次打开或另存时的地图与组件选项，不改文件。"
+                  if self._work_source is not None else
+                  "返回上次打开、另存或新建时的地图。会丢弃未保存的改动，不改地图文件。")
+        if not self._has_unsaved_work() or not messagebox.askokcancel(
+                "恢复原稿？", detail,
                 parent=self, default=messagebox.CANCEL):
             return
         self._forget_strokes()
         self.field = FieldGrid(self.baseline)
+        if self._work_options is not None:
+            self.routes.set(self._work_options[0])
+            self.fog.set(self._work_options[1])
         self.status.set("已恢复原稿；没有读取或写入地图文件。")
         self._draw()
 
     def new_blank_board(self):
-        if self.field.bytes() != self.baseline and not messagebox.askokcancel(
+        if self._has_unsaved_work() and not messagebox.askokcancel(
                 "丢弃草稿？", "新建空白地图会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
             return
         rows = [list("." * 32) for _ in range(24)]
@@ -286,25 +314,78 @@ class FieldEditor(ttk.Frame):
         self._forget_strokes()
         self.field = FieldGrid(blank)
         self.saved, self.baseline = None, blank
+        self._work_source = self._work_options = None
         self.status.set("已新建空白地图。可画墙或移动出生点；尚未保存，也未启动试玩。")
         self._draw()
 
     def open_board(self):
-        source = filedialog.askopenfilename(parent=self, title="打开纯文本地图", filetypes=[("文本地图", "*.txt")])
+        filetypes = [("文本地图", "*.txt")]
+        if self.work_io is not None:
+            filetypes.insert(0, ("场地作品", "*" + self.work_io.SUFFIX))
+        title = "打开地图或场地作品" if self.work_io is not None else "打开纯文本地图"
+        source = filedialog.askopenfilename(parent=self, title=title, filetypes=filetypes)
         if not source:
             return
+        source = Path(source)
+        work = None
         try:
-            incoming = self._read_board(Path(source))
-        except (OSError, ValueError) as error:
+            if self.work_io is not None and source.name.endswith(self.work_io.SUFFIX):
+                work = self.work_io.read_work(source)
+                incoming = work.board
+            else:
+                incoming = self._read_board(source)
+        except (OSError, ValueError, RecursionError) as error:
             self.status.set(f"地图未打开：{error}")
             return
-        if self.field.bytes() != self.baseline and not messagebox.askokcancel(
-                "丢弃草稿？", "打开此地图会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
+        if self._has_unsaved_work() and not messagebox.askokcancel(
+                "丢弃草稿？", "打开此文件会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
             return
         self._forget_strokes()
         self.field = FieldGrid(incoming)
-        self.saved, self.baseline = Path(source), incoming
-        self.status.set("地图已打开。原文件不会被覆盖。")
+        if work is not None:
+            self._remember_field_work(source, work)
+            self.status.set("已打开场地作品。地图与组件可继续编辑；另存派生不会改原件。")
+        else:
+            self._work_source = self._work_options = None
+            self.saved, self.baseline = source, incoming
+            self.status.set("地图已打开。原文件不会被覆盖。")
+        self._draw()
+
+    def _remember_field_work(self, path, work):
+        self.saved = None  # The ordinary saved-TXT player never receives a field-work JSON.
+        self.baseline = work.board
+        self._work_source = (path, work.fingerprint)
+        self._work_options = (work.routes, work.fog)
+        self.routes.set(work.routes)
+        self.fog.set(work.fog)
+
+    def save_field_work(self):
+        if self.work_io is None:
+            return
+        suffix = self.work_io.SUFFIX
+        title = "另存派生场地作品" if self._work_source is not None else "保存新场地作品"
+        target = filedialog.asksaveasfilename(parent=self, title=title, initialfile="my-field" + suffix,
+                                              defaultextension=suffix, confirmoverwrite=False,
+                                              filetypes=[("场地作品", "*" + suffix)])
+        if not target:
+            return
+        target = Path(target)
+        board = self.field.bytes()
+        options = {"routes": self.routes.get(), "fog": self.fog.get()}
+        try:
+            if self._work_source is None:
+                work = self.work_io.write_new_work(board, target, **options)
+            else:
+                source, digest = self._work_source
+                work = self.work_io.derive_from_board(source, target, board=board, expected=digest, **options)
+        except FileExistsError:
+            self.status.set("场地作品已存在，未覆盖。请另选新文件名。")
+            return
+        except (OSError, ValueError, RecursionError) as error:
+            self.status.set(f"未另存场地作品，当前草稿保留：{error}")
+            return
+        self._remember_field_work(target, work)
+        self.status.set(f"已另存 {target.name}。地图和组件在同一文件；未启动试玩。")
         self._draw()
 
     def save_board(self):
@@ -327,8 +408,11 @@ class FieldEditor(ttk.Frame):
         except OSError:
             self.status.set("未保存地图。请检查目标文件夹权限。")
             return
-        self.saved, self.baseline = target, data
-        self.status.set(f"已另存 {target.name}。可分享这个文本文件，或显式试玩。")
+        if self._work_source is not None:
+            self.status.set(f"已导出文本副本 {target.name}，不含组件。场地作品的改动未保存。")
+        else:
+            self.saved, self.baseline = target, data
+            self.status.set(f"已另存 {target.name}。可分享这个文本文件，或显式试玩。")
         self._draw()
 
     def destroy(self):
@@ -456,7 +540,7 @@ class FieldEditor(ttk.Frame):
 
 def main():
     root = tk.Tk()
-    FieldEditor(root)
+    FieldEditor(root, work_io=import_module("field_work"))
     root.mainloop()
 
 

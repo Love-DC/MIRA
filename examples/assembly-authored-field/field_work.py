@@ -72,15 +72,29 @@ def _write_new(path, suffix, data):
         out.write(data)
 
 
-def create_work(board, destination, *, routes, fog):
-    work = FieldWork(player.read_board(board), routes, fog, None)
+def write_new_work(board, destination, *, routes, fog):
+    work = FieldWork(player.check_board(board), routes, fog, None)
     _write_new(destination, SUFFIX, work.payload())
     return work
 
 
+def create_work(board, destination, *, routes, fog):
+    return write_new_work(player.read_board(board), destination, routes=routes, fog=fog)
+
+
 def derive_work(source, destination, *, board=None, routes=None, fog=None, expected=None):
     parent = read_work(source, expected=expected)
-    next_board = player.read_board(board) if board is not None else parent.board
+    data = player.read_board(board) if board is not None else None
+    return _derive(parent, destination, board=data, routes=routes, fog=fog)
+
+
+def derive_from_board(source, destination, *, board, routes, fog, expected):
+    parent = read_work(source, expected=expected)
+    return _derive(parent, destination, board=board, routes=routes, fog=fog)
+
+
+def _derive(parent, destination, *, board, routes, fog):
+    next_board = player.check_board(board) if board is not None else parent.board
     next_routes, next_fog = routes if routes is not None else parent.routes, fog if fog is not None else parent.fog
     if (next_board, next_routes, next_fog) == (parent.board, parent.routes, parent.fog):
         raise ValueError("No changes to derive. Keep using the original work.")

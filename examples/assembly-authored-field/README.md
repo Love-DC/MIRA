@@ -73,6 +73,14 @@ fog. No component choices are written into the map or checkpoint.
 
 ## Experimental A → B → C: a single editable map work
 
+In the source editor started by `edit_authored_field.py`, **打开地图或场地作品…**
+reads a local `.mira-field.json` and fills the map, route and fog controls together.
+Change the map or components, then click **另存场地作品…** to create a separate
+child. The plain-text **另存地图…** button still exports only the map and does
+not save the project's components. Source editor acceptance does not imply the
+installed Creator can import this format. To play the single file, use the
+explicit CLI entry below.
+
 This local experiment is separate from the Creator UI and existing
 `.mira-assembly.zip` format. A `.mira-field.json` keeps the canonical 24×32
 board, two bundled provider IDs and (for derivatives) the SHA-256 of the
