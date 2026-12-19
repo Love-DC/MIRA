@@ -340,6 +340,52 @@ class FieldEditorTest(unittest.TestCase):
             launch.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_history_shortcuts_stay_inside_the_map_editor(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        child = tk.Toplevel(root)
+        tool = editor.FieldEditor(child)
+        tool.new_blank_button.invoke()
+        original = tool.field.bytes()
+        target = Path(self.enterContext(TemporaryDirectory())) / "saved-map.txt"
+        with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(target)):
+            tool.save_button.invoke()
+        root.update()
+        tool.canvas.focus_force()
+        root.update()
+        for event, x in (("<ButtonPress-1>", 2), ("<B1-Motion>", 6), ("<ButtonRelease-1>", 6)):
+            tool.canvas.event_generate(event, x=x * editor.CELL + 3, y=7 * editor.CELL + 3)
+        painted = tool.field.bytes()
+        self.assertNotEqual(painted, original)
+
+        def shortcut(widget, keys):
+            widget.focus_force()
+            root.update()
+            self.assertIs(widget.focus_get(), widget)
+            widget.event_generate(keys)
+            root.update()
+
+        shortcut(tool.canvas, "<Control-KeyPress-z>")
+        self.assertEqual(tool.field.bytes(), original)
+        shortcut(tool.canvas, "<Control-KeyPress-y>")
+        self.assertEqual(tool.field.bytes(), painted)
+        shortcut(tool.canvas, "<Control-KeyPress-z>")
+        shortcut(tool.canvas, "<Control-Shift-KeyPress-Z>")
+        self.assertEqual(tool.field.bytes(), painted)
+
+        field = tk.Entry(child)
+        field.pack()
+        seen = []
+        field.bind("<Control-KeyPress-z>", lambda _event: seen.append(True))
+        shortcut(field, "<Control-KeyPress-z>")
+        self.assertEqual(seen, [True])
+        outside = tk.Button(root)
+        outside.pack()
+        shortcut(outside, "<Control-KeyPress-z>")
+        self.assertEqual(tool.field.bytes(), painted)
+        self.assertEqual(target.read_bytes(), original)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_undo_groups_strokes_and_never_touches_saved_map(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
