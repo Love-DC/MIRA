@@ -445,6 +445,11 @@ def check_installed_hosted_editor(creator, player, player_title, composer, offse
 
 
 def check_lane(lane):
+    if lane == "preset":
+        from creator_preset_smoke import main as check_preset
+
+        check_preset(direct=True)
+        return
     from desktop.app import load_catalog, make_window
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
@@ -791,7 +796,7 @@ def check_lane(lane):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-LANES = ("sample", "authored", "hosted", "work")
+LANES = ("sample", "authored", "hosted", "work", "preset")
 
 
 def main():
