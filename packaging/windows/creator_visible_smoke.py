@@ -337,7 +337,14 @@ def check_installed_authored_map(player, title, creator, creator_window, offset,
           "walls_floor_and_spawns=rendered F9_F5=unchanged cleanup=passed", flush=True)
 
 
-def check_installed_hosted_editor(creator, player, player_title, composer, offsets, temporary, profile, work):
+def check_installed_hosted_editor(creator, player, player_title, composer, offsets, temporary, profile, work, env):
+    from compose_demo import new_selection
+    from composer_ui import preview_args, save_new_selection
+    from field_work_data import FieldWork, SUFFIX
+
+    def snapshots():
+        return {p.relative_to(profile): (p.stat().st_mtime_ns, sha256(p.read_bytes()).hexdigest())
+                for p in profile.rglob("selection-v1-*.json") if p.is_file()}
     def request_close(handle):
         if not user.PostMessageW(handle, 0x0010, 0, 0):
             raise ctypes.WinError(ctypes.get_last_error())
@@ -368,7 +375,7 @@ def check_installed_hosted_editor(creator, player, player_title, composer, offse
                        (rect.top + rect.bottom) // 2 - pointer.y), title + " OK")
         wait_for(lambda: not window(title), "confirm " + title)
 
-    edit, source_size, blank, first_wall, second_wall, fog, save, play, composer_fog = offsets
+    edit, source_size, blank, first_wall, second_wall, fog, save, play, composer_fog, open_work, save_work, play_work = offsets
     foreground(composer, "installed Edit Map")
     user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
     user.WindowFromPoint.argtypes = (W.POINT,)
@@ -443,8 +450,75 @@ def check_installed_hosted_editor(creator, player, player_title, composer, offse
     print("MIRA_GUI hosted_editor=installed drawn=exact saved=exact paired_player=rendered "
           "editor_veto=preserved composer_veto=preserved", flush=True)
 
+    checkpoint_recipe = work / "field-normal-profile-seed.json"
+    config = dict(new_selection(), routes="external", fog=None)
+    if error := save_new_selection(checkpoint_recipe, config):
+        raise RuntimeError(error)
+    normal = subprocess.Popen(preview_args(None, checkpoint_recipe, config, paired_root=player.parent.parent),
+                              env=env, cwd=player.parent)
+    try:
+        handle = wait_for(lambda: window(player_title), "ordinary paired Player seeds a checkpoint")
+        if process_path(handle) != player:
+            raise RuntimeError("Ordinary checkpoint seed has wrong EXE")
+        foreground(handle, "normal paired Player")
+        keypress(0x74)
+        protected = wait_for(snapshots, "ordinary F5 writes a checkpoint")
+        request_close(handle)
+        normal.wait(timeout=10)
+    finally:
+        if normal.poll() is None:
+            normal.terminate()
+            normal.wait(timeout=5)
+    wait_for(lambda: not window(player_title), "ordinary seed window closes")
+
+    a, b = work / ("A" + SUFFIX), work / ("B" + SUFFIX)
+    original = FieldWork(expected, "external", "none", None)
+    a.write_bytes(original.payload())
+    click(editor, open_work, "open cold-authored A in installed Creator")
+    fill_save_dialog(owned("打开地图或场地作品"), a)
+    wait_for(lambda: not window("打开地图或场地作品"), "received A picker closed")
+    confirm_dialog(map_warning)  # Existing dirty TXT is not silently discarded.
+    click(editor, second_wall, "paint wall in the received work")
+    click(editor, save_work, "save received work as B")
+    fill_save_dialog(owned("另存派生场地作品"), b)
+    wait_for(lambda: b.is_file() and not window("另存派生场地作品"), "B work saved as a new file")
+    scene[5][6] = "#"
+    expected_b = ("\n".join("".join(row) for row in scene) + "\n").encode("ascii")
+    derived = FieldWork(expected_b, "external", "none", original.fingerprint)
+    if a.read_bytes() != original.payload() or b.read_bytes() != derived.payload() or window(player_title):
+        raise RuntimeError("A/B bytes or lineage were incorrect, or Save As auto-played")
+    click(editor, play_work, "play exact B using the installed companion")
+    handle = wait_for(lambda: window(player_title), "installed Player opens B")
+    if process_path(handle) != player:
+        raise RuntimeError("Field work did not use bundled Player")
+    b_recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
+                        "exact B volatile recipe")
+    value = json.loads(b_recipe.read_bytes())
+    if value["routes"] != "external" or value["fog"] is not None:
+        raise RuntimeError("Expected exact B bundled room providers")
+    foreground(handle, "installed Player showing B")
+    rendered = rendered_board(handle, ((5, 5), (6, 5)), (7, 5), (4, 4), (24, 4))
+    wait_for(rendered, "both derivative wall pixels and exact starts")
+    keypress(0x78)
+    time.sleep(0.3)
+    keypress(0x74)
+    time.sleep(0.3)
+    wait_for(rendered, "F9/F5 preserve B rendered scene")
+    request_close(handle)
+    wait_for(lambda: not window(player_title) and not b_recipe.parent.parent.exists(),
+             "exact B preview closes and cleans up")
+    if snapshots() != protected or a.read_bytes() != original.payload() or b.read_bytes() != derived.payload():
+        raise RuntimeError("Exact B preview changed A, B or a checkpoint")
+    print("MIRA_GUI installed_field_work=passed parent=exact A=unchanged B=rendered "
+          "F9_F5=unchanged cleanup=passed", flush=True)
+
 
 def check_lane(lane):
+    if lane == "preset":
+        from creator_preset_smoke import main as check_preset
+
+        check_preset(direct=True)
+        return
     from desktop.app import load_catalog, make_window
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
@@ -539,7 +613,8 @@ def check_lane(lane):
         fog_pos = button_offset(child, fog_field)
         fog_pos = (fog_pos[0] + fog_field.winfo_width() // 2 - 8, fog_pos[1])
         hosted_offsets = (edit, edit_source_size, clear, *walls, fog_pos, button_offset(child, editor.save_button),
-                          button_offset(child, editor.play_button), fog_offset)
+                          button_offset(child, editor.play_button), fog_offset, button_offset(child, editor.open_button),
+                          button_offset(child, editor.save_work_button), button_offset(child, editor.play_work_button))
         child.destroy()
     # Geometry-only source rehearsal must not leave a dirty Tk editor and
     # block on its real discard modal before the installed test has begun.
@@ -640,7 +715,7 @@ def check_lane(lane):
 
         if lane == "hosted":
             check_installed_hosted_editor(creator, player, player_title, composer_window,
-                                          hosted_offsets, temporary, profile, work)
+                                          hosted_offsets, temporary, profile, work, isolated(profile, temporary))
             return
 
         open_title = "打开组合或作品包"
@@ -791,7 +866,7 @@ def check_lane(lane):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-LANES = ("sample", "authored", "hosted", "work")
+LANES = ("sample", "authored", "hosted", "work", "preset")
 
 
 def main():
