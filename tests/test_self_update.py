@@ -10,7 +10,7 @@ if CryptoSigner is not None:
     from tuf.api.exceptions import RepositoryError
     from tuf.ngclient import Updater
 
-    from platform_core.self_update import https_plan, preflight
+    from platform_core.self_update import approved_update_info, https_plan, preflight
     from tools.build_preview_feed import build_preview_feed
 
 
@@ -48,9 +48,9 @@ class SelfUpdateTests(unittest.TestCase):
                         for path in output.rglob("*") if path.is_file()}
         return "/targets/" + target
 
-    def updater(self):
+    def updater(self, fetcher=None):
         return Updater(str(self.cache), ORIGIN + "metadata/", target_base_url=ORIGIN + "targets/",
-                       bootstrap=self.root_file.read_bytes(), fetcher=LocalFixture(self.targets))
+                       bootstrap=self.root_file.read_bytes(), fetcher=fetcher or LocalFixture(self.targets))
 
     def assert_intact(self):
         self.assertEqual(self.installed.read_bytes(), b"installed platform unchanged")
@@ -64,6 +64,39 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertNotIn("path", plan)
         with self.assertRaises(ValueError):
             preflight(self.updater(), highest_sequence=4)
+        self.assert_intact()
+
+    def test_approved_mira_candidate_info_requests_metadata_but_never_the_installer(self):
+        name = self.feed("mira")
+        candidate_digest = hashlib.sha256(self.targets[name]).hexdigest()
+        transport = LocalFixture(self.targets)
+        def new_updater():
+            return self.updater(transport)
+
+        info = approved_update_info(new_updater, highest_sequence=3, approved_sequence=4,
+                                    approved_sha256=candidate_digest)
+        self.assertEqual((info.version, info.sequence, info.download_size), ("4-test", 4, len(self.targets[name])))
+        self.assertTrue(any(path.endswith("catalog.json") for path in transport.requests))
+        self.assertTrue(any(path.endswith("/preview.json") or path.endswith(".preview.json")
+                            for path in transport.requests))
+        second = approved_update_info(new_updater, highest_sequence=3, approved_sequence=4,
+                                      approved_sha256=candidate_digest)
+        self.assertEqual(second, info)
+        for floor, sequence, digest in ((4, 4, candidate_digest), (3, 5, candidate_digest),
+                                        (3, 4, "0" * 64)):
+            with self.assertRaises(ValueError):
+                approved_update_info(new_updater, highest_sequence=floor, approved_sequence=sequence,
+                                     approved_sha256=digest)
+        self.assertFalse(any(path.endswith(".zip") for path in transport.requests))
+        self.assert_intact()
+
+    def test_other_signed_application_has_no_approved_mira_candidate(self):
+        name = self.feed("platform-check")
+        transport = LocalFixture(self.targets)
+        with self.assertRaises(ValueError):
+            approved_update_info(lambda: self.updater(transport), highest_sequence=3, approved_sequence=4,
+                                 approved_sha256=hashlib.sha256(self.targets[name]).hexdigest())
+        self.assertFalse(any(path.endswith(".zip") for path in transport.requests))
         self.assert_intact()
 
     def test_other_signed_application_is_not_a_platform_update(self):

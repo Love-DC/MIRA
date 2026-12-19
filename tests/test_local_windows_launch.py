@@ -1309,6 +1309,90 @@ class LocalWindowsLaunchTest(TestCase):
                     root.after_cancel(callback)
                 root.destroy()
 
+    def test_existing_window_button_checks_platform_candidate_only_on_explicit_request(self):
+        import tkinter as tk
+
+        from platform_core.https_transport import ReleaseSourceUnavailable
+        from platform_core.signed_release import SignedReleaseInfo
+
+        def open_window(**options):
+            with patch("desktop.steam_shortcuts.is_windows", return_value=True):
+                try:
+                    return make_window([self.row], **options)
+                except tk.TclError:
+                    if os.environ.get("MIRA_TEST_TK") == "1":
+                        raise
+                    self.skipTest("requires a desktop Tk display")
+
+        def widgets(root, listing):
+            detail = listing.master.grid_slaves(row=1, column=1)[0]
+            return (detail.nametowidget("description"), detail.nametowidget("check_mira_candidate"),
+                    listing.master.nametowidget("preview_help"))
+
+        root, listing, _, _ = open_window()
+        try:
+            root.update()
+            body, button, help_button = widgets(root, listing)
+            self.assertFalse(button.winfo_ismapped())
+            help_button.invoke()
+            root.update()
+            self.assertTrue(button.winfo_viewable())
+            self.assertTrue(button.instate(["disabled"]))
+            self.assertIn("未配置经独立批准的 MIRA 候选版本。没有联网。", body.get("1.0", "end"))
+        finally:
+            root.destroy()
+
+        source = Mock(side_effect=[
+            SignedReleaseInfo("4-test", 4, 12345),
+            ReleaseSourceUnavailable("internal host https://not-for-support.invalid/"),
+            ValueError("internal rejection details and local/cache/root.json"),
+        ])
+        root, listing, _, actions = open_window(platform_update_check=source)
+        try:
+            root.update()
+            body, button, help_button = widgets(root, listing)
+            source.assert_not_called()
+            self.assertFalse(button.winfo_ismapped())
+            help_button.invoke()
+            root.update()
+            source.assert_not_called()
+            self.assertTrue(button.winfo_viewable())
+            self.assertIn("MIRA 本身（不是应用更新）", body.get("1.0", "end"))
+            self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+
+            def click_and_wait(expected):
+                x, y = button.winfo_width() // 2, button.winfo_height() // 2
+                button.event_generate("<Enter>", x=x, y=y)
+                button.event_generate("<ButtonPress-1>", x=x, y=y)
+                root.update()
+                button.event_generate("<ButtonRelease-1>", x=x, y=y)
+                deadline = monotonic() + 3
+                while monotonic() < deadline:
+                    root.update()
+                    current = body.get("1.0", "end")
+                    if expected in current and button.instate(["!disabled"]):
+                        return current
+                    sleep(0.01)
+                self.fail(expected)
+
+            result = click_and_wait("已核对候选：4-test（发行序号 4）")
+            self.assertIn("12345 字节", result)
+            self.assertIn("未下载、安装或运行安装器", result)
+            source.assert_called_once_with()
+            self.assertNotIn("4-test", click_and_wait("已批准的 MIRA 源暂时无法连接"))
+            result = click_and_wait("无法确认签名清单与独立批准的候选一致")
+            self.assertNotIn("internal", result)
+            self.assertNotIn("local/cache", result)
+            self.assertNotIn("not-for-support", result)
+            self.assertEqual(source.call_count, 3)
+            help_button.invoke()
+            root.update()
+            self.assertFalse(button.winfo_ismapped())
+        finally:
+            for callback in root.tk.splitlist(root.tk.call("after", "info")):
+                root.after_cancel(callback)
+            root.destroy()
+
     def test_existing_window_button_retains_failed_update_until_explicit_retry(self):
         import tkinter as tk
         gc.collect()

@@ -95,7 +95,7 @@ def _format_disk_space(free_bytes):
 def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir=None,
                 fixture_download=None, bundled_unavailable=False, open_creator=None,
                 local_windows_test_launch=None, prepare_private_mod_parent=None, build_revision=None,
-                prefer_bundled_preview_fixture=False):
+                prefer_bundled_preview_fixture=False, platform_update_check=None):
     import tkinter as tk
     from tkinter import ttk
     from desktop.steam_shortcuts import add_steam_shortcuts_button, is_windows
@@ -315,6 +315,88 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         place_lifecycle(uninstall_button, 1, 1)
     help_open = False
     lookup = None
+    platform_check_button = None
+    platform_check_running = False
+    platform_check_status = (
+        "未配置经独立批准的 MIRA 候选版本。没有联网。" if platform_update_check is None
+        else "可手动核对经独立批准的 MIRA 候选版本。没有联网。"
+    )
+    platform_check_responses = SimpleQueue()
+
+    def show_preview_detail():
+        info = (
+            (f"构建基准：{build_label}（仅用于核对，不代表是否为最新版本）。\n\n" if windows_library else "")
+        )
+        if platform_check_button is not None:
+            info += f"MIRA 本身（不是应用更新）：{platform_check_status}\n\n"
+        show_detail(
+            info
+            + "不安装任何游戏也可以使用 MIRA。\n\n"
+            "Unbroken Frontier 目前只展示信息，不能通过 MIRA 安装。\n"
+            "要体验安装和切换版本，请在应用库选择「Platform Check」，"
+            "并使用该条目下方的测试面板（如有）。\n\n"
+            "如果应用库为空，Windows 用户可从开始菜单打开「MIRA Preview」，"
+            "查看预览版自带的应用目录。可用 Alt+F4 关闭窗口。"
+            + ("\n应用库按 Enter 查看所选条目，再按 Esc 返回列表。" if windows_library else "")
+        )
+
+    def poll_platform_candidate():
+        nonlocal platform_check_running, platform_check_status
+        try:
+            platform_check_status = platform_check_responses.get_nowait()
+        except Empty:
+            root.after(100, poll_platform_candidate)
+            return
+        platform_check_running = False
+        if help_open:
+            platform_check_button.state(["!disabled"])
+            show_preview_detail()
+
+    def check_platform_candidate():
+        nonlocal platform_check_running, platform_check_status
+        if not help_open or platform_update_check is None or platform_check_running:
+            return
+        from tuf.api.exceptions import DownloadError, RepositoryError
+
+        from platform_core.https_transport import ReleaseSourceUnavailable
+        from platform_core.signed_release import SignedReleaseInfo
+
+        platform_check_running = True
+        platform_check_button.state(["disabled"])
+        platform_check_status = "正在核对签名目录和批准的版本；不下载或运行安装器。"
+        show_preview_detail()
+
+        def worker():
+            try:
+                info = platform_update_check()
+                if not isinstance(info, SignedReleaseInfo):
+                    raise ValueError("expected approved metadata receipt")
+            except ReleaseSourceUnavailable:
+                status = "已批准的 MIRA 源暂时无法连接。请手动重试；未下载安装包。"
+            except (DownloadError, RepositoryError, ValueError):
+                status = "无法确认签名清单与独立批准的候选一致；未下载安装包。"
+            except (OSError, RuntimeError):
+                status = "当前无法读取 MIRA 的可信检查配置；未下载安装包。"
+            else:
+                status = (f"已核对候选：{info.version}（发行序号 {info.sequence}）。"
+                          f"签名清单大小：{info.download_size} 字节。未下载、安装或运行安装器。")
+            platform_check_responses.put(status)
+
+        try:
+            Thread(target=worker, daemon=True).start()
+        except RuntimeError:
+            platform_check_running = False
+            platform_check_status = "未能开始检查；未下载安装包。"
+            platform_check_button.state(["!disabled"])
+            show_preview_detail()
+            return
+        root.after(100, poll_platform_candidate)
+
+    if windows_library and open_creator is None:
+        platform_check_button = ttk.Button(detail, name="check_mira_candidate", text="检查 MIRA 候选版本",
+                                          command=check_platform_candidate)
+        platform_check_button.grid(row=3, column=0, sticky="w", pady=(4, 0))
+        platform_check_button.grid_remove()
 
     def toggle_preview_help():
         nonlocal help_open
@@ -343,16 +425,12 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         if folder_button is not None:
             folder_button.state(["disabled"])
         clipboard_notice.set("")
-        show_detail(
-            (f"构建基准：{build_label}（仅用于核对，不代表是否为最新版本）。\n\n" if windows_library else "")
-            + "不安装任何游戏也可以使用 MIRA。\n\n"
-            "Unbroken Frontier 目前只展示信息，不能通过 MIRA 安装。\n"
-            "要体验安装和切换版本，请在应用库选择「Platform Check」，"
-            "并使用该条目下方的测试面板（如有）。\n\n"
-            "如果应用库为空，Windows 用户可从开始菜单打开「MIRA Preview」，"
-            "查看预览版自带的应用目录。可用 Alt+F4 关闭窗口。"
-            + ("\n应用库按 Enter 查看所选条目，再按 Esc 返回列表。" if windows_library else "")
-        )
+        if platform_check_button is not None:
+            platform_check_button.state(
+                ["disabled"] if platform_update_check is None or platform_check_running else ["!disabled"]
+            )
+            platform_check_button.grid()
+        show_preview_detail()
         body.focus_set()
 
     def keyboard_preview_help(_event):
@@ -640,6 +718,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 root.title("MIRA · 应用库")
             help_open = False
             help_button.configure(text="预览说明")
+            if platform_check_button is not None:
+                platform_check_button.grid_remove()
         picked = listing.curselection()
         if local_windows_test_launch is not None:
             selected = rows[picked[0]] if picked else None
