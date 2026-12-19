@@ -14,6 +14,55 @@ from tools.mod_creator import archive, validate
 
 class ModImportUITests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_saves_item_and_building_author_templates_from_empty_library(self):
+        import tkinter as tk
+
+        from tools.mod_creator import template_payload
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        vault = parent / LIBRARY_NAME
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        window.geometry("430x400")
+        root.update()
+        button = window.nametowidget("library.new_mod_template")
+        x, y = button.winfo_width() // 2, button.winfo_height() // 2
+        self.assertIs(window.winfo_containing(button.winfo_rootx() + x, button.winfo_rooty() + y), button)
+        self.assertFalse(vault.exists())
+
+        def template(kind, mod_id):
+            button.invoke()
+            root.update()
+            modal = next(child for child in window.winfo_children() if isinstance(child, tk.Toplevel))
+            panel = modal.nametowidget("mod_template")
+            panel.nametowidget("kind").current(kind)
+            panel.nametowidget("mod_id").insert(0, mod_id)
+            return panel
+
+        item, building = parent / "items.json", parent / "buildings.json"
+        for index, (file, key) in enumerate(((item, "items"), (building, "buildings"))):
+            mod_id = "studio." + key
+            panel = template(index, mod_id)
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(file)):
+                panel.nametowidget("save_template").invoke()
+            self.assertEqual(file.read_bytes(), template_payload(mod_id, key))
+            self.assertEqual(json.loads(file.read_bytes())[key], [])
+            self.assertFalse(json.loads(file.read_bytes())["default_enabled"])
+
+        panel = template(0, "studio.another")
+        with patch("tkinter.filedialog.asksaveasfilename", side_effect=[str(item), ""]):
+            save = panel.nametowidget("save_template")
+            save.invoke()
+            self.assertIn("未覆盖", panel.nametowidget("problem").cget("text"))
+            self.assertEqual(item.read_bytes(), template_payload("studio.items", "items"))
+            save.invoke()
+        panel.nametowidget("cancel_template").invoke()
+        self.assertEqual(set(parent.iterdir()), {item, building})
+        self.assertFalse(vault.exists())
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_inspects_one_zip_before_import_without_creating_any_vault(self):
         import tkinter as tk
 

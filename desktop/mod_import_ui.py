@@ -303,6 +303,15 @@ def show_library(root, parent):
     reopen_received_button.grid(row=9, columnspan=2, sticky="w", pady=(6, 0))
     reopen_received_button.grid_remove()
 
+    def new_mod_template():
+        from desktop.mod_template_ui import show_mod_template
+
+        show_mod_template(window, libdir, on_saved=lambda: status.configure(
+            text="已另存数据模板。未打包、导入或启用任何 MOD。"))
+
+    ttk.Button(body, text="新建数据模板…", name="new_mod_template",
+               command=new_mod_template).grid(row=9, columnspan=2, sticky="e", pady=(6, 0))
+
     def preview_exported():
         nonlocal last_exported
         if last_exported is None:
