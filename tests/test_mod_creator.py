@@ -88,6 +88,46 @@ class ModCreatorTests(unittest.TestCase):
                     self.assertEqual(failed.returncode, 1, failed.stderr)
                     self.assertFalse(bad_output.exists())
 
+    def test_item_manifest_round_trips_as_data_without_enabling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "items.json"
+            package = root / "stamped-clay.zip"
+            library = root / "library"
+            library.mkdir(mode=0o700)
+            template = self.invoke("template", "studio.stamped_clay", "--items")
+            self.assertEqual(template.returncode, 0, template.stderr)
+            empty = json.loads(template.stdout)
+            self.assertEqual(empty, {"schema": 1, "id": "studio.stamped_clay", "version": 1,
+                                     "default_enabled": False, "provider": "content", "items": []})
+            draft.write_text(json.dumps(empty), encoding="utf-8")
+            self.assertEqual(self.invoke("validate", draft).returncode, 0)
+            mod = {**empty, "items": [{"id": "studio.clay_token", "name": "Clay token"},
+                                     {"id": "studio.berry_tile", "name": "Berry tile", "nutrition": 0.5}]}
+            draft.write_text(json.dumps(mod), encoding="utf-8")
+            packed = self.invoke("pack", draft, package)
+            self.assertEqual(packed.returncode, 0, packed.stderr)
+            with zipfile.ZipFile(package) as bundle:
+                self.assertEqual(bundle.namelist(), ["catalog.json", "studio.stamped_clay.json"])
+                original = bundle.read("studio.stamped_clay.json")
+            received = subprocess.run(
+                [sys.executable, "-m", "mods.import_package", str(package), str(library)],
+                cwd=ROOT, capture_output=True, check=False)
+            self.assertEqual(received.returncode, 0, received.stderr)
+            digest = hashlib.sha256(original).hexdigest()
+            self.assertEqual(json.loads(received.stdout)["sha256"], digest)
+            self.assertEqual(list(library.iterdir()), [library / (digest + ".json")])
+            self.assertEqual((library / (digest + ".json")).read_bytes(), original)
+            self.assertEqual(json.loads(original), mod)
+            for malformed in ({"items": {"id": "studio.bad"}}, {"items": [13]},
+                              {"items": None}, {"script": "unknown.gd"}):
+                with self.subTest(malformed=malformed):
+                    draft.write_text(json.dumps({**mod, **malformed}), encoding="utf-8")
+                    missing = root / "not-created.zip"
+                    rejected = self.invoke("pack", draft, missing)
+                    self.assertEqual(rejected.returncode, 1, rejected.stderr)
+                    self.assertFalse(missing.exists())
+
     def test_exact_external_dependency_is_recorded_not_installed(self):
         validated = self.invoke("validate", ROOT / "fixtures/mods/garden.mill.json")
         self.assertEqual(validated.returncode, 0, validated.stderr)

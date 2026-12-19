@@ -12,7 +12,7 @@ python -m tools.mod_creator pack flax.json studio.flax.zip
 {"schema":1,"id":"studio.flax","version":1,"default_enabled":false,"provider":"content","requires":{}}
 ```
 
-ID 使用非保留的 `author.name`；发布新版本时递增整数 `version`。依赖可写为 `"requires":{"garden.flax":1}`，含义是需要这个 MOD 的版本 1；打包不会下载、安装或解析外部依赖。可参考 [植物示例](../fixtures/mods/garden.flax.json) 和 [配方示例](../fixtures/mods/garden.mill.json)。预览识别 `plants`、`animals`、`recipes` 和 `work_time_factor` 字段。`animals` 和植物、配方一样须是 JSON 对象列表；MIRA 只负责打包和本地导入，不判断物种、行为或能否在特定游戏中使用。具体内容由目标游戏的 SDK 和运行时验证。
+ID 使用非保留的 `author.name`；发布新版本时递增整数 `version`。依赖可写为 `"requires":{"garden.flax":1}`，含义是需要这个 MOD 的版本 1；打包不会下载、安装或解析外部依赖。可参考 [植物示例](../fixtures/mods/garden.flax.json) 和 [配方示例](../fixtures/mods/garden.mill.json)。预览识别 `plants`、`animals`、`items`、`recipes` 和 `work_time_factor` 字段。`animals` 和植物、配方一样须是 JSON 对象列表；MIRA 只负责打包和本地导入，不判断物种、行为或能否在特定游戏中使用。具体内容由目标游戏的 SDK 和运行时验证。
 
 ZIP 只包含规范化 MOD JSON 和带 SHA-256 的单项 `catalog.json`，没有脚本、资产、存档、配置档或发布签名。相同 JSON 数据的键顺序或缩进不同仍生成同一预览包；不会覆盖已有 ZIP。输出摘要用于识别内容，不代表可发布或可信任。单项目录可交给平台现有的本地 profile 工具进一步检查；可通过启动器的本地预览导入或下方 CLI 进入私有库，导入不等于启用或正式发布。未接入目标游戏的预览包不应宣称可玩。
 
@@ -29,6 +29,10 @@ python -m tools.mod_creator template studio.dune_hopper --animals > studio.dune_
 打包；MIRA 不补写未声明的 `requires`。要交给已独立安装的游戏，请从 ZIP 取出
 `studio.dune_hopper.json`（即 `<id>.json`），而非 `catalog.json`、MIRA 预设或整个 ZIP。
 再按目标游戏的说明放入对应 MOD 位置和启用；MIRA 不写入游戏目录，也不会替你启用。
+
+## 只交接物品清单（不安装游戏）
+
+`python -m tools.mod_creator template studio.stamped_clay --items` 生成空的 `items` 对象列表。可以按目标游戏的作者接口填写对象，例：`{"id":"studio.clay_token","name":"Clay token"}`。是否接受该 ID、物品名称或可选营养值，以目标游戏校验为准；MIRA 只负责格式、打包和本地导入，不判断能否食用，不安装游戏或启用 MOD。
 
 ## 复用一组本地预览配置
 
