@@ -1009,6 +1009,43 @@ class ModImportUITests(unittest.TestCase):
             self.assertIn("空文件夹", error.call_args.args[1])
             self.assertEqual({path.name: path.read_bytes() for path in output.iterdir()}, before)
 
+        bundle = parent / "showcase.mira-mod-handoff.zip"
+        archive_action = preview.nametowidget("preset_preview.handoff_archive")
+        with patch("tkinter.messagebox.askyesno", return_value=False) as allowed, \
+             patch("tkinter.filedialog.askopenfilenames") as packages, \
+             patch("tkinter.filedialog.asksaveasfilename", return_value=str(bundle)) as save, \
+             patch("tkinter.messagebox.showerror") as error, patch("tkinter.messagebox.showinfo") as info:
+            click(archive_action)
+            packages.assert_not_called()
+            save.assert_not_called()
+            self.assertFalse(bundle.exists())
+            allowed.return_value = True
+            packages.return_value = tuple(map(str, [originals["studio.flax", 1], originals["studio.loom", 2]]))
+            click(archive_action)
+            self.assertIn("SHA-256 不匹配", error.call_args.args[1])
+            self.assertFalse(bundle.exists())
+            packages.return_value = tuple(map(str, [originals["studio.flax", 1], originals["studio.loom", 1]]))
+            click(archive_action)
+            self.assertIn(f"保存文件：{bundle}", info.call_args.args[1])
+            bundle_bytes = bundle.read_bytes()
+            unpacked = parent / "recipient-handoff"
+            unpacked.mkdir()
+            with ZipFile(bundle) as outer:
+                self.assertEqual(outer.namelist(), ["preset.json", "mod-01.zip", "mod-02.zip"])
+                self.assertEqual(outer.read("preset.json"), original_preset)
+                self.assertEqual(outer.read("mod-01.zip"), originals["studio.flax", 1].read_bytes())
+                self.assertEqual(outer.read("mod-02.zip"), originals["studio.loom", 1].read_bytes())
+                for member in ("preset.json", "mod-01.zip", "mod-02.zip"):
+                    (unpacked / member).write_bytes(outer.read(member))
+            from mods.preset_handoff import inspect_received_handoff
+            receipt = inspect_received_handoff(unpacked, recipient)
+            self.assertEqual(receipt["matches"], {"studio.flax": ["mod-01.zip"], "studio.loom": ["mod-02.zip"]})
+            self.assertEqual(receipt["issues"], [])
+            self.assertEqual(list(recipient.iterdir()), [])
+            click(archive_action)
+            self.assertIn("未覆盖", error.call_args.args[1])
+            self.assertEqual(bundle.read_bytes(), bundle_bytes)
+
         self.assertEqual([row["id"] for row in review_library_preset(recipient, exported_preset)["missing"]],
                          ["studio.flax", "studio.loom"])
         for name in ("studio.loom", "studio.flax"):

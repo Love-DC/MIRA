@@ -1,10 +1,11 @@
 """Inspect or copy original MOD packages for one local preset; never activate them."""
+from io import BytesIO
 from itertools import islice
 import os
 from pathlib import Path
 import stat
 from tempfile import TemporaryDirectory
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 from mods import profile
 from mods.import_package import MAX_ZIP, import_package, verify_package
@@ -22,17 +23,7 @@ def _small_file(path, limit):
     return data
 
 
-def export_original_packages(library, preset, archives, destination, *, redistribution_confirmed=False):
-    """Export byte-identical originals only after an explicit local rights confirmation."""
-    profile.need(redistribution_confirmed is True, "尚未确认有权分享所选文件")
-    library = private_library(library)
-    destination = Path(destination)
-    attrs = destination.lstat()
-    profile.need(stat.S_ISDIR(attrs.st_mode)
-                 and not getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                 and not destination.resolve().is_relative_to(library.resolve()),
-                 "请选择 MOD 库以外的真实空文件夹")
-    profile.need(not any(destination.iterdir()), "请选择新的空文件夹")
+def _verified_original_copies(library, preset, archives):
     preset_bytes = _small_file(Path(preset), profile.MAX)
     with TemporaryDirectory(prefix="mira-mod-handoff-") as folder:
         scratch = Path(folder)
@@ -65,6 +56,22 @@ def export_original_packages(library, preset, archives, destination, *, redistri
             seen_names.add(key)
             copies[filename] = data
 
+    return copies
+
+
+def export_original_packages(library, preset, archives, destination, *, redistribution_confirmed=False):
+    """Export byte-identical originals only after an explicit local rights confirmation."""
+    profile.need(redistribution_confirmed is True, "尚未确认有权分享所选文件")
+    library = private_library(library)
+    destination = Path(destination)
+    attrs = destination.lstat()
+    profile.need(stat.S_ISDIR(attrs.st_mode)
+                 and not getattr(attrs, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                 and not destination.resolve().is_relative_to(library.resolve()),
+                 "请选择 MOD 库以外的真实空文件夹")
+    profile.need(not any(destination.iterdir()), "请选择新的空文件夹")
+    copies = _verified_original_copies(library, preset, archives)
+
     # All packages are proven first. Refuse overwrite even if another file arrives meanwhile.
     created = []
     try:
@@ -84,6 +91,38 @@ def export_original_packages(library, preset, archives, destination, *, redistri
                 pass
         raise
     return len(archives)
+
+
+def export_original_archive(library, preset, archives, destination, *, redistribution_confirmed=False):
+    """Wrap the exact ordinary handoff contents in a single portable ZIP."""
+    profile.need(redistribution_confirmed is True, "尚未确认有权分享所选文件")
+    library = private_library(library)
+    destination = Path(destination)
+    profile.need(destination.name.lower().endswith(".mira-mod-handoff.zip")
+                 and not destination.parent.resolve().is_relative_to(library.resolve()),
+                 "请选择 MOD 库以外的 .mira-mod-handoff.zip 文件")
+    copies = _verified_original_copies(library, preset, archives)
+    payload = BytesIO()
+    # A bounded number of bounded inner ZIPs; names in the outer container
+    # are portable and cannot encode paths. The original ZIP bytes are intact.
+    with ZipFile(payload, "w", compression=ZIP_STORED) as bundle:
+        bundle.writestr("preset.json", copies.pop("preset.json"))
+        for index, (_, data) in enumerate(sorted(copies.items()), 1):
+            bundle.writestr(f"mod-{index:02d}.zip", data)
+    created = None
+    try:
+        with destination.open("xb") as stream:
+            created = os.fstat(stream.fileno())
+            stream.write(payload.getbuffer())
+    except OSError:
+        if created is not None and created.st_ino:
+            try:
+                if os.path.samestat(created, destination.lstat()):
+                    destination.unlink()
+            except OSError:
+                pass
+        raise
+    return len(copies)
 
 
 def inspect_received_handoff(folder, library):

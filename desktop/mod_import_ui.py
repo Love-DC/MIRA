@@ -7,7 +7,8 @@ from zipfile import BadZipFile
 from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library_selection, review_library_preset
-from mods.preset_handoff import export_original_packages, import_received_handoff, inspect_received_handoff_snapshot
+from mods.preset_handoff import (export_original_archive, export_original_packages,
+                                 import_received_handoff, inspect_received_handoff_snapshot)
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -444,6 +445,9 @@ def show_preset_preview(root, parent, selected, *, on_import=None, expected_dige
         if review["plan"]["ordered"] or 1 <= len(review["plan"].get("disabled_records", ())) <= 32:
             ttk.Button(actions, name="handoff", text="导出预设及原始 ZIP…",
                        command=lambda: choose_handoff(window, library, selected)).pack(side="left")
+            ttk.Button(panel, name="handoff_archive", text="导出单个交接 ZIP…",
+                       command=lambda: choose_handoff(window, library, selected, single_file=True)).grid(
+                           row=4, columnspan=2, sticky="w", pady=(5, 0))
 
     def compare():
         from desktop.mod_preset_compare_ui import choose_preset_comparison
@@ -618,7 +622,7 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
         action.grid(row=2, column=0, sticky="w")
 
 
-def choose_handoff(window, library, preset):
+def choose_handoff(window, library, preset, *, single_file=False):
     from tkinter import filedialog, messagebox
 
     if not messagebox.askyesno(
@@ -632,19 +636,31 @@ def choose_handoff(window, library, preset):
                                           filetypes=[("普通 MOD ZIP", "*.zip")])
     if not archives:
         return
-    destination = filedialog.askdirectory(parent=window, title="选择新的空文件夹", mustexist=True)
+    if single_file:
+        destination = filedialog.asksaveasfilename(
+            parent=window, title="导出单个 MOD 交接 ZIP", defaultextension=".mira-mod-handoff.zip",
+            filetypes=[("MIRA MOD 交接 ZIP", "*.mira-mod-handoff.zip")], confirmoverwrite=False,
+        )
+    else:
+        destination = filedialog.askdirectory(parent=window, title="选择新的空文件夹", mustexist=True)
     if not destination:
         return
     try:
-        count = export_original_packages(library, preset, archives, destination, redistribution_confirmed=True)
+        export = export_original_archive if single_file else export_original_packages
+        count = export(library, preset, archives, destination, redistribution_confirmed=True)
+    except FileExistsError:
+        messagebox.showerror("无法导出交接文件", "文件已存在，未覆盖。请另选文件名。", parent=window)
+        return
     except (BadZipFile, ValueError) as error:
         messagebox.showerror("无法导出交接文件", str(error), parent=window)
         return
     except (OSError, RecursionError, NotImplementedError):
         messagebox.showerror("无法导出交接文件", "请检查原 ZIP 和空文件夹；没有覆盖现有文件。", parent=window)
         return
+    location = "保存文件" if single_file else "保存目录"
+    receive = "接收者可解压到新文件夹，再用「检查收到的交接文件夹」。\n" if single_file else ""
     messagebox.showinfo("已导出本地交接文件",
-                        f"已复制预设和 {count} 个原始 ZIP。\n保存目录：{destination}\n"
+                        f"已复制预设和 {count} 个原始 ZIP。\n{location}：{destination}\n{receive}"
                         "未上传、未启用，也未修改游戏。", parent=window)
 
 
