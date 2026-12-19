@@ -17,6 +17,19 @@ ID 使用非保留的 `author.name`；发布新版本时递增整数 `version`�
 ZIP 只包含规范化 MOD JSON 和带 SHA-256 的单项 `catalog.json`，没有脚本、资产、存档、配置档或发布签名。相同 JSON 数据的键顺序或缩进不同仍生成同一预览包；不会覆盖已有 ZIP。输出摘要用于识别内容，不代表可发布或可信任。单项目录可交给平台现有的本地 profile 工具进一步检查；可通过启动器的本地预览导入或下方 CLI 进入私有库，导入不等于启用或正式发布。未接入目标游戏的预览包不应宣称可玩。
 
 
+## 只交接动物清单（不安装游戏）
+
+某些游戏的动物包要求没有 `requires` 字段；通用模板默认包含 `requires`。需要前者时可另选动物模板：
+
+```text
+python -m tools.mod_creator template studio.dune_hopper --animals > studio.dune_hopper.json
+```
+
+模板的 `animals` 是空列表。按目标游戏的动物创作说明填入内容，再用常规 `pack`
+打包；MIRA 不补写未声明的 `requires`。要交给已独立安装的游戏，请从 ZIP 取出
+`studio.dune_hopper.json`（即 `<id>.json`），而非 `catalog.json`、MIRA 预设或整个 ZIP。
+再按目标游戏的说明放入对应 MOD 位置和启用；MIRA 不写入游戏目录，也不会替你启用。
+
 ## 复用一组本地预览配置
 
 先将每个 ZIP 导入各自的私有库，保存导入时输出的 SHA-256。建立 JSON 文件，例如：

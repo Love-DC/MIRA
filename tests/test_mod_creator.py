@@ -51,13 +51,15 @@ class ModCreatorTests(unittest.TestCase):
             package = root / "dune-hopper.zip"
             library = root / "library"
             library.mkdir(mode=0o700)
-            data = {
-                "schema": 1, "id": "studio.dune_hopper", "version": 1,
-                "default_enabled": False, "provider": "content", "requires": {},
-                "animals": [{"key": "studio.dune_hopper", "species_id": 6,
-                             "name": "Dune hopper", "template": "wild_herbivore",
-                             "appearance": "coat.teal"}],
-            }
+            template = self.invoke("template", "studio.dune_hopper", "--animals")
+            self.assertEqual(template.returncode, 0, template.stderr)
+            data = json.loads(template.stdout)
+            self.assertEqual(set(data), {"schema", "id", "version", "default_enabled", "provider", "animals"})
+            self.assertEqual(data["animals"], [])
+            data["animals"].append({
+                "key": "studio.dune_hopper", "species_id": 6, "name": "Dune hopper",
+                "template": "wild_herbivore", "appearance": "coat.teal",
+            })
             draft.write_text(json.dumps(data), encoding="utf-8")
             packed = self.invoke("pack", draft, package)
             self.assertEqual(packed.returncode, 0, packed.stderr)

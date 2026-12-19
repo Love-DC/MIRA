@@ -70,6 +70,7 @@ def main(argv=None):
     subs = parser.add_subparsers(dest="action", required=True)
     template = subs.add_parser("template", help="输出可编辑模板 JSON")
     template.add_argument("id")
+    template.add_argument("--animals", action="store_true", help="输出不声明依赖的动物数据模板")
     for command in ("validate", "pack"):
         task = subs.add_parser(command)
         task.add_argument("manifest", type=Path)
@@ -79,8 +80,13 @@ def main(argv=None):
     try:
         if args.action == "template":
             profile.need(profile.identity(args.id), "MOD ID 必须是非保留的 author.name")
-            print(canonical({"schema": 1, "id": args.id, "version": 1, "default_enabled": False,
-                             "provider": "content", "requires": {}}).decode("utf-8"), end="")
+            data = {"schema": 1, "id": args.id, "version": 1, "default_enabled": False,
+                    "provider": "content"}
+            if args.animals:
+                data["animals"] = []
+            else:
+                data["requires"] = {}
+            print(canonical(data).decode("utf-8"), end="")
             return
         payload, entry = validate(args.manifest)
         if args.action == "pack":
