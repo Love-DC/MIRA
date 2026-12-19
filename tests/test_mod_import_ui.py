@@ -1230,6 +1230,69 @@ class ModImportUITests(unittest.TestCase):
             path.unlink()
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_saves_partial_handoff_only_with_complete_exact_local_pins(self):
+        import tkinter as tk
+        from zipfile import ZipFile
+
+        parent, library, folder, pins = self._received_pair()
+        source = (folder / "preset.json").read_bytes()
+        partial = parent / "partial.mira-mod-handoff.zip"
+        bad = parent / "bad.mira-mod-handoff.zip"
+        for target, content in ((partial, (folder / "0.zip").read_bytes()), (bad, b"invalid ordinary MOD ZIP")):
+            with ZipFile(target, "w") as outer:
+                outer.writestr("preset.json", source)
+                outer.writestr("mod-01.zip", content)
+        original = partial.read_bytes()
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        library_window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+
+        def open_handoff(path):
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
+                library_window.nametowidget("library.review_handoff_zip").invoke()
+                root.update()
+            child = next(item for item in library_window.winfo_children() if isinstance(item, tk.Toplevel))
+            return child, child.nametowidget("handoff_preview")
+
+        # One exact version in the vault is insufficient. Missing packages never trigger import.
+        import_package(folder / "0.zip", library)
+        preview, panel = open_handoff(partial)
+        self.assertNotIn("save_received_preset", panel.children)
+        self.assertNotIn("import_matches", panel.children)
+        preview.destroy()
+
+        import_package(folder / "1.zip", library)
+        records = {item.name: item.read_bytes() for item in library.iterdir()}
+        self.assertEqual(set(records), {pin["sha256"] + ".json" for pin in pins.values()})
+        preview, panel = open_handoff(bad)
+        self.assertNotIn("save_received_preset", panel.children)
+        preview.destroy()
+        preview, panel = open_handoff(partial)
+        self.assertIn("可只另存预设", panel.nametowidget("heading").cget("text"))
+        self.assertNotIn("import_matches", panel.children)
+        save = panel.nametowidget("save_received_preset")
+        destination = parent / "receiver-preset.json"
+
+        def change_after_preview(**_):
+            partial.write_bytes(bad.read_bytes())
+            return str(destination)
+
+        with patch("tkinter.filedialog.asksaveasfilename", side_effect=change_after_preview), \
+             patch("tkinter.messagebox.showerror") as rejected:
+            save.invoke()
+            rejected.assert_called_once()
+            self.assertFalse(destination.exists())
+        partial.write_bytes(original)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(destination)):
+            save.invoke()
+        self.assertEqual(destination.read_bytes(), source)
+        self.assertEqual(partial.read_bytes(), original)
+        self.assertEqual((folder / "preset.json").read_bytes(), source)
+        self.assertEqual({item.name: item.read_bytes() for item in library.iterdir()}, records)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_checks_received_handoff_folder_without_importing(self):
         import json
 

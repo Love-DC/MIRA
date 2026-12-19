@@ -605,7 +605,13 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
     valid = not report["issues"] and all(len(items) == 1 for items in report["matches"].values())
     heading = "交接 ZIP 齐全。" if valid else "有交接文件需要核对。"
     local = report["local"]
-    if local is None:
+    local_complete = bool(local and not local["missing"] and local["plan"] is not None)
+    partial_local = (not valid and local_complete and not report["issues"]
+                     and any(report["matches"].values())
+                     and all(len(items) <= 1 for items in report["matches"].values()))
+    if partial_local:
+        heading = "部分原始 ZIP 未附，但本地库已有本预设要求的全部精确条目。可只另存预设。"
+    elif local is None:
         heading += "本地库或预设依赖未通过校验。"
     elif local["missing"]:
         heading += f"本地库仍缺 {len(local['missing'])} 个精确条目。"
@@ -627,6 +633,12 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
     close = ttk.Button(panel, text="关闭", name="close_handoff", command=window.destroy)
     close.grid(row=2, columnspan=2, sticky="e")
 
+    def verify_partial_receipt():
+        with open_source(archive_digest) as (source_folder, _):
+            current, digest = inspect_received_handoff_snapshot(source_folder, library)
+        profile.need(current == report and digest == reviewed_preset_digest,
+                     "交接内容已变化，请重新核对")
+
     def offer_reviewed_preset():
         def save():
             from desktop.mod_handoff_preset_ui import save_received_preset
@@ -634,7 +646,8 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
             try:
                 with open_source(archive_digest) as (source_folder, _):
                     destination = save_received_preset(
-                        window, source_folder, library, report["pins"], reviewed_preset_digest)
+                        window, source_folder, library, report["pins"], reviewed_preset_digest,
+                        verify_source=verify_partial_receipt if partial_local else None)
             except (BadZipFile, OSError, ValueError, RuntimeError, RecursionError, NotImplementedError):
                 messagebox.showerror("无法另存交接预设", "交接 ZIP 无法再次确认，请重新核对。", parent=window)
                 return
@@ -647,7 +660,7 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
         ttk.Button(panel, name="save_received_preset", text="另存交接预设…",
                    command=save).grid(row=3, columnspan=2, sticky="w", pady=(6, 0))
 
-    if valid and local and not local["missing"]:
+    if (valid and local_complete) or partial_local:
         offer_reviewed_preset()
     if valid and local and local["missing"]:
         destination = "新建本地 MOD 库并导入" if new_library else "导入当前本地 MOD 库"
