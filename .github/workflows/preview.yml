@@ -337,6 +337,7 @@ jobs:
           path: |
             ${{ runner.temp }}/frontier-win-smoke-*/*.log
             ${{ runner.temp }}/frontier-win-smoke-*/creator-mod-library/*.png
+            ${{ runner.temp }}/frontier-win-smoke-*/creator-visible-preset/preset-player-after-f9.png
             ${{ runner.temp }}/frontier-win-smoke-*/launch.json
             ${{ runner.temp }}/frontier-win-smoke-*/fixture-status.json
             ${{ runner.temp }}/frontier-win-fixture-*/fixture.log

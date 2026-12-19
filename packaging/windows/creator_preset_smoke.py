@@ -155,13 +155,44 @@ def standard_library_preset(root, fixture):
     return vault, preset, packets
 
 
+def capture_preset_player(handle, destination):
+    """Save only the verified foreground Player client, never the whole runner screen."""
+    rect, point = W.RECT(), W.POINT()
+    if (user.GetForegroundWindow() != handle or not user.GetClientRect(handle, ctypes.byref(rect))
+            or not user.ClientToScreen(handle, ctypes.byref(point))
+            or min(rect.right, rect.bottom) < 100):
+        raise RuntimeError("Foreground paired Player client unavailable for evidence")
+    command = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+$size = [Drawing.Size]::new([int]$env:MIRA_PROOF_WIDTH, [int]$env:MIRA_PROOF_HEIGHT)
+$image = [Drawing.Bitmap]::new($size.Width, $size.Height)
+$graphics = [Drawing.Graphics]::FromImage($image)
+try {
+    $graphics.CopyFromScreen([int]$env:MIRA_PROOF_X, [int]$env:MIRA_PROOF_Y, 0, 0, $size)
+    $image.Save($env:MIRA_PROOF_FILE, [Drawing.Imaging.ImageFormat]::Png)
+} finally { $graphics.Dispose(); $image.Dispose() }
+"""
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                   check=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW, env={
+                       **os.environ, "MIRA_PROOF_WIDTH": str(rect.right), "MIRA_PROOF_HEIGHT": str(rect.bottom),
+                       "MIRA_PROOF_X": str(point.x), "MIRA_PROOF_Y": str(point.y),
+                       "MIRA_PROOF_FILE": str(destination),
+                   })
+    with destination.open("rb") as evidence:
+        if evidence.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise RuntimeError("Paired Player evidence was not saved as PNG")
+
+
 def direct_preset_checkpoint(player, expected, profile, temporary, fixture):
     """Create one real normal checkpoint with a moved scout, in the isolated profile."""
     from composer_ui import preview_args, save_new_selection
 
+    slot_root = profile / "Godot/app_userdata/MIRA Assembly Field/mira-assembly"
+
     def snapshots():
         return {path: (path.stat().st_mtime_ns, path.read_bytes())
-                for path in profile.rglob("selection-v1-*.json") if path.is_file()}
+                for path in slot_root.glob("selection-v1-*.json*") if path.is_file()}
 
     def tile_pointer(handle, position, down, up):
         rect = W.RECT()
@@ -191,11 +222,14 @@ def direct_preset_checkpoint(player, expected, profile, temporary, fixture):
             raise RuntimeError("Expected the exact paired Player")
         foreground(handle, "normal Player for pre-flight checkpoint")
         wait_for(rendered_board(handle, [(15, 5)], (16, 4), (3, 4), (5, 6)), "fog-off map and original scout pixels")
+        keypress(0x74)
+        first_checkpoint = wait_for(snapshots, "initial regular checkpoint at spawn")
         tile_pointer(handle, (3, 4), 0x0002, 0x0004)
         tile_pointer(handle, (7, 4), 0x0008, 0x0010)
         wait_for(rendered_board(handle, [(15, 5)], (16, 4), (7, 4), (5, 6)), "moved normal scout pixels")
         keypress(0x74)
-        wait_for(snapshots, "actual normal checkpoint with distinct position")
+        wait_for(lambda: bool(tuple(slot_root.glob("selection-v1-*.json.previous"))),
+                 "moved normal checkpoint and real rollback copy")
         if not user.PostMessageW(handle, 0x0010, 0, 0):
             raise ctypes.WinError(ctypes.get_last_error())
         wait_for(lambda: not window(title), "normal checkpoint process window closes")
@@ -205,8 +239,13 @@ def direct_preset_checkpoint(player, expected, profile, temporary, fixture):
             proc.terminate()
             proc.wait(timeout=5)
     before = snapshots()
-    if len(before) != 1:
-        raise RuntimeError("Expected only the real normal composition's checkpoint")
+    if len(first_checkpoint) != 1:
+        raise RuntimeError("Expected only the first real normal composition's checkpoint")
+    initial_path, (_, initial_bytes) = next(iter(first_checkpoint.items()))
+    previous_path = initial_path.with_name(initial_path.name + ".previous")
+    if (set(before) != {initial_path, previous_path} or before[initial_path][1] == initial_bytes
+            or before[previous_path][1] != initial_bytes):
+        raise RuntimeError("Expected distinct current and previous normal checkpoints without temporary files")
     return snapshots, before
 
 
@@ -354,7 +393,11 @@ def main(*, direct=False):
             wait_for(rendered_board(handle, [(15, 5)], (16, 4), (3, 4), (5, 6)), "fog-off map and original scout pixels")
             keypress(0x78)  # F9 must not restore the moved normal scout.
             time.sleep(0.3)
-            wait_for(rendered_board(handle, [(15, 5)], (16, 4), (3, 4), (5, 6)), "fog-off map and original scout pixels")
+            splash_free = rendered_board(handle, [(15, 5)], (16, 4), (3, 4), (5, 6))
+            wait_for(splash_free, "fog-off map and original scout pixels after F9")
+            capture_preset_player(handle, work / "preset-player-after-f9.png")
+            if not splash_free():
+                raise RuntimeError("Player was not showing the verified preset after evidence capture")
             keypress(0x74)
             time.sleep(0.3)
             if snapshots() != prior_checkpoint:
