@@ -28,8 +28,18 @@ python -m desktop.app --catalog my-input
 会输出同一条目录记录的 JSON，不打开窗口。
 
 第一条命令只复制 ZIP 并生成标准目录和发行清单，不解压、不运行，也不检查
-程序架构或 Authenticode 签名。需要继续验证签名目录时，可以从相同目录生成
-短时有效、独立签名的本地 TUF 预览源：
+程序架构或 Authenticode 签名。实际送审前，可以把自己的预期入口和所有边车列出来，
+避免把 EXE 错放在额外的外层目录，或等到安装时才发现缺少 PCK 等数据：
+
+```sh
+python -m tools.stage_windows_release game.zip my-input --app-id independent-scout --channel preview --sequence 1 --version 0.1.0 --expect-entrypoint Scout.exe --expect-sidecar assets/Scout.pck --expect-sidecar readme.txt
+```
+
+如果只包含 EXE，可以仅传 `--expect-entrypoint`。路径是 ZIP 内使用 `/` 分隔的精确相对
+路径，须列出所有其他文件。这个检查只读 ZIP 中央目录，用现有安装器的布局校验；不会解包、
+运行、检查文件内容或签名，也不会授予安装许可。两项旗标不传时，仍是原来的只读目录浏览流程。
+
+需要继续验证签名目录时，可以从相同目录生成短时有效、独立签名的本地 TUF 预览源：
 
 ```sh
 python -m tools.build_preview_feed my-input my-feed
