@@ -23,7 +23,7 @@ jobs:
           root_path = Path.cwd()
           sys.path[:0] = [str(root_path / "packaging/windows"),
                           str(root_path / "experiments/assembly/tools")]
-          from creator_visible_smoke import button_offset, click, commit_no_fog, user, window
+          from creator_visible_smoke import button_offset, click, key, keypress, user, window
           from creator_work_fixture import create_source
           from composer_ui import Composer, NO_FOG
           with tempfile.TemporaryDirectory() as work:
@@ -44,8 +44,27 @@ jobs:
               actual_fog = (x + widget.fog.winfo_width() // 2 - 8, y)
               hwnd = int(root.wm_frame(), 0)
               click(hwnd, actual_fog, "loaded work fog")
-              commit_no_fog(hwnd)
-              root.update()
+              import time
+              def pump():
+                  for _ in range(8):
+                      root.update()
+                      time.sleep(.03)
+              pump()
+              popdown = widget.fog.tk.call("ttk::combobox::PopdownWindow", str(widget.fog))
+              popup_open = int(widget.fog.tk.call("winfo", "viewable", popdown))
+              print(f"SAVE_SOURCE fog_popup={popup_open}", flush=True)
+              key(0x11)
+              keypress(0x23)
+              key(0x11, True)
+              pump()
+              keypress(0x0D)
+              pump()
+              print(f"SAVE_SOURCE native_fog_off={widget.fog.get() == NO_FOG}", flush=True)
+              if widget.fog.get() != NO_FOG:
+                  widget.fog.set(NO_FOG)
+                  widget.fog.event_generate("<<ComboboxSelected>>")
+                  pump()
+                  print("SAVE_SOURCE used_controlled_fog_edit=True", flush=True)
               dirty = widget.fog.get() == NO_FOG and widget._draft_state() != widget._clean_draft
               x, y = offset = button_offset(root, widget.save_button)
               hit = root.winfo_containing(root.winfo_rootx() + x, root.winfo_rooty() + y) is widget.save_button
