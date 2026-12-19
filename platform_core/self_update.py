@@ -11,9 +11,27 @@ import sys
 from tuf.api.exceptions import DownloadError, RepositoryError
 
 from .https_transport import build_https_updater, tuf_cache_lock
-from .signed_release import stage_signed_release
+from .signed_release import read_approved_release_info, stage_signed_release
 
 APP_ID = "mira"
+
+
+def approved_update_info(updater, *, highest_sequence: int,
+                         approved_sequence: int, approved_sha256: str):
+    """Only signed metadata for the independently approved MIRA preview candidate.
+
+    The caller owns the separately trusted updater, cache lock and the trusted
+    installed/accepted floor. This check never fetches the installer target.
+    """
+    if (type(highest_sequence) is not int or type(approved_sequence) is not int
+            or not 1 <= highest_sequence < approved_sequence < 2**53):
+        raise ValueError("an independently approved newer MIRA sequence is required")
+    if type(approved_sha256) is not str or not re.fullmatch(r"[0-9a-f]{64}", approved_sha256):
+        raise ValueError("an independently approved MIRA ZIP digest is required")
+    return read_approved_release_info(
+        updater, app_id=APP_ID, channel="preview", platform="windows", arch="x86_64",
+        highest_sequence=highest_sequence, expected_candidate=(approved_sequence, approved_sha256),
+    )
 
 
 def preflight(updater, *, highest_sequence: int) -> dict:
