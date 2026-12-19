@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from mods import profile
 from mods.import_package import import_package, verify_package
 from mods.library_profiles import plan_library, private_library, review_library_preset
-from tools.mod_creator import archive, validate
+from tools.mod_creator import archive, canonical, validate
 if __package__:
     from . import compose_demo
 else:
@@ -298,6 +298,31 @@ def prepare_preset_trial(library: Path, pins: Path, draft: dict) -> tuple[dict, 
     child = apply_imported_choice(library, mod_id=main.mod_id, version=main.version, sha256=main.sha256,
                                   draft=draft, dependency=support)
     return child, choices
+
+
+@dataclass(frozen=True)
+class PresetTrialSnapshot:
+    preset_digest: str
+    draft_bytes: bytes
+    trial_bytes: bytes
+    choices: tuple[ImportedChoice, ...]
+    scout_names: tuple[str, ...]
+
+
+def snapshot_preset_trial(library: Path, pins: Path, draft: dict, names=()) -> PresetTrialSnapshot:
+    """Freeze the original bytes and verified effects for an explicit user confirmation."""
+    _, digest = profile.read(pins)
+    trial, choices = prepare_preset_trial(library, pins, draft)
+    _, confirmed_digest = profile.read(pins)
+    profile.need(confirmed_digest == digest, "核对期间预设已变化")
+    return PresetTrialSnapshot(digest, canonical(draft), canonical(trial), choices, tuple(names))
+
+
+def confirm_preset_trial(library: Path, pins: Path, draft: dict, names, expected: PresetTrialSnapshot) -> dict:
+    """Revalidate the exact preset and current context; never launch or change app data."""
+    current = snapshot_preset_trial(library, pins, draft, names)
+    profile.need(current == expected, "确认前原预设、草稿或所选 MOD 已变化")
+    return json.loads(current.trial_bytes)
 
 
 def main(argv=None):
