@@ -479,18 +479,82 @@ def main():
                     or sha256(source.package.read_bytes()).hexdigest() != source.fingerprint):
                 raise RuntimeError("Unexpected write or launch at " + stage)
 
-        click(composer_window, open_package_offset, "open fixture source")
+        user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+        user.WindowFromPoint.argtypes = (W.POINT,)
+        user.WindowFromPoint.restype = W.HWND
+        user.GetAncestor.argtypes = (W.HWND, W.UINT)
+        user.GetAncestor.restype = W.HWND
+        enum_callback = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+        user.EnumWindows.argtypes = (enum_callback, W.LPARAM)
+        user.GetClassNameW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+        user.GetWindowTextW.argtypes = (W.HWND, W.LPWSTR, ctypes.c_int)
+        owner_pid = W.DWORD()
+        user.GetWindowThreadProcessId(composer_window, ctypes.byref(owner_pid))
+
+        def owned_windows():
+            result = {}
+            @enum_callback
+            def visit(handle, _):
+                pid = W.DWORD()
+                user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+                if pid.value == owner_pid.value and user.IsWindowVisible(handle):
+                    name = ctypes.create_unicode_buffer(128)
+                    title = ctypes.create_unicode_buffer(128)
+                    user.GetClassNameW(handle, name, len(name))
+                    user.GetWindowTextW(handle, title, len(title))
+                    kind = {open_title: "open_work", save_title: "save_work",
+                            "另存新组合": "save_json"}.get(title.value, "other")
+                    result[handle] = (name.value, kind)
+                return True
+            user.EnumWindows(visit, 0)
+            return result
+
+        def checked_work_click(offset, stage):
+            foreground(composer_window, stage)
+            area, point = W.RECT(), W.POINT(*offset)
+            in_client = (user.GetClientRect(composer_window, ctypes.byref(area))
+                         and 0 <= point.x < area.right and 0 <= point.y < area.bottom)
+            hit = (in_client and user.ClientToScreen(composer_window, ctypes.byref(point))
+                   and user.GetAncestor(user.WindowFromPoint(point), 2) == composer_window)
+            print(f"MIRA_GUI work_click stage={stage} client={area.right}x{area.bottom} "
+                  f"offset={offset} client_hit={bool(hit)}", flush=True)
+            if not hit:
+                raise RuntimeError("Calibrated click did not hit the installed Creator client")
+            click(composer_window, offset, stage)
+
+        checked_work_click(open_package_offset, "open_work")
         fill_save_dialog(dialog(open_title), source.package)
-        wait_for(lambda: next(temporary.glob("mira-assembly-work-*/work/composition.json"), None),
-                 "installed sender imports controlled A")
+        wait_for(lambda: not window(open_title), "native open work picker closes")
+        imported = wait_for(lambda: next(temporary.glob("mira-assembly-work-*/work/composition.json"), None),
+                            "installed sender imports controlled A")
+        if json.loads(imported.read_bytes()) != source.recipe:
+            raise RuntimeError("Installed sender did not unpack the exact source recipe")
         foreground(composer_window, "sender foreground after Open")
-        click(composer_window, fog_offset, "open imported work fog options")
-        commit_no_fog(composer_window)
+        before_popup = set(owned_windows())
+        checked_work_click(fog_offset, "open_work_fog")
+        popup = wait_for(
+            lambda: next((handle for handle, (kind, _) in owned_windows().items()
+                          if handle not in before_popup and kind in ("TkTopLevel", "TkChild")), None),
+            "installed work fog list becomes visible")
+        print("MIRA_GUI work_package=owned_fog_popup_visible", flush=True)
+        key(0x11)
+        try:
+            keypress(0x23)
+        finally:
+            key(0x11, True)
+        time.sleep(0.25)
+        keypress(0x0D)
+        wait_for(lambda: popup not in owned_windows(), "installed work fog list closes after selection")
+        foreground(composer_window, "sender foreground after fog edit")
         assert_unsaved("fog edit")
 
         def open_save_dialog():
-            click(composer_window, after_offset, "open installed Save As")
-            return dialog(save_title)
+            checked_work_click(after_offset, "open_save_as")
+            try:
+                return dialog(save_title)
+            except RuntimeError:
+                print("MIRA_GUI work_dialog_kinds=" + repr(sorted(owned_windows().values())), flush=True)
+                raise
 
         saver = open_save_dialog()
         print("MIRA_GUI work_package=pointer_save_dialog_owned_by_creator", flush=True)
