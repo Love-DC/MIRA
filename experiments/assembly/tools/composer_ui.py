@@ -585,7 +585,7 @@ class Composer(ttk.Frame):
         entry.grid(row=2, sticky="w")
         self.new_button = ttk.Button(entry, text="新建组合", command=self._new)
         self.new_button.pack(side="left", padx=(0, 5))
-        open_label = "打开场地、组合或作品包…" if self._can_open_field_work() else "打开组合或作品包…"
+        open_label = "打开场地、组合或作品包…" if self._field_editor_factory is not None else "打开组合或作品包…"
         self.open_button = ttk.Button(entry, text=open_label, command=self._open)
         self.open_button.pack(side="left")
         self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
@@ -719,9 +719,6 @@ class Composer(ttk.Frame):
         terrain = self._terrain_id()
         station = self.relay_site.current() if terrain == compose.RELAY_TERRAIN else None
         return terrain, station, self.routes.get(), self.fog.get(), self.scout_names
-
-    def _can_open_field_work(self):
-        return self.paired_root is not None and self._field_editor_factory is not None
 
     def _open_field_editor(self):
         if self._field_editor_factory is None:
@@ -900,7 +897,9 @@ class Composer(ttk.Frame):
         self.status.set("已从双闸示例新建可修改的草稿；没有保存或启动。" + self._draft_preview_action())
 
     def _open(self):
-        field_supported = self._can_open_field_work()
+        # The factory is present only in a paired Creator. Keep the legacy
+        # composition/ZIP picker usable without a field-editor implementation.
+        field_supported = getattr(self, "_field_editor_factory", None) is not None
         filetypes = [("场地、组合或作品包" if field_supported else "组合或作品包",
                       ("*.json", "*" + share_assembly.SUFFIX)),
                      ("组合 JSON", "*.json"), ("MIRA 作品包", "*" + share_assembly.SUFFIX)]
