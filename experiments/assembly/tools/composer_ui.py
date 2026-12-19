@@ -602,6 +602,12 @@ class Composer(ttk.Frame):
                 command=self._play_authored_map, name="play_authored_map",
             )
             self.authored_map_button.grid(row=15, columnspan=2, sticky="w", pady=(6, 0))
+            self.copy_authored_args_button = ttk.Button(
+                self, text="复制上次自绘试玩参数", command=self._copy_authored_args,
+                state="disabled", name="copy_authored_args",
+            )
+            self.copy_authored_args_button.grid(row=16, columnspan=2, sticky="w", pady=(6, 0))
+        self._last_authored_args = None
         self.save_button.state(["disabled"])
         if parent is None:
             self._new()
@@ -1632,13 +1638,22 @@ class Composer(ttk.Frame):
             fog = "none" if fog == NO_FOG else fog
             if routes not in authored.ROUTES or fog not in authored.FOGS:
                 raise ValueError("Only bundled route and fog selections are supported.")
+            play_args = ("--expect-sha256", sha256(data).hexdigest(), "--routes", routes, "--fog", fog)
             self._start_preview([sys.executable, str(runner), "--godot", str(engine),
-                                 str(picked.absolute()), "--expect-sha256", sha256(data).hexdigest(),
-                                 "--routes", routes, "--fog", fog])
+                                 str(picked.absolute()), *play_args])
         except (OSError, ValueError, RuntimeError):
             self.status.set("未试玩。请选择本机普通 .txt 地图，核对格子与起点，并选择内置寻路和迷雾。")
         else:
+            self._last_authored_args = " ".join(play_args)
+            self.copy_authored_args_button.state(["!disabled"])
             self.status.set("已请求用当前寻路/迷雾试玩自绘地图。不改变或保存当前草稿。")
+
+    def _copy_authored_args(self):
+        if self._last_authored_args is None:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(self._last_authored_args)
+        self.status.set("已复制上次请求的地图摘要与组件选项。请另行分享同一份地图；未复制路径。")
 
     def _play_reviewed_sample(self):
         runner = _reviewed_source_runner(self.godot, self.paired_root)
