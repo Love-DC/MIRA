@@ -1,0 +1,90 @@
+name: MIRA installed field-work cold-chain witness
+on:
+  push:
+    branches: ['dot/verify-installed-field-work-cold-chain']
+    paths: ['.github/workflows/windows-field-work-cold-chain-witness.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reuse-one-existing-installer:
+    if: github.repository == 'Love-DC/MIRA'
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 3f9de04fef10ba39d51b4d5b4ab2c5d14981e580
+          path: packaged-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Retrieve only the pinned existing Creator artifact
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'mira-field-cold-chain-existing.zip'
+          if (Test-Path -LiteralPath $zip) { throw 'Unexpected existing archive.' }
+          $args = @('--silent', '--show-error', '--fail', '--location', '--max-time', '90',
+            '-H', "Authorization: Bearer $env:GH_TOKEN", '-H', 'Accept: application/vnd.github+json',
+            'https://api.github.com/repos/Love-DC/MIRA/actions/artifacts/17294977934/zip', '--output', $zip)
+          curl.exe @args
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the exact existing Creator artifact; no fallback.' }
+          $pin = '28c8e168aa9f170db9692926125f65142a86c767fabf85b97c5169dbec46ddc2'
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $pin) { throw 'Creator artifact digest mismatch.' }
+      - name: Install the existing build once and exercise the cold recipient flow
+        shell: pwsh
+        env:
+          MIRA_WITNESS_RUNNER: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $IsWindows -or $env:MIRA_WITNESS_RUNNER -ne 'github-hosted' -or $env:GH_TOKEN) {
+            throw 'The witness requires a GitHub-hosted Windows runner without a download token.'
+          }
+          $archive = Join-Path $env:RUNNER_TEMP 'mira-field-cold-chain-existing.zip'
+          $root = Join-Path $env:RUNNER_TEMP ('mira-field-cold-' + [guid]::NewGuid().ToString('N'))
+          $extracted = Join-Path $root 'payload'
+          $installed = Join-Path $root 'installed'
+          $work = Join-Path $root 'author-and-recipient'
+          $group = 'MIRA Field Witness ' + [guid]::NewGuid().ToString('N')
+          $expected = '3f9de04fef10ba39d51b4d5b4ab2c5d14981e580'
+          if ((git -C packaged-source rev-parse HEAD) -ne $expected) { throw 'Wrong calibration checkout.' }
+          Expand-Archive -LiteralPath $archive -DestinationPath $extracted
+          $setup = @(Get-ChildItem -LiteralPath $extracted -File -Recurse -Filter '*.exe')
+          if ($setup.Count -ne 1 -or $setup[0].Name -cne 'FrontierHub-Preview-Windows-x64.exe') {
+            throw 'Pinned artifact does not contain the expected setup EXE.'
+          }
+          function Exec-Checked([string]$Exe, [string[]]$Options, [string]$Phase) {
+            $p = Start-Process -FilePath $Exe -ArgumentList $Options -PassThru
+            if (-not $p.WaitForExit(60000)) {
+              $p.Kill()
+              throw "$Phase timed out; do not bypass Windows protections."
+            }
+            if ($p.ExitCode -ne 0) { throw "$Phase returned $($p.ExitCode)." }
+          }
+          $uninstall = Join-Path $installed 'unins000.exe'
+          try {
+            Exec-Checked $setup[0].FullName @('/VERYSILENT', '/NORESTART', '/SP-',
+              ('/DIR="' + $installed + '"'), ('/GROUP="' + $group + '"')) 'Creator installation'
+            & ./packaged-source/packaging/windows/build_identity_smoke.ps1 -Preview $installed -ExpectedCommit $expected
+            if (-not $?) { throw 'Installed build identity did not match.' }
+            Copy-Item -LiteralPath 'packaging/windows/creator_field_chain_smoke.py' -Destination 'packaged-source/packaging/windows/'
+            Push-Location packaged-source
+            try {
+              python -B 'packaging/windows/creator_field_chain_smoke.py' $installed $work
+              if ($LASTEXITCODE -ne 0) { throw 'Cold field-work witness did not pass.' }
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            if (Test-Path -LiteralPath $uninstall) {
+              Exec-Checked $uninstall @('/VERYSILENT', '/NORESTART') 'Creator removal'
+            }
+          }
