@@ -18,7 +18,7 @@ jobs:
       - name: Compare original, focused and native wheel with the same compact fixture
         shell: pwsh
         run: |
-          foreach ($mode in @('native', 'roomier')) {
+          foreach ($mode in @('native')) {
             $env:MIRA_WHEEL_DIAG = $mode
             @'
           import ctypes, os, sys, tkinter as tk, time, unittest
@@ -40,6 +40,22 @@ jobs:
               user.GetAncestor.argtypes = (W.HWND, W.UINT)
               user.GetAncestor.restype = W.HWND
               hwnd = int(root.wm_frame(), 0)
+              composer = canvas.master.master
+              pair = (composer.preset_trial_button, composer.authored_map_button)
+              edges = []
+              for button in pair:
+                  left = button.winfo_rootx() - root.winfo_rootx()
+                  top = button.winfo_rooty() - root.winfo_rooty()
+                  assert button.winfo_viewable() and button.winfo_width() >= button.winfo_reqwidth()
+                  assert 0 <= left and left + button.winfo_width() <= root.winfo_width()
+                  assert 0 <= top and top + button.winfo_height() <= root.winfo_height()
+                  x = button.winfo_rootx() + button.winfo_width()//2
+                  y = button.winfo_rooty() + button.winfo_height()//2
+                  assert root.winfo_containing(x, y) is button
+                  edges.append((left, left + button.winfo_width(), top))
+              assert edges[0][1] < edges[1][0] and edges[0][2] == edges[1][2]
+              assert (root.winfo_width(), root.winfo_height()) == (481, 439)
+              print("WHEEL_GEOMETRY paired_buttons_full_hit=1 disjoint=1", flush=True)
               before = bool(root.focus_get())
               if mode != "original":
                   root.focus_force()
@@ -75,5 +91,5 @@ jobs:
           sys.exit(0 if result.wasSuccessful() and result.testsRun == 1 and not result.skipped else 1)
           '@ | python -
             Write-Host "WHEEL_DIAG mode=$mode exit=$LASTEXITCODE"
-            if ($mode -eq 'roomier' -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
