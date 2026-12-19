@@ -731,6 +731,59 @@ class ComposerTest(unittest.TestCase):
             self.assertEqual(ui._draft_state(), ui._clean_draft)
         self.assertEqual({p: p.read_bytes() for p in originals}, originals)
 
+    def test_selected_bundled_component_sources_are_readable_without_granting_work_rights(self):
+        root, ui = self.make_window(paired_root=self.parent.parent)
+        root.geometry("481x439")
+        for control, value in ((ui.routes, "external"), (ui.fog, "shadow_fog")):
+            control.current(list(control["values"]).index(value))
+            control.event_generate("<<ComboboxSelected>>")
+        root.update()
+
+        button = next(widget for widget in ui.preview_label.master.winfo_children()
+                      if widget.winfo_name() == "component_sources")
+        canvas = ui.detail_canvas
+        canvas.yview_moveto(button.winfo_y() / button.master.winfo_height())
+        root.update()
+        center = (button.winfo_rootx() + button.winfo_width() // 2,
+                  button.winfo_rooty() + button.winfo_height() // 2)
+        self.assertIs(root.winfo_containing(*center), button)
+
+        def view_notices():
+            button.invoke()
+            root.update()
+            window = next(widget for widget in root.winfo_children() if isinstance(widget, tk.Toplevel))
+            panel = next(widget for frame in window.winfo_children() for widget in frame.winfo_children()
+                         if widget.winfo_name() == "component_source_text")
+            self.assertEqual(str(panel.cget("state")), "disabled")
+            result = panel.get("1.0", "end")
+            window.destroy()
+            return result
+
+        with patch("composer_ui.subprocess.Popen") as process:
+            visible = view_notices()
+            self.assertIn("c399ce63f1ed4da8bdbf3e2bbed8173b048d1a5a", visible)
+            self.assertIn("691243e65969a377a0a69a0ebd53ea00205d36f3", visible)
+            self.assertIn("Permission is hereby granted", visible)
+            self.assertIn("CC0 1.0", visible)
+            self.assertIn("不代表整张地图或收到的作品可再发布", visible)
+
+            with patch("composer_ui.compose.DEMO", self.parent.parent):
+                missing = view_notices()
+            self.assertEqual(missing.count("无法读取随附的来源公告"), 2)
+            self.assertNotIn("c399ce63f1ed4da8bdbf3e2bbed8173b048d1a5a", missing)
+            for control, value in ((ui.routes, "grid_astar"), (ui.fog, NO_FOG)):
+                control.current(list(control["values"]).index(value))
+                control.event_generate("<<ComboboxSelected>>")
+
+            fallback = view_notices()
+            self.assertNotIn("GridSearch", fallback)
+            self.assertNotIn("Shadowcasting", fallback)
+            self.assertIn("不推断许可", fallback)
+            self.assertIn("未加载迷雾组件", fallback)
+            process.assert_not_called()
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertFalse(self.child.exists())
+
     def test_new_creator_explains_active_components_without_inferring_unused_sources(self):
         root, ui = self.make_window()
         root.geometry("481x439")
