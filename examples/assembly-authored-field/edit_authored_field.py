@@ -371,8 +371,10 @@ class FieldEditor(ttk.Frame):
             filetypes.insert(0, ("场地作品", "*" + self.work_io.SUFFIX))
         title = "打开地图或场地作品" if self.work_io is not None else "打开纯文本地图"
         source = filedialog.askopenfilename(parent=self, title=title, filetypes=filetypes)
-        if not source:
-            return
+        if source:
+            self.open_board_path(source)
+
+    def open_board_path(self, source):
         source = Path(source)
         work = None
         try:

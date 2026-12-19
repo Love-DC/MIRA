@@ -2225,6 +2225,63 @@ class ComposerTest(unittest.TestCase):
         self.assertEqual(a.read_bytes(), before)
         self.assertEqual(b.read_bytes(), child_before)
 
+    def test_home_open_routes_one_received_field_work_without_a_second_picker_or_autoplay(self):
+        editor_path = Path(__file__).resolve().parents[3] / "examples" / "assembly-authored-field"
+        with patch.object(sys, "path", [str(editor_path), *sys.path]):
+            from hosted_field_editor import open_hosted_field_editor, read_bundled_field
+            from field_work_data import FieldWork
+
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, field_editor_factory=open_hosted_field_editor)
+        root.geometry("481x439")
+        root.update()
+        button = ui.open_button
+        self.assertIn("场地", button.cget("text"))
+        self.assertIs(root.winfo_containing(button.winfo_rootx() + button.winfo_width() // 2,
+                                            button.winfo_rooty() + button.winfo_height() // 2), button)
+        a = self.parent.with_name("received.mira-field.json")
+        fake = self.parent.with_name("invalid.mira-field.json")
+        original = FieldWork(read_bundled_field(), "external", "none", None)
+        a.write_bytes(original.payload())
+        fake.write_bytes(b"{}")
+        selection = (ui.parent_path, ui._draft_state())
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(a)) as picker,
+              patch("composer_ui.subprocess.Popen") as start):
+            button.invoke()
+            picker.assert_called_once()
+            self.assertIn(("收到的场地作品", "*.mira-field.json"), picker.call_args.kwargs["filetypes"])
+            start.assert_not_called()
+        editor = ui._field_editor
+        self.assertEqual((editor.field.bytes(), editor.routes.get(), editor.fog.get()),
+                         (original.board, "external", "none"))
+        self.assertTrue(editor.play_work_button.instate(["!disabled"]))
+        self.assertEqual((ui.parent_path, ui._draft_state()), selection)
+
+        editor.fog.set("shadow_fog")
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(fake)) as picker,
+              patch("tkinter.messagebox.askokcancel") as ask):
+            button.invoke()
+            picker.assert_called_once()
+            ask.assert_not_called()
+        self.assertIs(ui._field_editor, editor)
+        self.assertIn("地图未打开", editor.status.get())
+        self.assertEqual(editor.fog.get(), "shadow_fog")
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(a)) as picker,
+              patch("tkinter.messagebox.askokcancel", return_value=False) as ask):
+            button.invoke()
+            picker.assert_called_once()
+            ask.assert_called_once()
+        self.assertEqual(editor.fog.get(), "shadow_fog")
+        self.assertEqual(a.read_bytes(), original.payload())
+        self.assertEqual((ui.parent_path, ui._draft_state()), selection)
+
+        _other_root, source = self.make_window(godot=self.engine)
+        self.assertNotIn("场地", source.open_button.cget("text"))
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(a)) as picker:
+            source.open_button.invoke()
+            self.assertNotIn(("收到的场地作品", "*.mira-field.json"), picker.call_args.kwargs["filetypes"])
+        self.assertIn("需要带配套地图编辑器", source.status.get())
+
     def test_fixed_sample_starts_without_dialog_or_editing_the_current_work(self):
         bundle, engine = self.make_paired_player()
         root, ui = self.make_window(paired_root=bundle)

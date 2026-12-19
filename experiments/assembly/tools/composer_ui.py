@@ -585,7 +585,8 @@ class Composer(ttk.Frame):
         entry.grid(row=2, sticky="w")
         self.new_button = ttk.Button(entry, text="新建组合", command=self._new)
         self.new_button.pack(side="left", padx=(0, 5))
-        self.open_button = ttk.Button(entry, text="打开组合或作品包…", command=self._open)
+        open_label = "打开场地、组合或作品包…" if self._field_editor_factory is not None else "打开组合或作品包…"
+        self.open_button = ttk.Button(entry, text=open_label, command=self._open)
         self.open_button.pack(side="left")
         self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
         self.names_button.pack(side="left", padx=(5, 0))
@@ -727,7 +728,7 @@ class Composer(ttk.Frame):
             child.deiconify()
             child.lift()
             child.focus_set()
-            return
+            return self._field_editor
         routes, fog = self.routes.get(), self.fog.get()
         try:
             self._field_editor = self._field_editor_factory(
@@ -738,6 +739,8 @@ class Composer(ttk.Frame):
             )
         except (OSError, ValueError, RuntimeError, tk.TclError):
             self.status.set("未能打开配套地图编辑器。请检查安装，当前组合没有改动。")
+            return None
+        return self._field_editor
 
     def _play_editor_board(self, cells, routes, fog, *, on_failed=None):
         # The editor has already re-read and matched its saved map. Only the
@@ -894,15 +897,26 @@ class Composer(ttk.Frame):
         self.status.set("已从双闸示例新建可修改的草稿；没有保存或启动。" + self._draft_preview_action())
 
     def _open(self):
-        path = filedialog.askopenfilename(
-            parent=self, title="打开组合或作品包",
-            filetypes=[("组合或作品包", ("*.json", "*" + share_assembly.SUFFIX)),
-                       ("组合 JSON", "*.json"), ("MIRA 作品包", "*" + share_assembly.SUFFIX)],
-        )
+        # The factory is present only in a paired Creator. Keep the legacy
+        # composition/ZIP picker usable without a field-editor implementation.
+        field_supported = getattr(self, "_field_editor_factory", None) is not None
+        filetypes = [("场地、组合或作品包" if field_supported else "组合或作品包",
+                      ("*.json", "*" + share_assembly.SUFFIX)),
+                     ("组合 JSON", "*.json"), ("MIRA 作品包", "*" + share_assembly.SUFFIX)]
+        if field_supported:
+            filetypes.insert(1, ("收到的场地作品", "*.mira-field.json"))
+        path = filedialog.askopenfilename(parent=self, title="打开组合或作品包", filetypes=filetypes)
         if not path:
             return
         path = Path(path).absolute()
-        if path.name.lower().endswith(share_assembly.SUFFIX):
+        if path.name.lower().endswith(".mira-field.json"):
+            if not field_supported:
+                self.status.set("打开场地作品需要带配套地图编辑器的 Creator。当前组合没有改动。")
+                return
+            editor = self._open_field_editor()
+            if editor is not None:
+                editor.open_board_path(path)
+        elif path.name.lower().endswith(share_assembly.SUFFIX):
             self._open_package(path, confirm_replace=True)
         elif path.suffix.lower() == ".zip":
             self.status.set("这个 ZIP 不能从「打开组合或作品包」打开。"
