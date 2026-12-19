@@ -66,6 +66,21 @@ class SteamShortcutTests(unittest.TestCase):
             with self.subTest(value=invalid), self.assertRaises(ValueError):
                 steam._store_search_url(invalid)
 
+    def test_selected_game_store_page_requires_windows_and_numeric_id(self):
+        with patch.object(steam, "is_windows", return_value=True), \
+                patch.object(steam.os, "startfile", create=True) as dispatch:
+            for invalid in ("123?x=1", "steam://run/123", "https://store.steampowered.com/app/123/"):
+                with self.assertRaises(ValueError):
+                    steam._open_store_page(invalid)
+            dispatch.assert_not_called()
+            steam._open_store_page("123")
+            dispatch.assert_called_once_with("https://store.steampowered.com/app/123/", "open")
+        with patch.object(steam, "is_windows", return_value=False), \
+                patch.object(steam.os, "startfile", create=True) as dispatch:
+            with self.assertRaises(ValueError):
+                steam._open_store_page("123")
+            dispatch.assert_not_called()
+
     def test_catalog_does_not_authorize_and_other_platform_cannot_open(self):
         with self.assertRaises(ValueError):
             validate_catalog({"schema": 1, "apps": [{"app_id": "foreign-game", "channel": "preview",
@@ -199,6 +214,20 @@ class SteamShortcutTests(unittest.TestCase):
         self.assertEqual(games.get(1), "重命名版 · 123")
         self.assertEqual(rename.get(), "重命名版")
         dispatch.assert_not_called()
+        store_page = view.nametowidget("open_selected_steam_store")
+        with patch.object(steam, "is_windows", return_value=True):
+            unchanged = prefs.read_bytes()
+            click(store_page)
+            dispatch.assert_called_once_with("https://store.steampowered.com/app/123/", "open")
+            self.assertEqual(prefs.read_bytes(), unchanged)
+            dispatch.reset_mock()
+            games.selection_clear(0, "end")
+            games.event_generate("<<ListboxSelect>>")
+            click(store_page)
+            self.assertTrue(store_page.instate(["disabled"]))
+            dispatch.assert_not_called()
+            click(games, y=games.bbox(1)[1] + 2)
+            self.assertEqual(games.curselection(), (1,))
 
         steam._save(prefs, {"123": "外部修改版", "222": "蚀边"})
         rename.delete(0, "end")

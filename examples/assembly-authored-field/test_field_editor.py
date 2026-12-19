@@ -53,6 +53,40 @@ class FieldEditorTest(unittest.TestCase):
             self.assertFalse(child.winfo_exists())
             launch.assert_not_called()
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_restore_baseline_discards_only_current_canvas_after_confirmation(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        played = []
+        tool = editor.FieldEditor(root, play_verified_board=lambda *args: played.append(args))
+        root.update()
+        tool.new_blank_button.invoke()
+        original = tool.field.bytes()
+        work = Path(self.enterContext(TemporaryDirectory()))
+        saved = work / "map.txt"
+        with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(saved)):
+            tool.save_button.invoke()
+        # Edit through the actual canvas, then replace the file outside the editor.
+        tool.canvas.event_generate("<ButtonPress-1>", x=5 * editor.CELL + 4, y=7 * editor.CELL + 4)
+        tool.canvas.event_generate("<ButtonRelease-1>", x=5 * editor.CELL + 4, y=7 * editor.CELL + 4)
+        root.update()
+        draft = tool.field.bytes()
+        self.assertNotEqual(draft, original)
+        external = b"#" + original[1:]
+        saved.write_bytes(external)
+        with patch.object(editor.messagebox, "askokcancel", side_effect=[False, True]):
+            tool.restore_button.invoke()
+            self.assertEqual(tool.field.bytes(), draft)
+            self.assertEqual(str(tool.undo_button.cget("state")), "normal")
+            tool.restore_button.invoke()
+        self.assertEqual(tool.field.bytes(), original)
+        self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+        self.assertEqual(str(tool.restore_button.cget("state")), "disabled")
+        self.assertEqual(saved.read_bytes(), external)
+        tool.play_button.invoke()
+        self.assertEqual(played, [])
+        self.assertIn("同一份已保存地图", tool.player_status.get())
+
     def test_moves_a_spawn_and_prevents_two_scouts_on_one_tile(self):
         field = editor.FieldGrid(read_board(FIXTURE))
         self.assertTrue(field.paint(5, 4, "A"))
@@ -168,6 +202,25 @@ class FieldEditorTest(unittest.TestCase):
             self.assertEqual(str(tool.play_button.cget("state")), "normal")
             self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
             self.assertEqual(target.read_bytes(), initial)
+            self.assertEqual(str(tool.redo_button.cget("state")), "normal")
+            tool.redo_button.invoke()
+            self.assertEqual(tool.field.bytes(), painted)
+            self.assertEqual(str(tool.play_button.cget("state")), "disabled")
+            tool.redo_button.invoke()
+            self.assertEqual(tool.field.bytes(), initial)
+            self.assertEqual(str(tool.play_button.cget("state")), "normal")
+            tool.redo_button.invoke()
+            self.assertEqual(tool.field.rows[8][2], "A")
+            self.assertEqual(str(tool.redo_button.cget("state")), "disabled")
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), initial)
+            self.assertEqual(str(tool.redo_button.cget("state")), "normal")
+            # A genuine new stroke abandons the redo branch.
+            pointer("<ButtonPress-1>", 3, 8)
+            pointer("<ButtonRelease-1>", 3, 8)
+            self.assertEqual(str(tool.redo_button.cget("state")), "disabled")
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), initial)
 
             pointer("<ButtonPress-1>", 2, 8)
             pointer("<ButtonRelease-1>", 2, 8)

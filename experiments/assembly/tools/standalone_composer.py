@@ -134,8 +134,9 @@ def main(argv=None):
             parser.error("a received work cannot be opened in verification mode")
         run_smoke(args.verify_save, verify_player=args.verify_player)
         return
+    # In source-mode tests a fake Player root is not a frozen editor bundle.
     editor_factory = None
-    if PAIRED_ROOT is not None:
+    if PAIRED_ROOT is not None and PACKAGE_ROOT is not None:
         from hosted_field_editor import open_hosted_field_editor
         editor_factory = open_hosted_field_editor
 
