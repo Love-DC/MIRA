@@ -1600,6 +1600,84 @@ class ComposerTest(unittest.TestCase):
         self.assertFalse(self.child.exists())
         self.assertEqual({file: file.read_bytes() for file in library.iterdir()}, library_bytes)
 
+    def test_paired_preset_choice_explicitly_plays_fixed_player_without_changing_draft(self):
+        from unittest.mock import Mock
+        from assembly_mod_profile import export_assembly_mod, import_assembly_mod
+        from composer_ui import PresetActionDialog
+
+        folder = self.parent.parent
+        library = folder / "preset library"
+        library.mkdir(mode=0o700)
+        package = folder / "route fog MOD.zip"
+        export_assembly_mod(package, "studio.direct_preview", 7, {"routes": "external", "fog": None})
+        pin = import_assembly_mod(package, library)
+        preset = folder / "received-preset.json"
+        preset_bytes = json.dumps({"schema": 1, "pins": {pin.mod_id: {
+            "version": pin.version, "sha256": pin.sha256, "enabled": True,
+        }}}).encode("utf-8")
+        preset.write_bytes(preset_bytes)
+        before = {path: path.read_bytes() for path in (package, preset, self.parent, *library.iterdir())}
+        bundle, player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, mod_library=library)
+        draft, last_saved = ui._draft_selection(), ui.saved_preview
+        instance = Mock()
+        instance.poll.return_value = None
+        errors = []
+
+        def pick(name, *, change=False, attempt=0):
+            dialog = next((child for child in root.winfo_children() if isinstance(child, PresetActionDialog)), None)
+            if dialog is None:
+                if attempt < 25:
+                    root.after(40, lambda: pick(name, change=change, attempt=attempt + 1))
+                else:
+                    errors.append(AssertionError("verified preset dialog did not open"))
+                    for child in root.winfo_children():
+                        if isinstance(child, tk.Toplevel):
+                            child.destroy()
+                return
+            try:
+                self.assertEqual(dialog.initial_focus.winfo_name(), "cancel_preset")
+                self.assertIn(pin.sha256, dialog.description)
+                self.assertIn("GridSearch", dialog.description)
+                self.assertIn("战争迷雾：关闭", dialog.description)
+                if change:
+                    preset.write_bytes(preset_bytes + b"\n")
+                button = next(widget for frame in dialog.winfo_children() for widget in frame.winfo_children()
+                              if widget.winfo_name() == name)
+                button.invoke()
+            except Exception as error:
+                errors.append(error)
+                dialog.cancel()
+
+        with (patch("tkinter.filedialog.askopenfilename", return_value=str(preset)),
+              patch("composer_ui.subprocess.Popen", return_value=instance) as spawn):
+            root.after(60, lambda: pick("cancel_preset"))
+            ui.preset_trial_button.invoke()
+            spawn.assert_not_called()
+            root.after(60, lambda: pick("play_temporary", change=True))
+            ui.preset_trial_button.invoke()
+            spawn.assert_not_called()
+            self.assertIn("确认前", ui.status.get())
+            preset.write_bytes(preset_bytes)
+            root.after(60, lambda: pick("play_temporary"))
+            ui.preset_trial_button.invoke()
+            if errors:
+                raise errors[0]
+            spawn.assert_called_once()
+            args = spawn.call_args.args[0]
+            self.assertEqual(Path(args[0]), player)
+            self.assertEqual(args[-1], "--draft-preview")
+            scratch = Path(args[-2])
+            self.assertEqual(json.loads(scratch.read_bytes()), {**draft, "routes": "external", "fog": None})
+            self.assertEqual(ui._draft_selection(), draft)
+            self.assertEqual(ui.saved_preview, last_saved)
+            self.assertIsNone(ui.mod_trial)
+            instance.poll.return_value = 0
+            ui._collect_draft_session(instance, scratch)
+            self.assertFalse(scratch.exists())
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
+        self.assertFalse(self.child.exists())
+
     def test_creator_leaves_a_verified_all_disabled_preset_inactive(self):
         from assembly_mod_profile import export_assembly_mod, import_assembly_mod
 

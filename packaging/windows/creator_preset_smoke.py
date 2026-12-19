@@ -134,7 +134,7 @@ def main():
     game_title = "MIRA Assembly Field"
     folder_title = "选择本地 MOD 库"
     preset_title = "试用本地 MOD 预设"
-    confirm_title = "只改当前草稿？"
+    confirm_title = "选择如何使用此预设"
     root = tk.Tk()
     try:
         layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
@@ -190,11 +190,10 @@ def main():
         diagnostic("picker_ready_native", creator_dialog_flags(app, preset_title))
         fill_save_dialog(dialog, preset)
         confirm = wait_for(lambda: owned(confirm_title), "explicit draft-only confirmation")
-        user.GetDlgItem.argtypes = (W.HWND, ctypes.c_int)
-        user.GetDlgItem.restype = W.HWND
-        ok = user.GetDlgItem(confirm, 1)  # IDOK of the owned native dialog.
-        if not ok or not user.PostMessageW(ok, 0x00F5, 0, 0):  # BM_CLICK
-            raise RuntimeError("Could not explicitly accept the Creator preset trial")
+        # Safe default is Cancel; one Tab wraps to Apply without pressing Play.
+        foreground(confirm, "Creator preset action dialog")
+        tab_through(confirm, 1)
+        space()
         wait_for(lambda: not owned(confirm_title), "confirm draft-only application")
         if window(game_title) or list(temporary.glob("mira-assembly-draft-*")):
             raise RuntimeError("Preset application implicitly launched Player")
