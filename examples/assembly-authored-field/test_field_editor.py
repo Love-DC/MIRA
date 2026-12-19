@@ -142,10 +142,21 @@ class FieldEditorTest(unittest.TestCase):
             tool.open_button.invoke()
         root.update()
         self.assertTrue(tool.play_work_button.winfo_viewable())
+        copy = tool.copy_work_button
+        self.assertTrue(copy.winfo_viewable())
+        self.assertIs(root.winfo_containing(copy.winfo_rootx() + copy.winfo_width() // 2,
+                                            copy.winfo_rooty() + copy.winfo_height() // 2), copy)
+        copy.invoke()
+        self.assertEqual(tool.clipboard_get(), child.fingerprint)
+        self.assertNotEqual(tool.clipboard_get(), original.fingerprint)
         self.assertEqual(tool.work_parent_text.get(), f"直接父件 SHA-256：{original.fingerprint}")
         self.assertTrue(tool.play_work_button.instate(["!disabled"]))
         tool.fog.set("shadow_fog")
         self.assertTrue(tool.play_work_button.instate(["disabled"]))
+        self.assertTrue(copy.instate(["disabled"]))
+        with patch.object(tool, "clipboard_clear") as clear_clipboard:
+            copy.invoke()
+            clear_clipboard.assert_not_called()
         with patch.object(editor.filedialog, "askopenfilename") as prompt:
             tool.play_work_button.invoke()
             prompt.assert_not_called()
@@ -163,6 +174,10 @@ class FieldEditorTest(unittest.TestCase):
             self.assertEqual(b.read_bytes(), b_bytes)
             process.reset_mock()
             b.write_bytes(a_bytes)
+            with patch.object(tool, "clipboard_clear") as clear_clipboard:
+                copy.invoke()
+                clear_clipboard.assert_not_called()
+            self.assertIn("未复制摘要", tool.player_status.get())
             tool.play_work_button.invoke()
             process.assert_not_called()
             self.assertIn("未启动试玩", tool.player_status.get())
