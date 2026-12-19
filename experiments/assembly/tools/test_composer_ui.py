@@ -2186,6 +2186,37 @@ class ComposerTest(unittest.TestCase):
             player.assert_not_called()
             self.assertIn("未启动试玩", editor.player_status.get())
 
+        b.write_bytes(child_before)
+        with patch("composer_ui.subprocess.Popen") as launch:
+            proc = launch.return_value
+            proc.poll.return_value = None
+            editor.play_work_button.invoke()
+            self.assertIn("已请求", editor.player_status.get())
+            self.assertIsNotNone(ui._draft_session)
+            proc.poll.return_value = 7
+            ui._collect_draft_session(*ui._draft_session)
+            self.assertIn("退出码 7", editor.player_status.get())
+            self.assertIn("重新试玩", editor.player_status.get())
+
+            proc.poll.return_value = None
+            editor.play_work_button.invoke()
+            proc.poll.return_value = 0
+            ui._collect_draft_session(*ui._draft_session)
+            self.assertNotIn("异常结束", editor.player_status.get())
+
+            proc.poll.return_value = None
+            editor.play_work_button.invoke()
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(a)):
+                editor.open_button.invoke()
+            self.assertIn("已验证并打开", editor.status.get())
+            self.assertIn("可点「试玩已保存场地作品", editor.status.get())
+            after_open = editor.player_status.get()
+            proc.poll.return_value = 9
+            ui._collect_draft_session(*ui._draft_session)
+            self.assertEqual(editor.player_status.get(), after_open)
+        self.assertEqual(a.read_bytes(), before)
+        self.assertEqual(b.read_bytes(), child_before)
+
     def test_fixed_sample_starts_without_dialog_or_editing_the_current_work(self):
         bundle, engine = self.make_paired_player()
         root, ui = self.make_window(paired_root=bundle)
