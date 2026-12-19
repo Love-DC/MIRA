@@ -36,7 +36,7 @@ static func wants_simplified_chinese(locale: String) -> bool:
 	return "hans" in parts or not ("tw" in parts or "hk" in parts or "mo" in parts)
 
 
-static func panel_lines(count: int, chinese: bool, split := false) -> Array[Dictionary]:
+static func panel_lines(count: int, chinese: bool, split := false, sample := false) -> Array[Dictionary]:
 	var complete := count >= SCOUTS_REQUIRED
 	if split:
 		return [
@@ -50,15 +50,17 @@ static func panel_lines(count: int, chinese: bool, split := false) -> Array[Dict
 		]
 	return [
 		{"text": "水道中继" if chinese else "CANAL RELAY", "y": 485, "size": 18, "accent": true},
-		{"text": "派两名侦察员" if chinese else "Bring both scouts", "y": 512, "size": 15, "accent": false},
-		{"text": "到金色标记处。" if chinese else "to the gold mark.", "y": 537, "size": 15, "accent": false},
+		{"text": ("框选两名侦察员" if chinese else "Drag around both.") if sample else
+			("派两名侦察员" if chinese else "Bring both scouts"), "y": 512, "size": 15, "accent": false},
+		{"text": ("右键点金色区" if chinese else "Right-click gold.") if sample else
+			("到金色标记处。" if chinese else "to the gold mark."), "y": 537, "size": 15, "accent": false},
 		{"text": ("中继完成" if chinese else "Relay complete") if complete
 			else ("已到达" if chinese else "At relay"), "y": 562, "size": 15, "accent": true},
 		{"text": "%d/%d" % [count, SCOUTS_REQUIRED], "y": 603, "size": PROGRESS_SIZE, "accent": true},
 	]
 
 
-static func simplified_chinese_font(locale: String, split := false) -> Font:
+static func simplified_chinese_font(locale: String, split := false, sample := false) -> Font:
 	if not wants_simplified_chinese(locale):
 		return null
 	var font := SystemFont.new()
@@ -68,7 +70,7 @@ static func simplified_chinese_font(locale: String, split := false) -> Font:
 	])
 	# Only use the host font when it can draw every task string; never ship a system font.
 	for count in [0, SCOUTS_REQUIRED]:
-		for line in panel_lines(count, true, split):
+		for line in panel_lines(count, true, split, sample):
 			var text: String = line["text"]
 			for i in text.length():
 				if not font.has_char(text.unicode_at(i)):

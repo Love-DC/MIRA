@@ -548,6 +548,49 @@ class ComposerTest(unittest.TestCase):
             ui.save_button.invoke()
         self.assertEqual(dialog.call_args.kwargs["initialdir"], str(self.parent.parent))
 
+    def test_local_saved_copy_becomes_playable_after_reverting_all_component_choices(self):
+        root, ui = self.make_window(godot=self.engine)
+
+        def choose(widget, value):
+            widget.current(list(widget["values"]).index(value))
+            widget.event_generate("<<ComboboxSelected>>")
+            root.update()
+
+        choose(ui.routes, "external")  # Save a copy distinctly different from the parent.
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.child)):
+            ui.save_button.invoke()
+        expected = self.child.read_bytes()
+        saved_fog = ui.fog.get()
+        choose(ui.routes, "grid_astar")
+        choose(ui.fog, next(item for item in ui.fog["values"] if item != saved_fog))
+        choose(ui.routes, "external")
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+        self.assertTrue(ui.share_button.instate(["disabled"]))
+        choose(ui.fog, saved_fog)
+        self.assertTrue(ui.play_button.instate(["!disabled"]))
+        self.assertTrue(ui.share_button.instate(["!disabled"]))
+        self.assertEqual(ui.saved_preview[0], self.child)
+        self.assertIn("无需另存", ui.status.get())
+
+        # No invocation happens on revert, and an explicit click still reads
+        # and checks the restored file rather than launching the parent.
+        with patch("composer_ui.subprocess.Popen") as start:
+            start.assert_not_called()
+            ui.play_button.invoke()
+            start.assert_called_once()
+            self.assertIn(str(self.child), start.call_args.args[0])
+            start.return_value.poll.return_value = 0
+            self.child.write_bytes(self.original)
+            start.reset_mock()
+            ui.play_button.invoke()
+            start.assert_not_called()
+            self.assertTrue(ui.status.get().startswith("未启动试玩"))
+        self.assertEqual(self.parent.read_bytes(), self.original)
+        self.assertNotEqual(expected, self.child.read_bytes())
+        ui.new_button.invoke()
+        self.assertIsNone(ui.saved_preview)
+        self.assertTrue(ui.play_button.instate(["disabled"]))
+
     def test_received_work_can_play_and_share_again_after_reverting_draft_choices(self):
         from share_assembly import SUFFIX, pack
 
@@ -2889,6 +2932,51 @@ class ComposerTest(unittest.TestCase):
             self.assertIn("未打开文件夹", ui.status.get())
             launch.assert_called_once()
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows Explorer action")
+    def test_can_find_just_saved_remix_without_making_another_package(self):
+        from share_assembly import SUFFIX, pack
+
+        source = pack(self.parent, self.parent.with_name("friend" + SUFFIX))
+        remix = self.parent.with_name("my remix" + SUFFIX)
+        original = source.read_bytes()
+        root, ui = self.make_window()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(source)):
+            ui.open_button.invoke()
+        root.update()
+        self.assertFalse(ui.reveal_work_output_button.winfo_ismapped())
+        choice = NO_FOG if ui.fog.get() != NO_FOG else "simple_fog"
+        ui.fog.set(choice)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        with patch("os.startfile") as launch, patch("composer_ui.subprocess.Popen") as player:
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(remix)):
+                ui.save_button.invoke()
+            launch.assert_not_called()
+            player.assert_not_called()
+            root.update()
+            self.assertTrue(ui.reveal_work_output_button.winfo_ismapped())
+            self.assertIn("只需分享这一个文件", ui.status.get())
+            saved = remix.read_bytes()
+            self.assertEqual(ui._shared_result[0], remix)
+            ui.reveal_work_output_button.invoke()
+            launch.assert_called_once_with(str(remix.parent), "open")
+            for rejected in ("", str(source)):
+                with patch("tkinter.filedialog.asksaveasfilename", return_value=rejected):
+                    ui.save_button.invoke()
+                self.assertEqual(ui._shared_result[0], remix)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(remix.read_bytes(), saved)
+            self.assertEqual(set(remix.parent.glob("*" + SUFFIX)), {source, remix})
+            replacement = remix.with_name("changed.tmp")
+            replacement.write_bytes(b"not the output that was saved")
+            os.replace(replacement, remix)
+            ui.reveal_work_output_button.invoke()
+            launch.assert_called_once()
+            self.assertIn("未打开文件夹", ui.status.get())
+            ui.new_button.invoke()
+            root.update()
+            self.assertFalse(ui.reveal_work_output_button.winfo_ismapped())
+            self.assertIsNone(ui._shared_result)
+
     def test_bad_package_preserves_old_local_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)
@@ -2923,5 +3011,8 @@ class ComposerTest(unittest.TestCase):
             process.return_value.poll.return_value = None
             ui.play_button.invoke()
             process.assert_called_once()
+            previous = ui.routes.get()
+            ui.routes.current(next(i for i, value in enumerate(ui.routes["values"]) if value != previous))
             ui.routes.event_generate("<<ComboboxSelected>>")
             self.assertTrue(ui.play_button.instate(["disabled"]))
+            process.assert_called_once()

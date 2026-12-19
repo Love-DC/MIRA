@@ -148,6 +148,62 @@ class ModImportUITests(unittest.TestCase):
             self.assertEqual(list(parent.glob("mira-mod-export-*/*.json")), copies)
             self.assertEqual(copies[0].read_bytes(), expected)
 
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("MIRA_TEST_TK") == "1",
+                         "requires native Windows Tk test display")
+    def test_library_opens_only_the_latest_unchanged_staged_manifest_folder(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        source = parent / "source.json"
+        source.write_text('{"schema":1,"id":"maker.test","version":1,"default_enabled":false,"provider":"content"}',
+                          encoding="utf-8")
+        raw, descriptor = validate(source)
+        original = parent / "original.zip"
+        original.write_bytes(archive(raw, descriptor))
+        import_package(original, library)
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        body = window.nametowidget("library")
+        listing = body.nametowidget("records")
+        save = body.nametowidget("stage_manifest")
+        reveal = body.nametowidget("open_staged_manifest_folder")
+        self.assertFalse(reveal.winfo_viewable())
+        listing.selection_set(0)
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        with patch("tkinter.messagebox.showinfo"), patch("tkinter.messagebox.showerror") as error, \
+             patch("desktop.mod_import_ui.os.startfile") as explorer:
+            save.invoke()
+            root.update()
+            explorer.assert_not_called()
+            staged, = parent.glob("mira-mod-export-*/maker.test.json")
+            self.assertTrue(reveal.winfo_viewable())
+            x, y = reveal.winfo_width() // 2, reveal.winfo_height() // 2
+            self.assertIs(window.winfo_containing(reveal.winfo_rootx() + x, reveal.winfo_rooty() + y), reveal)
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                reveal.event_generate(event, x=x, y=y)
+                root.update()
+            explorer.assert_called_once_with(str(staged.parent), "open")
+            self.assertEqual(staged.read_bytes(), raw)
+            record = library / (descriptor["sha256"] + ".json")
+            record.write_bytes(raw + b" ")
+            explorer.reset_mock()
+            reveal.invoke()
+            root.update()
+            explorer.assert_not_called()
+            self.assertFalse(reveal.winfo_viewable())
+            error.assert_called_once()
+            save.invoke()
+            root.update()
+            explorer.assert_not_called()
+            self.assertFalse(reveal.winfo_viewable())
+            self.assertEqual(list(parent.glob("mira-mod-export-*/maker.test.json")), [staged])
+
     def test_dialog_selection_reaches_real_import(self):
         with TemporaryDirectory() as tmp:
             parent = Path(tmp)
@@ -1230,6 +1286,69 @@ class ModImportUITests(unittest.TestCase):
             path.unlink()
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_saves_partial_handoff_only_with_complete_exact_local_pins(self):
+        import tkinter as tk
+        from zipfile import ZipFile
+
+        parent, library, folder, pins = self._received_pair()
+        source = (folder / "preset.json").read_bytes()
+        partial = parent / "partial.mira-mod-handoff.zip"
+        bad = parent / "bad.mira-mod-handoff.zip"
+        for target, content in ((partial, (folder / "0.zip").read_bytes()), (bad, b"invalid ordinary MOD ZIP")):
+            with ZipFile(target, "w") as outer:
+                outer.writestr("preset.json", source)
+                outer.writestr("mod-01.zip", content)
+        original = partial.read_bytes()
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        library_window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+
+        def open_handoff(path):
+            with patch("tkinter.filedialog.askopenfilename", return_value=str(path)):
+                library_window.nametowidget("library.review_handoff_zip").invoke()
+                root.update()
+            child = next(item for item in library_window.winfo_children() if isinstance(item, tk.Toplevel))
+            return child, child.nametowidget("handoff_preview")
+
+        # One exact version in the vault is insufficient. Missing packages never trigger import.
+        import_package(folder / "0.zip", library)
+        preview, panel = open_handoff(partial)
+        self.assertNotIn("save_received_preset", panel.children)
+        self.assertNotIn("import_matches", panel.children)
+        preview.destroy()
+
+        import_package(folder / "1.zip", library)
+        records = {item.name: item.read_bytes() for item in library.iterdir()}
+        self.assertEqual(set(records), {pin["sha256"] + ".json" for pin in pins.values()})
+        preview, panel = open_handoff(bad)
+        self.assertNotIn("save_received_preset", panel.children)
+        preview.destroy()
+        preview, panel = open_handoff(partial)
+        self.assertIn("可只另存预设", panel.nametowidget("heading").cget("text"))
+        self.assertNotIn("import_matches", panel.children)
+        save = panel.nametowidget("save_received_preset")
+        destination = parent / "receiver-preset.json"
+
+        def change_after_preview(**_):
+            partial.write_bytes(bad.read_bytes())
+            return str(destination)
+
+        with patch("tkinter.filedialog.asksaveasfilename", side_effect=change_after_preview), \
+             patch("tkinter.messagebox.showerror") as rejected:
+            save.invoke()
+            rejected.assert_called_once()
+            self.assertFalse(destination.exists())
+        partial.write_bytes(original)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(destination)):
+            save.invoke()
+        self.assertEqual(destination.read_bytes(), source)
+        self.assertEqual(partial.read_bytes(), original)
+        self.assertEqual((folder / "preset.json").read_bytes(), source)
+        self.assertEqual({item.name: item.read_bytes() for item in library.iterdir()}, records)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_checks_received_handoff_folder_without_importing(self):
         import json
 
@@ -1512,6 +1631,73 @@ class ModImportUITests(unittest.TestCase):
             pins[name] = {"version": 1, "sha256": record["sha256"], "enabled": index == 0}
         (folder / "preset.json").write_text(json.dumps({"schema": 1, "pins": pins}))
         return parent, library, folder, pins
+
+    def _received_dependency_fixture(self, *, required=2, selected=True, remove_member=False):
+        from zipfile import ZipFile
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        folder = parent / "received"
+        folder.mkdir()
+        library = parent / LIBRARY_NAME
+        pins = {}
+        for index, (name, deps, enabled) in enumerate(
+                (("studio.loom", {"studio.flax": required}, True), ("studio.flax", {}, selected)), 1):
+            source = parent / "source.json"
+            source.write_text(json.dumps({"schema": 1, "id": name, "version": 1, "default_enabled": False,
+                                          "provider": "content", "requires": deps}), encoding="utf-8")
+            raw, descriptor = validate(source)
+            if not (index == 2 and remove_member):
+                (folder / f"mod-{index:02d}.zip").write_bytes(archive(raw, descriptor))
+            pins[name] = {"version": 1, "sha256": descriptor["sha256"], "enabled": enabled}
+        (folder / "preset.json").write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+        single = parent / "received.mira-mod-handoff.zip"
+        with ZipFile(single, "w") as outer:
+            for member in folder.iterdir():
+                outer.writestr(member.name, member.read_bytes())
+        return parent, library, folder, single
+
+    def test_complete_handoff_reviews_dependencies_before_importing_without_a_library(self):
+        for required, selected, removal, issue in (
+                (2, True, False, "依赖版本不匹配"),
+                (1, False, False, "缺少启用的依赖"),
+                (1, True, True, None)):
+            with self.subTest(issue=issue):
+                _, library, folder, _ = self._received_dependency_fixture(
+                    required=required, selected=selected, remove_member=removal)
+                reviewed = inspect_received_handoff(folder, library)
+                self.assertFalse(library.exists())
+                if issue is None:
+                    self.assertEqual(reviewed["issues"], [])
+                    self.assertEqual(reviewed["matches"]["studio.flax"], [])
+                else:
+                    ((kind, detail),) = reviewed["issues"]
+                    self.assertEqual(kind, issue)
+                    self.assertIn("studio.flax", detail)
+                    self.assertIn(f"版本 {required}", detail)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_complete_received_zip_shows_exact_dependency_problem_before_offering_import(self):
+        import tkinter as tk
+
+        parent, library, _, single = self._received_dependency_fixture()
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        library_window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        receive = library_window.nametowidget("library.review_handoff_zip")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(single)):
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                receive.event_generate(event, x=8, y=8)
+                root.update()
+        window = next(child for child in library_window.winfo_children() if isinstance(child, tk.Toplevel))
+        panel = window.nametowidget("handoff_preview")
+        self.assertNotIn("import_matches", panel.children)
+        self.assertNotIn("交接 ZIP 齐全", panel.nametowidget("heading").cget("text"))
+        detail = panel.nametowidget("result").get("1.0", "end")
+        self.assertIn("studio.loom 需要 studio.flax 版本 2，预设选的是版本 1", detail)
+        self.assertIn("索取修正后的完整交接", detail)
+        self.assertFalse(library.exists())
 
     def test_received_handoff_rechecks_preview_before_any_write(self):
         _, library, folder, pins = self._received_pair()
