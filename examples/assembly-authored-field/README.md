@@ -22,6 +22,12 @@ If the preview process reports a failure in the editor, click Play again to choo
 
 In a **source Creator** window started with an explicitly configured trusted local Godot, choose the route and fog you want, click **用当前寻路/迷雾试玩自绘地图…**, then choose a local map `.txt`. It does not open or import a composition, change your draft, save the map path or read/write progress. The installed Creator/Launcher does not include this source-only action.
 
+## Share a map from source Creator without command-line arguments
+
+1. After requesting a preview of your local `.txt` in source Creator, click **复制上次自绘试玩参数**. Send that exact text map plus the copied three options separately. The button refers to the last preview request, not later changes to the dropdowns, and does not certify that the Player opened.
+2. Your friend opens the received `.txt` in the map editor with **打开文本地图…**, copies only the three options, and clicks **粘贴试玩参数**. A different map is rejected without changing their options. To play, they explicitly click **试玩已保存地图…** and choose their trusted local Godot executable.
+3. To make a variant, they edit the loaded map and use **另存地图…** with a new filename; the received file is not overwritten. Copy the variant's parameters again before sharing: the old digest will not match modified terrain.
+
 ## Verify and transfer an edited map
 
 Before sending your map, optional proof mode starts the actual non-saving
