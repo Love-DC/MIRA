@@ -2913,5 +2913,8 @@ class ComposerTest(unittest.TestCase):
             process.return_value.poll.return_value = None
             ui.play_button.invoke()
             process.assert_called_once()
+            previous = ui.routes.get()
+            ui.routes.current(next(i for i, value in enumerate(ui.routes["values"]) if value != previous))
             ui.routes.event_generate("<<ComboboxSelected>>")
             self.assertTrue(ui.play_button.instate(["disabled"]))
+            process.assert_called_once()
