@@ -10,6 +10,7 @@ from unittest.mock import patch
 import edit_authored_field as editor
 from run_authored_field import FIXTURE, read_board
 from authored_play_args import read_play_args
+from authored_board import read_board as read_local_board
 
 
 class FieldEditorTest(unittest.TestCase):
@@ -44,15 +45,23 @@ class FieldEditorTest(unittest.TestCase):
                 read_play_args(supplied)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
-    def test_native_embedded_play_passes_only_verified_normalized_board_and_options(self):
+    @patch.object(editor, "import_module", side_effect=AssertionError("host must not load the source runner"))
+    def test_native_embedded_play_passes_only_verified_normalized_board_and_options(self, _load_runner):
         root = tk.Tk()
         self.addCleanup(root.destroy)
         calls = []
-        tool = editor.FieldEditor(root, play_verified_board=lambda *values: calls.append(values))
-        root.update()
         folder = Path(self.enterContext(TemporaryDirectory()))
         received = folder / "map.txt"
         normalized = read_board(FIXTURE)
+
+        def admit(path):
+            self.assertEqual(path, received)
+            return path
+
+        tool = editor.FieldEditor(root, play_verified_board=lambda *values: calls.append(values),
+                                  board_reader=lambda path: read_local_board(path, local_path=admit),
+                                  initial_board=normalized)
+        root.update()
         original = normalized.replace(b"\n", b"\r\n")
         received.write_bytes(original)
         with patch.object(editor.filedialog, "askopenfilename", return_value=str(received)):
