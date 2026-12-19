@@ -1,0 +1,48 @@
+name: MIRA isolated Standard build migration witness
+on:
+  push:
+    branches: ['candidate/standard-in-place-migration-proof']
+    paths:
+      - '.github/workflows/windows-standard-migration-witness.yml'
+      - 'packaging/windows/standard_build_migration_smoke.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  two-existing-installers:
+    if: github.repository == 'Love-DC/MIRA'
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Retrieve the two existing test-only Standard ZIPs
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($item in @(@('17217931306','mira-standard-build-a.zip'), @('17289515061','mira-standard-build-b.zip'))) {
+            $out = Join-Path $env:RUNNER_TEMP $item[1]
+            if (Test-Path -LiteralPath $out) { throw 'Test ZIP already exists on the isolated runner.' }
+            $url = "https://api.github.com/repos/Love-DC/MIRA/actions/artifacts/$($item[0])/zip"
+            $parameters = @('--silent', '--show-error', '--fail', '--location', '--max-time', '45',
+              '-H', "Authorization: Bearer $env:GH_TOKEN", '-H', 'Accept: application/vnd.github+json',
+              $url, '--output', $out)
+            curl.exe @parameters
+            if ($LASTEXITCODE -ne 0) { throw 'Could not read the exact existing test artifact. No fallback.' }
+          }
+      - name: Prove the Standard launcher migrates in place on the isolated runner
+        shell: pwsh
+        env:
+          MIRA_MIGRATION_RUNNER: ${{ runner.environment }}
+        run: |
+          $archiveA = Join-Path $env:RUNNER_TEMP 'mira-standard-build-a.zip'
+          $archiveB = Join-Path $env:RUNNER_TEMP 'mira-standard-build-b.zip'
+          ./packaging/windows/standard_build_migration_smoke.ps1 -ArchiveA $archiveA -ArchiveB $archiveB
