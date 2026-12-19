@@ -13,7 +13,7 @@ from mods import profile
 # This preview recognizes the same content sections as the documented examples.
 # Section contents remain game-owned; this is not a runtime validator.
 _FIELDS = {"schema", "id", "version", "default_enabled", "provider", "requires",
-           "plants", "recipes", "work_time_factor", "assembly_selection"}
+           "plants", "animals", "recipes", "work_time_factor", "assembly_selection"}
 
 
 def canonical(data):
@@ -34,7 +34,7 @@ def validate(path: Path):
     profile.need(isinstance(requires, dict) and all(profile.identity(k) and k != name and profile.version(v)
                                                     for k, v in requires.items()),
                  "依赖须指定其他 MOD 的 ID 和精确整数版本")
-    for key in ("plants", "recipes"):
+    for key in ("plants", "animals", "recipes"):
         if key in manifest:
             profile.need(isinstance(manifest[key], list) and all(isinstance(row, dict) for row in manifest[key]),
                          f"{key} 必须是对象列表")

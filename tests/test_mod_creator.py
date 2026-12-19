@@ -44,6 +44,48 @@ class ModCreatorTests(unittest.TestCase):
             (root / "profile.json").write_text('{"schema":1,"states":{"farm.flax":true}}')
             self.assertEqual(plan(root)["ordered"][0]["id"], "farm.flax")
 
+    def test_animal_manifest_round_trips_as_data_without_enabling(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "animals.json"
+            package = root / "dune-hopper.zip"
+            library = root / "library"
+            library.mkdir(mode=0o700)
+            data = {
+                "schema": 1, "id": "studio.dune_hopper", "version": 1,
+                "default_enabled": False, "provider": "content", "requires": {},
+                "animals": [{"key": "studio.dune_hopper", "species_id": 6,
+                             "name": "Dune hopper", "template": "wild_herbivore",
+                             "appearance": "coat.teal"}],
+            }
+            draft.write_text(json.dumps(data), encoding="utf-8")
+            packed = self.invoke("pack", draft, package)
+            self.assertEqual(packed.returncode, 0, packed.stderr)
+            with zipfile.ZipFile(package) as bundle:
+                self.assertEqual(bundle.namelist(), ["catalog.json", "studio.dune_hopper.json"])
+                original = bundle.read("studio.dune_hopper.json")
+            imported = subprocess.run(
+                [sys.executable, "-m", "mods.import_package", str(package), str(library)],
+                cwd=ROOT, capture_output=True, check=False,
+            )
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            record = json.loads(imported.stdout)
+            expected = library / (hashlib.sha256(original).hexdigest() + ".json")
+            self.assertEqual(record["id"], data["id"])
+            self.assertEqual(record["sha256"], expected.stem)
+            self.assertEqual(list(library.iterdir()), [expected])
+            self.assertEqual(expected.read_bytes(), original)
+            self.assertEqual(json.loads(original), data)
+
+            for invalid in ({"animals": data["animals"][0]}, {"animals": ["dune_hopper"]},
+                            {"script": "loader.gd"}):
+                with self.subTest(invalid=invalid):
+                    bad_output = root / "not-created.zip"
+                    draft.write_text(json.dumps({**data, **invalid}), encoding="utf-8")
+                    failed = self.invoke("pack", draft, bad_output)
+                    self.assertEqual(failed.returncode, 1, failed.stderr)
+                    self.assertFalse(bad_output.exists())
+
     def test_exact_external_dependency_is_recorded_not_installed(self):
         validated = self.invoke("validate", ROOT / "fixtures/mods/garden.mill.json")
         self.assertEqual(validated.returncode, 0, validated.stderr)
