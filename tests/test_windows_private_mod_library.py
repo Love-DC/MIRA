@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from time import monotonic
 import unittest
 from base64 import b64encode
 from unittest.mock import patch
@@ -48,8 +49,38 @@ class WindowsPrivateModPreviewTest(unittest.TestCase):
                   patch("tkinter.messagebox.askokcancel", return_value=True),
                   patch("tkinter.messagebox.showerror") as rejected,
                   patch("desktop.mod_import_ui.show_library") as show):
-                button.invoke()
-                self.assertTrue(parent.is_dir())
+                # Observe the same real subprocess once. Never print its args, output,
+                # exception text or fixture path; the production error stays generic.
+                real_run = subprocess.run
+                result = "not-started"
+                elapsed = 0.0
+
+                def observe_run(*args, **kwargs):
+                    nonlocal result, elapsed
+                    started = monotonic()
+                    try:
+                        response = real_run(*args, **kwargs)
+                    except subprocess.TimeoutExpired:
+                        result = "timeout"
+                        raise
+                    except PermissionError:
+                        result = "permission"
+                        raise
+                    except OSError as error:
+                        result = "permission" if getattr(error, "winerror", None) in (5, 1314) else "other"
+                        raise
+                    except subprocess.SubprocessError:
+                        result = "other"
+                        raise
+                    else:
+                        result = "completed"
+                        return response
+                    finally:
+                        elapsed = monotonic() - started
+
+                with patch.object(vault.subprocess, "run", side_effect=observe_run):
+                    button.invoke()
+                self.assertTrue(parent.is_dir(), f"Private MOD setup: {result} ({elapsed:.3f}s)")
                 self.assertEqual(list(parent.iterdir()), [])
                 show.assert_called_once_with(root, parent)
                 rejected.assert_not_called()
