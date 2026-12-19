@@ -87,6 +87,55 @@ class FieldEditorTest(unittest.TestCase):
         self.assertEqual(played, [])
         self.assertIn("同一份已保存地图", tool.player_status.get())
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_hosted_editor_plays_current_draft_without_writing_or_reopening_map(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        received = []
+        reads = []
+        initial = read_board(FIXTURE)
+
+        def read_saved(path):
+            reads.append(path)
+            return Path(path).read_bytes()
+
+        tool = editor.FieldEditor(root, play_verified_board=lambda *args: received.append(args),
+                                   board_reader=read_saved, initial_board=initial)
+        root.update()
+        target = Path(self.enterContext(TemporaryDirectory())) / "my-map.txt"
+        tool.new_blank_button.invoke()
+        tool.canvas.event_generate("<ButtonPress-1>", x=5 * editor.CELL + 4, y=7 * editor.CELL + 4)
+        tool.canvas.event_generate("<ButtonRelease-1>", x=5 * editor.CELL + 4, y=7 * editor.CELL + 4)
+        root.update()
+        draft = tool.field.bytes()
+        self.assertEqual(tool.field.rows[7][5], "#")
+        self.assertEqual(str(tool.play_button.cget("state")), "normal")
+        self.assertEqual(tool.play_button.cget("text"), "试玩草稿（不保存）")
+        self.assertEqual(str(tool.copy_play_button.cget("state")), "disabled")
+        tool.routes.set("external")
+        tool.fog.set("none")
+        self.assertEqual(received, [])
+        tool.play_button.invoke()
+        self.assertEqual(received, [(draft, "external", "none")])
+        self.assertEqual(reads, [])
+        self.assertIsNone(tool.saved)
+        self.assertFalse(target.exists())
+
+        with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(target)):
+            tool.save_button.invoke()
+        self.assertEqual(tool.play_button.cget("text"), "试玩已保存地图…")
+        self.assertEqual(target.read_bytes(), draft)
+        tool.play_button.invoke()
+        self.assertEqual(reads, [target])
+        self.assertEqual(received[-1], (draft, "external", "none"))
+
+        # An externally replaced saved document is never treated as a draft.
+        target.write_bytes(b"#" + draft[1:])
+        tool.play_button.invoke()
+        self.assertEqual(len(received), 2)
+        self.assertEqual(reads, [target, target])
+        self.assertIn("同一份已保存地图", tool.player_status.get())
+
     def test_moves_a_spawn_and_prevents_two_scouts_on_one_tile(self):
         field = editor.FieldGrid(read_board(FIXTURE))
         self.assertTrue(field.paint(5, 4, "A"))
