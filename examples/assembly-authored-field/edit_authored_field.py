@@ -391,7 +391,8 @@ class FieldEditor(ttk.Frame):
         self.field = FieldGrid(incoming)
         if work is not None:
             self._remember_field_work(source, work)
-            self.status.set("已打开场地作品。地图与组件可继续编辑；另存派生不会改原件。")
+            self.status.set("已验证并打开场地作品。可点「试玩已保存场地作品…」，也可编辑另存；原件不会改动。")
+            self.player_status.set("试玩不会读写游戏进度。")
         else:
             self._work_source = self._work_options = None
             self.saved, self.baseline = source, incoming
@@ -561,11 +562,17 @@ class FieldEditor(ttk.Frame):
             self.player_status.set("场地作品已更改或无法读取。请重新打开原件或另存；未启动试玩。")
             return
         if self.play_verified_board is not None:
+            opened = self._work_source
+
+            def report_failed_play(exit_code):
+                if self.winfo_exists() and self._work_source is opened and not self._has_unsaved_work():
+                    self.player_status.set(f"配套试玩异常结束（退出码 {exit_code}）。可重新试玩；如再次失败，请记录退出码。")
+
             try:
                 # Pass the already verified bytes/options, never the original path.
-                self.play_verified_board(work.board, work.routes, work.fog)
+                self.play_verified_board(work.board, work.routes, work.fog, on_failed=report_failed_play)
             except (OSError, ValueError, RuntimeError):
-                self.player_status.set("未能启动配套试玩。场地作品未改动。")
+                self.player_status.set("未能启动配套试玩。若已有试玩窗口，请先关闭后重试；作品未改动。")
             else:
                 self.player_status.set("已请求试玩此场地作品；不读写游戏进度。")
             return

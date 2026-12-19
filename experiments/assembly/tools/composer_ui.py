@@ -566,6 +566,7 @@ class Composer(ttk.Frame):
         self._saved_preview_timer = None
         self._preview_import_path = None
         self._draft_session = None
+        self._field_failure = None
         self._draft_timer = None
         self._imports = {}
         self.last_mod_export = None
@@ -738,10 +739,12 @@ class Composer(ttk.Frame):
         except (OSError, ValueError, RuntimeError, tk.TclError):
             self.status.set("未能打开配套地图编辑器。请检查安装，当前组合没有改动。")
 
-    def _play_editor_board(self, cells, routes, fog):
+    def _play_editor_board(self, cells, routes, fog, *, on_failed=None):
         # The editor has already re-read and matched its saved map. Only the
         # canonical cells, not the source filename, reach the paired Player.
         self._play_paired_board(cells.decode("ascii").replace("\n", ""), routes, fog)
+        if on_failed is not None and self._draft_session is not None:
+            self._field_failure = self._draft_session, on_failed
 
     def _request_close(self):
         window = self.winfo_toplevel()
@@ -1750,7 +1753,8 @@ class Composer(ttk.Frame):
         if self._draft_timer is not None:
             self.after_cancel(self._draft_timer)
             self._draft_timer = None
-        if process.poll() is None:
+        exit_code = process.poll()
+        if exit_code is None:
             if not closing:
                 self._draft_timer = self.after(120, self._on_draft_timer, process, selection)
                 return
@@ -1764,6 +1768,11 @@ class Composer(ttk.Frame):
         if self.preview_process is process:
             self._preview_import_path = None
         self._discard_import(selection)
+        if self._field_failure is not None and self._field_failure[0] == (process, selection):
+            _, notify = self._field_failure
+            self._field_failure = None
+            if not closing and exit_code:
+                notify(exit_code)
 
     def _play_draft(self):
         if not self.preview_configured or self.parent_value is None or self._preview_running():
