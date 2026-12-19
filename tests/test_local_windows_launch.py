@@ -1235,6 +1235,7 @@ class LocalWindowsLaunchTest(TestCase):
             raise ValueError("the approved candidate was rejected")
 
         with (
+            patch("desktop.steam_shortcuts.is_windows", return_value=True),
             patch.object(installer, "os", SimpleNamespace(name="nt")),
             patch.object(installer, "verify_installer", side_effect=self.signed_fixture) as publisher_check,
             patch.object(installer.subprocess, "Popen") as launch,
@@ -1248,8 +1249,12 @@ class LocalWindowsLaunchTest(TestCase):
                 self.skipTest("requires a desktop Tk display")
             try:
                 root.update()
-                body = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                detail = listing.master.grid_slaves(row=1, column=1)[0]
+                body = detail.nametowidget("description")
+                support = detail.grid_slaves(row=1, column=0)[0].nametowidget("copy_app_status")
                 update = actions[0]
+                support.invoke()
+                self.assertNotIn("本次更新", root.clipboard_get())
 
                 def click_and_wait(text):
                     self.assertTrue(update.instate(["!disabled"]))
@@ -1270,6 +1275,9 @@ class LocalWindowsLaunchTest(TestCase):
 
                 healthy = click_and_wait("原版本 1.0 已重新通过校验，可继续手动启动。")
                 self.assertIn("未确认更新到发行序号 2", healthy)
+                support.invoke()
+                verified_report = root.clipboard_get()
+                self.assertEqual(verified_report.splitlines()[-1], "本次更新：未确认完成；原版本已重新通过校验。")
                 self.assertEqual(attempts, [2])
                 self.assertEqual(self.store.state()["current"], records[1])
                 publisher_check.assert_called_once_with(
@@ -1282,6 +1290,13 @@ class LocalWindowsLaunchTest(TestCase):
                 self.assertNotIn("可继续手动启动", damaged)
                 self.assertNotIn(str(self.tree), damaged)
                 self.assertNotIn(self.pin, damaged)
+                support.invoke()
+                unconfirmed_report = root.clipboard_get()
+                self.assertEqual(unconfirmed_report.splitlines()[-1], "本次更新：未确认完成；未确认原版本仍可用。")
+                for report in (verified_report, unconfirmed_report):
+                    for secret in (str(self.tree), self.pin, self.zip_sha, "game.exe",
+                                   "the approved candidate was rejected", "corruption during failed update"):
+                        self.assertNotIn(secret, report)
                 self.assertEqual(self.store.state()["current"], records[1])
                 self.assertEqual(sidecar.read_bytes(), b"corruption during failed update")
                 self.assertEqual(publisher_check.call_count, 1)
@@ -1326,14 +1341,17 @@ class LocalWindowsLaunchTest(TestCase):
             self.set_active(records[2])
             return replace(current, sequence=2)
 
-        with (patch.object(installer, "os", SimpleNamespace(name="nt")),
+        with (patch("desktop.steam_shortcuts.is_windows", return_value=True),
+              patch.object(installer, "os", SimpleNamespace(name="nt")),
               patch.object(installer, "verify_installer", side_effect=self.signed_fixture),
               patch.object(LocalWindowsTestLaunch, "install_candidate", new=candidate),
               patch.object(LocalWindowsTestLaunch, "install", new=simulated_install),
               patch.object(installer.subprocess, "Popen") as launch):
             root, listing, _, actions = make_window([self.row, other], local_windows_test_launch=host)
             try:
-                body = listing.master.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                detail = listing.master.grid_slaves(row=1, column=1)[0]
+                body = detail.nametowidget("description")
+                support = detail.grid_slaves(row=1, column=0)[0].nametowidget("copy_app_status")
 
                 def select(i):
                     listing.selection_clear(0, "end")
@@ -1360,12 +1378,19 @@ class LocalWindowsLaunchTest(TestCase):
                 self.assertNotIn("未确认更新到发行序号 2", body.get("1.0", "end"))
                 actions[0].invoke()
                 wait_for_text("已安装批准版本，未启动")
+                support.invoke()
+                self.assertNotIn("本次更新", root.clipboard_get())
                 select(0)
+                support.invoke()
+                self.assertIn("本次更新：未确认完成", root.clipboard_get())
                 self.assertIn("未确认更新到发行序号 2", body.get("1.0", "end"))
                 self.assertTrue(actions[0].instate(["!disabled"]))
                 self.assertEqual(len(attempts), 2)
                 actions[0].invoke()
                 wait_for_text("已更新到获批发行序号 2，未启动")
+                support.invoke()
+                result_lines = [line for line in root.clipboard_get().splitlines() if line.startswith("本次更新")]
+                self.assertEqual(result_lines, ["本次更新：已切换到获批版本，未启动。"])
                 self.assertNotIn("未确认更新到发行序号 2", body.get("1.0", "end"))
                 self.assertEqual(attempts, [(self.row["app_id"], self.row["channel"], 2),
                                             (other["app_id"], other["channel"], 4),

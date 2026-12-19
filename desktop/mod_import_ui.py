@@ -361,21 +361,57 @@ def show_library(root, parent):
 
     ttk.Button(body, text="按版本标识定位…", name="locate_exact_record",
                command=locate_exact_record).grid(row=7, columnspan=2, sticky="e", pady=(6, 0))
+    last_staged = None
+
     def stage_selected_manifest():
         from mods.manifest_handoff import stage_local_manifest
 
+        nonlocal last_staged
+        last_staged = None
+        if open_manifest_folder is not None:
+            open_manifest_folder.grid_remove()
         selected = listing.curselection()
         if len(selected) != 1:
             return
+        record = records[selected[0]]
         try:
-            path = stage_local_manifest(libdir, records[selected[0]])
+            path = stage_local_manifest(libdir, record)
         except (OSError, ValueError, RecursionError):
             messagebox.showerror("无法另存 MOD 清单", "所选本地版本已变化，或无法创建交接文件。没有改动游戏。",
                                  parent=window)
             return
+        last_staged = (path, record)
+        if open_manifest_folder is not None:
+            open_manifest_folder.grid()
         status.configure(text="已另存原始清单。未启用 MOD，也未修改游戏。")
         messagebox.showinfo("已另存 MOD 清单", f"{path.name}\n{path.parent}\n\n"
                             "请按目标游戏的说明手动交接。未安装或启用任何 MOD。", parent=window)
+
+    def reveal_staged_manifest():
+        from mods.manifest_handoff import checked_staged_manifest_folder
+
+        nonlocal last_staged
+        if last_staged is None:
+            return
+        path, record = last_staged
+        try:
+            folder = checked_staged_manifest_folder(libdir, path, record)
+        except (OSError, ValueError, RecursionError):
+            last_staged = None
+            open_manifest_folder.grid_remove()
+            messagebox.showerror("无法打开清单文件夹", "刚另存的文件或源记录已变化。请重新另存。", parent=window)
+            return
+        try:
+            os.startfile(str(folder), "open")
+        except OSError:
+            messagebox.showerror("无法打开清单文件夹", "Windows 未能打开文件夹；清单仍在原处。", parent=window)
+
+    open_manifest_folder = None
+    if os.name == "nt":
+        open_manifest_folder = ttk.Button(body, text="打开刚另存的清单文件夹", name="open_staged_manifest_folder",
+                                          command=reveal_staged_manifest)
+        open_manifest_folder.grid(row=8, columnspan=2, sticky="w", pady=(6, 0))
+        open_manifest_folder.grid_remove()
 
     manifest_button = ttk.Button(body, text="另存 MOD 清单…", name="stage_manifest",
                                  command=stage_selected_manifest, state="disabled")
@@ -605,7 +641,13 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
     valid = not report["issues"] and all(len(items) == 1 for items in report["matches"].values())
     heading = "交接 ZIP 齐全。" if valid else "有交接文件需要核对。"
     local = report["local"]
-    if local is None:
+    local_complete = bool(local and not local["missing"] and local["plan"] is not None)
+    partial_local = (not valid and local_complete and not report["issues"]
+                     and any(report["matches"].values())
+                     and all(len(items) <= 1 for items in report["matches"].values()))
+    if partial_local:
+        heading = "部分原始 ZIP 未附，但本地库已有本预设要求的全部精确条目。可只另存预设。"
+    elif local is None:
         heading += "本地库或预设依赖未通过校验。"
     elif local["missing"]:
         heading += f"本地库仍缺 {len(local['missing'])} 个精确条目。"
@@ -627,6 +669,12 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
     close = ttk.Button(panel, text="关闭", name="close_handoff", command=window.destroy)
     close.grid(row=2, columnspan=2, sticky="e")
 
+    def verify_partial_receipt():
+        with open_source(archive_digest) as (source_folder, _):
+            current, digest = inspect_received_handoff_snapshot(source_folder, library)
+        profile.need(current == report and digest == reviewed_preset_digest,
+                     "交接内容已变化，请重新核对")
+
     def offer_reviewed_preset():
         def save():
             from desktop.mod_handoff_preset_ui import save_received_preset
@@ -634,7 +682,8 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
             try:
                 with open_source(archive_digest) as (source_folder, _):
                     destination = save_received_preset(
-                        window, source_folder, library, report["pins"], reviewed_preset_digest)
+                        window, source_folder, library, report["pins"], reviewed_preset_digest,
+                        verify_source=verify_partial_receipt if partial_local else None)
             except (BadZipFile, OSError, ValueError, RuntimeError, RecursionError, NotImplementedError):
                 messagebox.showerror("无法另存交接预设", "交接 ZIP 无法再次确认，请重新核对。", parent=window)
                 return
@@ -680,7 +729,7 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
             ttk.Button(panel, name="repair_local_dependency", text="选择本地依赖并另存…",
                        command=repair_dependency).grid(row=4, columnspan=2, sticky="w", pady=(6, 0))
 
-    if valid and local and not local["missing"]:
+    if (valid and local_complete) or partial_local:
         offer_reviewed_preset()
     if valid and local and local["missing"]:
         destination = "新建本地 MOD 库并导入" if new_library else "导入当前本地 MOD 库"
