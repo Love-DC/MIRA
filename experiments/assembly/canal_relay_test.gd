@@ -182,8 +182,8 @@ func run() -> void:
 	if not "--composition" in OS.get_cmdline_user_args():
 		var ordinary_queue := demo.get_node("ScoutQueue") as Label
 		var ordinary_rows: Array[String] = demo.call("_sidebar_rows")
-		if demo.call("relay_feedback") != "" or ordinary_queue.position.y != 510.0 \\
-				or ordinary_rows.size() != 16 or ordinary_rows[0] != "Chunk map: 8 x 8":
+		if (demo.call("relay_feedback") != "" or ordinary_queue.position.y != 510.0
+				or ordinary_rows.size() != 16 or ordinary_rows[0] != "Chunk map: 8 x 8"):
 			fail("default world unexpectedly has the training objective")
 			return
 		print("MIRA_CANAL_RELAY default_goal=absent")
