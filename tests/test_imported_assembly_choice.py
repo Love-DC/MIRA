@@ -30,6 +30,37 @@ class ImportedAssemblyChoiceTests(unittest.TestCase):
         package.unlink()  # This test's own temporary original; never a user or library file.
         return assembly.ImportedChoice(descriptor["id"], descriptor["version"], descriptor["sha256"])
 
+    def test_reviewed_preset_snapshot_rechecks_exact_bytes_effect_and_context(self):
+        choice = self.put("maker.choice", {"routes": "external", "fog": None})
+        pins = self.root / "preset.json"
+        original = json.dumps({"schema": 1, "pins": {choice.mod_id: {
+            "version": choice.version, "sha256": choice.sha256, "enabled": True,
+        }}}).encode("utf-8")
+        pins.write_bytes(original)
+        names = ("North", "East")
+        reviewed = assembly.snapshot_preset_trial(self.library, pins, self.draft, names)
+        self.assertEqual(reviewed.choices, (choice,))
+        child = assembly.confirm_preset_trial(self.library, pins, self.draft, names, reviewed)
+        self.assertEqual(child, {**self.draft, "routes": "external", "fog": None})
+
+        pins.write_bytes(original + b"\n")  # Same parse and effect, different source bytes.
+        with self.assertRaisesRegex(ValueError, "确认前"):
+            assembly.confirm_preset_trial(self.library, pins, self.draft, names, reviewed)
+        pins.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "确认前"):
+            assembly.confirm_preset_trial(self.library, pins, self.draft, names[::-1], reviewed)
+        changed_draft = {**self.draft, "fog": None}  # Adapter output remains identical.
+        with self.assertRaisesRegex(ValueError, "确认前"):
+            assembly.confirm_preset_trial(self.library, pins, changed_draft, names, reviewed)
+
+        manifest = self.library / (choice.sha256 + ".json")
+        prior = manifest.read_bytes()
+        manifest.write_bytes(prior + b" ")
+        with self.assertRaises(ValueError):
+            assembly.confirm_preset_trial(self.library, pins, self.draft, names, reviewed)
+        self.assertEqual(pins.read_bytes(), original)
+        self.assertEqual(manifest.read_bytes(), prior + b" ")
+
     def choose(self, item, **overrides):
         return assembly.apply_imported_choice(self.library, draft=self.draft,
             **({"mod_id": item.mod_id, "version": item.version, "sha256": item.sha256} | overrides))
