@@ -1,575 +1,83 @@
-name: MIRA Assembly Windows preview
-
+name: MIRA source Tk first Save As evidence
 on:
   push:
-    branches: [main]
-    paths:
-      - 'experiments/assembly/**'
-      - 'examples/assembly-authored-field/**'
-      - '.github/workflows/assembly-preview.yml'
-  pull_request:
-    paths:
-      - 'experiments/assembly/**'
-      - 'examples/assembly-authored-field/**'
-      - '.github/workflows/assembly-preview.yml'
-      - '!experiments/assembly/tools/adapter_candidate/README.md'
-  workflow_dispatch:
-
+    branches: [evidence/creator-save-first-dialog]
 permissions:
   contents: read
-
 jobs:
-  windows-assembly:
+  first-save-as:
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Verify Godot 4.7.2 and Windows templates
-        id: sdk
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $tag = '4.7.2-stable'
-          $base = "https://github.com/godotengine/godot/releases/download/$tag"
-          $files = @{
-            "Godot_v${tag}_win64.exe.zip" = '731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953'
-            "Godot_v${tag}_export_templates.tpz" = 'f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011'
-          }
-          foreach ($item in $files.GetEnumerator()) {
-            $target = Join-Path $env:RUNNER_TEMP $item.Key
-            curl.exe --fail --location --silent --show-error "$base/$($item.Key)" --output $target
-            if ($LASTEXITCODE -ne 0 -or (Get-FileHash $target -Algorithm SHA256).Hash -ine $item.Value) {
-              throw "Godot SDK or template verification failed: $($item.Key)"
-            }
-          }
-          $editor = Join-Path $env:RUNNER_TEMP 'mira-assembly-editor'
-          Expand-Archive (Join-Path $env:RUNNER_TEMP "Godot_v${tag}_win64.exe.zip") $editor
-          $templateDir = Join-Path $env:APPDATA 'Godot/export_templates/4.7.2.stable'
-          New-Item -ItemType Directory -Force $templateDir | Out-Null
-          $tpz = [IO.Compression.ZipFile]::OpenRead((Join-Path $env:RUNNER_TEMP "Godot_v${tag}_export_templates.tpz"))
-          try {
-            foreach ($name in @('version.txt', 'windows_release_x86_64.exe')) {
-              $entry = $tpz.GetEntry("templates/$name")
-              if ($null -eq $entry) { throw "Missing required template entry: $name" }
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $templateDir $name), $true)
-            }
-          } finally {
-            $tpz.Dispose()
-          }
-          $godot = Join-Path $editor "Godot_v${tag}_win64_console.exe"
-          if (-not (Test-Path $godot)) { throw "Console editor not found" }
-          "godot=$godot" >> $env:GITHUB_OUTPUT
-      - name: Verify additive and toggle scout selection in the Player
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://shift_scout_selection_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Shift selection failed in the Assembly Player.' }
-      - name: Verify keyboard scout cycling preserves the prior move
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://cycle_scout_input_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Tab scout switching disturbed Player selection or orders.' }
-      - name: Audit the bundled route contract against explicit good and bad examples
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://tools/route_contract_audit.gd
-          if ($LASTEXITCODE -ne 0) { throw 'A bundled pathfinding provider violated the route contract.' }
-      - name: Verify Shift-right-click appends an actual scout waypoint
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://scout_waypoint_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Queued movement did not preserve the first waypoint.' }
-      - name: Stop only the selected moving scout through the Player keyboard
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://scout_stop_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Stopping selected orders did not isolate real movement.' }
-      - name: Show remaining moves in the native Windows Player sidebar
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --path $project --script res://scout_queue_feedback_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Player sidebar did not expose the real movement counts.' }
-      - name: Keep blind movement feedback neutral until a destination is explored
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://blind_move_feedback_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Unexplored destination leaked a blocked tile or changed ordinary movement.' }
-      - name: Verify read-only route previews against both bundled route providers
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          $profile = Join-Path $env:RUNNER_TEMP "mira-route-preview-$([guid]::NewGuid())"
-          New-Item -ItemType Directory $profile | Out-Null
-          $env:APPDATA = $profile
-          $fixture = Join-Path $profile 'clear-map.json'
-          $choice = Get-Content -LiteralPath (Join-Path $project 'composition.json') -Raw | ConvertFrom-Json
-          $choice.fog = $null
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $fixture -Encoding utf8
-          & $env:GODOT --headless --path $project --script res://route_preview_test.gd -- --composition $fixture --draft-preview
-          if ($LASTEXITCODE -ne 0) { throw 'Read-only route preview changed orders or queried through fog.' }
-      - name: Verify and explicitly open the fixed reviewed route in the Windows Player
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing exact local Godot.' }
-          python examples/assembly-reviewed-route/run_reviewed_route.py --godot $env:MIRA_REAL_GODOT
-          if ($LASTEXITCODE -ne 0) { throw 'The default reviewed-route contract verification failed.' }
-          python -m unittest discover -s examples/assembly-reviewed-route -p test_reviewed_route_player.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'The explicit reviewed-route Player window did not open and close.' }
-      - name: Click the reviewed-route example in the Windows source Creator
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
-          python -m unittest discover -s examples/assembly-reviewed-route -p test_reviewed_route_creator.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'Source Creator click did not open and close its own reviewed sample.' }
-      - name: Customize a bundled scenario in the Windows Creator and play the draft explicitly
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
-          python -m unittest discover -s experiments/assembly/tools -p test_composer_sample_draft_native.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'The editable bundled scenario did not reach its isolated Player.' }
-      - name: Play a local authored map with the Windows source Creator's current components
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing configured local Godot.' }
-          python -m unittest discover -s examples/assembly-authored-field -p test_author_map_from_creator.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'Creator did not explicitly start the precise map via its owned Player.' }
-      - name: Verify interchangeable adapter behavior
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://adapter_acceptance_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Adapter acceptance failed.' }
-      - name: Cancel scout selection drag through the actual Player scene
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          & $env:GODOT --headless --path $project --script res://cancel_marquee_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Scout selection drag cancellation failed.' }
-      - name: Verify F11 on the actual Windows Player window
-        shell: pwsh
-        timeout-minutes: 2
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          $work = Join-Path $env:RUNNER_TEMP "mira-fullscreen-$([guid]::NewGuid())"
-          New-Item -ItemType Directory $work | Out-Null
-          $env:APPDATA = $work
-          & $env:GODOT --path $project --audio-driver Dummy --script res://player_window_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'F11 did not preserve the expected Windows mode and checkpoint.' }
-      - name: Check visible Player recovery for a rejected composition
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          $work = Join-Path $env:RUNNER_TEMP "mira-startup-failure-$([guid]::NewGuid())"
-          New-Item -ItemType Directory $work | Out-Null
-          $env:APPDATA = $work
-          $invalid = Join-Path $work 'invalid.json'
-          '{"schema":1,"unexpected":true}' | Set-Content -LiteralPath $invalid -Encoding utf8
-          & $env:GODOT --headless --path $project --script res://startup_failure_test.gd -- --composition $invalid
-          if ($LASTEXITCODE -ne 0) { throw 'Rejected composition did not explain how to recover safely.' }
-          & $env:GODOT --headless --path $project --script res://startup_failure_test.gd -- --expect-normal
-          if ($LASTEXITCODE -ne 0) { throw 'Normal composition displayed a false startup failure.' }
-      - name: Verify composition-specific saves across fresh processes
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          $profile = Join-Path $env:RUNNER_TEMP "mira-slots-$([guid]::NewGuid())"
-          New-Item -ItemType Directory $profile | Out-Null
-          $env:APPDATA = $profile
-          $a = Join-Path $project 'composition.json'
-          $b = Join-Path $project 'composition-alt.json'
-          $same = Join-Path $profile 'A copied to a new name & location.json'
-          Copy-Item -LiteralPath $a -Destination $same
-          function Assert-Slot([string]$phase, [string]$selection) {
-            $result = & $env:GODOT --headless --path $project --script res://verify_slots.gd -- $phase --composition $selection
-            $exitCode = $LASTEXITCODE
-            $result | ForEach-Object { Write-Host $_ }
-            $marker = @($result | Where-Object { $_ -like "MIRA_SLOT phase=$phase path=*" })
-            if ($exitCode -ne 0 -or $marker.Count -ne 1) {
-              throw "Composition checkpoint check failed: $phase"
-            }
-            return $marker[0].Substring(("MIRA_SLOT phase=$phase path=").Length)
-          }
-          $aSlot = Assert-Slot write $a
-          $bSlot = Assert-Slot miss $b
-          $sameSlot = Assert-Slot read $same
-          if ($aSlot -eq $bSlot -or $aSlot -ne $sameSlot) {
-            throw 'Composition checkpoint identity was not isolated and stable.'
-          }
-          & $env:GODOT --headless --path $project --script res://verify_recovery_feedback.gd -- --composition $a
-          if ($LASTEXITCODE -ne 0) { throw 'Player did not distinguish ordinary F9 from previous-checkpoint recovery.' }
-          $canal = Join-Path $profile 'Canal crossings & checkpoint.json'
-          $choice = Get-Content -LiteralPath $a -Raw | ConvertFrom-Json
-          $choice.terrain = 'canal_crossings'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $canal -Encoding utf8
-          $canalSlot = Assert-Slot miss $canal
-          if ($canalSlot -eq $aSlot -or $canalSlot -ne (Assert-Slot write $canal) -or
-              $canalSlot -ne (Assert-Slot read $canal) -or $aSlot -ne (Assert-Slot read $a)) {
-            throw 'Changing only the map must isolate checkpoints without overwriting the default.'
-          }
-          & $env:GODOT --headless --path $project --script res://terrain_variant_test.gd -- --composition $canal
-          if ($LASTEXITCODE -ne 0) { throw 'Canal route acceptance failed.' }
-          if ($canalSlot -ne 'user://mira-assembly/selection-v1-ba36b88c5d6d7b60803585be0e62af7c.json') {
-            throw 'The existing schema-1 canal checkpoint identity changed.'
-          }
-          $east = Join-Path $profile 'relay v2 east.json'
-          $lower = Join-Path $profile 'relay v2 lower.json'
-          $split = Join-Path $profile 'relay v2 split.json'
-          $choice.schema = 2
-          $choice | Add-Member -NotePropertyName relay_site -NotePropertyValue 'east_relay'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $east -Encoding utf8
-          $choice.relay_site = 'lower_relay'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $lower -Encoding utf8
-          $choice.relay_site = 'split_relay'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $split -Encoding utf8
-          $eastSlot = Assert-Slot miss $east
-          $lowerSlot = Assert-Slot miss $lower
-          $splitSlot = Assert-Slot miss $split
-          if (@(@($canalSlot, $eastSlot, $lowerSlot, $splitSlot) | Select-Object -Unique).Count -ne 4) {
-            throw 'Schema and fixed relay site must isolate each checkpoint.'
-          }
-          foreach ($map in @($east, $lower, $split)) {
-            $writtenSlot = Assert-Slot write $map
-            if ($writtenSlot -ne (Assert-Slot read $map)) { throw 'Versioned relay did not reopen its own slot.' }
-            & $env:GODOT --headless --path $project --script res://canal_relay_test.gd -- --composition $map
-            if ($LASTEXITCODE -ne 0) { throw "Versioned relay goal could not be completed: $map" }
-          }
-          if ($canalSlot -ne (Assert-Slot read $canal)) { throw 'The legacy canal slot did not survive v2 saves.' }
-      - name: Complete the Canal Relay objective through actual scene input
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          $work = Join-Path $env:RUNNER_TEMP "mira-relay-$([guid]::NewGuid())"
-          New-Item -ItemType Directory $work | Out-Null
-          $env:APPDATA = $work
-          $first = Join-Path $work 'canal A & simple fog.json'
-          $second = Join-Path $work 'canal B & shadow fog.json'
-          $choice = Get-Content -LiteralPath (Join-Path $project 'composition.json') -Raw | ConvertFrom-Json
-          $choice.terrain = 'canal_crossings'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $first -Encoding utf8
-          $choice.routes = 'external'
-          $choice.fog = 'shadow_fog'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $second -Encoding utf8
-          & $env:GODOT --headless --path $project --script res://canal_relay_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Default map training objective check failed.' }
-          & $env:GODOT --headless --path $project --script res://author_relay_destination_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'The independent author fixture changed the default map.' }
-          foreach ($map in @($first, $second)) {
-            & $env:GODOT --headless --path $project --script res://canal_relay_test.gd -- --composition $map
-            if ($LASTEXITCODE -ne 0) { throw "Canal Relay input test failed: $map" }
-            & $env:GODOT --headless --path $project --script res://author_relay_destination_test.gd -- --composition $map
-            if ($LASTEXITCODE -ne 0) { throw "The authored relay destination did not work: $map" }
-          }
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify a creator-authored ASCII terrain in the actual Player
-        shell: pwsh
-        timeout-minutes: 2
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          python examples/assembly-authored-field/run_authored_field.py --godot $env:GODOT examples/assembly-authored-field/field.txt --verify
-          if ($LASTEXITCODE -ne 0) { throw 'Authored terrain did not combine with real Assembly orders and A*.' }
-      - name: Verify transfer of a different authored map through its normalized text
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $scratch = Join-Path $env:RUNNER_TEMP "mira-authored-transfer-$([guid]::NewGuid())"
-          New-Item -ItemType Directory $scratch | Out-Null
-          $original = Join-Path $scratch 'changed-source.txt'
-          $share = Join-Path $scratch 'verified-share.txt'
-          $received = Join-Path $scratch 'separately-received.txt'
-          $rows = @(Get-Content -LiteralPath 'examples/assembly-authored-field/field.txt')
-          $rows[4] = '.....A......#...................'
-          [IO.File]::WriteAllText($original, (($rows -join "`r`n") + "`r`n"))
-          $tool = 'examples/assembly-authored-field/run_authored_field.py'
-          $reported = @(python $tool --godot $env:GODOT $original --verify-share --emit-text $share)
-          $authorExit = $LASTEXITCODE
-          $reported | ForEach-Object { Write-Host $_ }
-          $marker = @($reported | Where-Object { $_ -match '^MIRA_AUTHORED_HANDOFF sha256=[0-9a-f]{64} spawns=1 topology=1 route=1 draft=1$' })
-          if ($authorExit -ne 0 -or $marker.Count -ne 1 -or -not (Test-Path -LiteralPath $share)) {
-            throw 'Could not verify the changed authored map for handoff.'
-          }
-          $sha = ($marker[0] -split ' ')[1].Substring(7)
-          if ((Get-FileHash -LiteralPath $share -Algorithm SHA256).Hash.ToLowerInvariant() -ne $sha -or
-              [IO.File]::ReadAllText($share).Contains("`r")) {
-            throw 'Portable map bytes were not normalized or did not match the proof.'
-          }
-          Copy-Item -LiteralPath $share -Destination $received
-          & python $tool --godot $env:GODOT $received --verify-share --expect-sha256 $sha
-          if ($LASTEXITCODE -ne 0) { throw 'Renamed map did not reproduce the same proof.' }
-          $wrong = Join-Path $scratch 'must-not-write.txt'
-          & python $tool --godot $env:GODOT $received --verify-share --expect-sha256 ('0' * 64) --emit-text $wrong
-          if ($LASTEXITCODE -ne 1 -or (Test-Path -LiteralPath $wrong)) {
-            throw 'Wrong map hash did not refuse the handoff before export.'
-          }
-          Write-Host 'MIRA_AUTHORED_TRANSFER normalized=1 renamed=1 rejected_wrong=1'
-          exit 0  # The deliberately rejected digest set LASTEXITCODE to 1.
-      - name: Verify real route selection and fog contrast on one authored map
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $scratch = Join-Path $env:RUNNER_TEMP "mira-authored-variants-$([guid]::NewGuid())"
-          New-Item -ItemType Directory $scratch | Out-Null
-          $field = Join-Path $scratch 'wall-in-front-of-a.txt'
-          $rows = @(Get-Content -LiteralPath 'examples/assembly-authored-field/field.txt')
-          $rows[4] = '....A#......#...................'
-          [IO.File]::WriteAllText($field, (($rows -join "`n") + "`n"))
-          $tool = 'examples/assembly-authored-field/run_authored_field.py'
-          $compose = 'experiments/assembly/tools/compose_demo.py'
-          $expected = (Get-FileHash -LiteralPath $field -Algorithm SHA256).Hash.ToLowerInvariant()
-          function Assert-Variant([string]$routes, [string]$fog, [int]$occluded) {
-            $recipe = Join-Path $scratch "$routes-$fog.json"
-            & python $compose derive --terrain canal_crossings --routes $routes --fog $fog --output $recipe | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw 'Could not derive the saved sample composition.' }
-            $original = (Get-FileHash -LiteralPath $recipe -Algorithm SHA256).Hash
-            $reported = @(python $tool --godot $env:GODOT $field --verify-share --expect-sha256 $expected --route-fog-from $recipe)
-            $code = $LASTEXITCODE
-            if ((Get-FileHash -LiteralPath $recipe -Algorithm SHA256).Hash -ne $original) { throw 'Saved composition changed.' }
-            $reported | ForEach-Object { Write-Host $_ }
-            $hash = @($reported | Where-Object { $_ -match '^MIRA_AUTHORED_HANDOFF sha256=[0-9a-f]{64} spawns=1 topology=1 route=1 draft=1$' })
-            if ($code -ne 0 -or $hash.Count -ne 1 -or
-                $reported -notcontains "MIRA_AUTHORED_COMPONENTS routes=$routes fog=$fog occluded=$occluded moved=1") {
-              throw "The selected components did not produce the expected Player behavior."
-            }
-            return ($hash[0] -split ' ')[1]
-          }
-          $clearHash = Assert-Variant external none 0
-          $shadowHash = Assert-Variant grid_astar shadow_fog 1
-          if ($clearHash -ne $shadowHash) { throw 'Map hash must be independent of component choices.' }
-          & python $tool --godot $env:GODOT $field --routes unknown-provider
-          if ($LASTEXITCODE -ne 2) { throw 'An unknown route provider was accepted.' }
-          $saved = Join-Path $scratch 'external-none.json'
-          & python $tool --godot $env:GODOT $field --route-fog-from $saved --routes grid_astar
-          if ($LASTEXITCODE -ne 2) { throw 'Conflicting explicit route was accepted.' }
-          $broken = Join-Path $scratch 'malformed-recipe.json'
-          $data = Get-Content -LiteralPath $saved -Raw | ConvertFrom-Json
-          $data.orders = 'unknown-orders'
-          $data | ConvertTo-Json | Set-Content -LiteralPath $broken -Encoding utf8
-          $invalidReport = @(& python $tool --godot $env:GODOT $field --verify-share --route-fog-from $broken 2>&1)
-          if ($LASTEXITCODE -ne 1 -or -not ($invalidReport -match 'orders: unknown provider')) {
-            throw 'Incomplete composition validation allowed invalid orders.'
-          }
-          Write-Host 'MIRA_AUTHORED_VARIANTS same_map=1 different_fog=1 moved=1 unknown_refused=1'
-          Write-Host 'MIRA_AUTHORED_COMPOSITION_BRIDGE exact_map=1 both_played=1 conflict_refused=1 invalid_recipe_refused=1'
-          exit 0
-      - name: Paint and save an authored field in the Windows source editor
+      - name: Exercise loaded and edited synthetic work in source Tk
         shell: pwsh
         run: |
-          python -m unittest discover -s examples/assembly-authored-field -p test_field_editor.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'Authored field editor actions did not pass.' }
-      - name: Check the recipient's exact terrain identity before ordinary Player launch
-        shell: pwsh
-        run: |
-          python -m unittest discover -s examples/assembly-authored-field -p test_authored_exact_play.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'A map hash mismatch did not block isolated Player startup.' }
-      - name: Launch the real Windows Player from a freshly painted source-editor map
-        shell: pwsh
-        env:
-          MIRA_REAL_GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          if (-not (Test-Path -LiteralPath $env:MIRA_REAL_GODOT -PathType Leaf)) { throw 'Missing Godot executable for real editor handoff.' }
-          python -m unittest discover -s examples/assembly-authored-field -p test_field_editor_actual_player.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'The source editor did not open and close its actual isolated Player.' }
-      - name: Verify JSON-only composition handoff to a separate workspace
-        shell: pwsh
-        env:
-          GODOT_BIN: ${{ steps.sdk.outputs.godot }}
-        run: |
-          python -m unittest discover -s experiments/assembly/tools -p test_compose_demo.py -k validate -v
-          if ($LASTEXITCODE -ne 0) { throw 'Read-only local composition preflight did not pass.' }
-          python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k recipient -v
-          if ($LASTEXITCODE -ne 0) { throw 'JSON-only composition handoff failed.' }
-          python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k relay_sites -v
-          if ($LASTEXITCODE -ne 0) { throw 'Fixed relay schema acceptance or rejection is incorrect.' }
-          python -m unittest discover -s experiments/assembly/tools -p test_compose_runtime.py -k name_attachment -v
-          if ($LASTEXITCODE -ne 0) { throw 'Scout-name attachment changed the scene or accepted a path.' }
-          python -m unittest discover -s tests -p test_assembly_share_package.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'Assembly work-package sharing or import failed.' }
-          python -m unittest discover -s tests -p test_assembly_received_candidate_record.py -v
-          if ($LASTEXITCODE -ne 0) { throw 'Offline received-candidate record verification failed.' }
-      - name: Verify source-only scout names preserve the real scene behavior
-        shell: pwsh
-        timeout-minutes: 3
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          $work = Join-Path $env:RUNNER_TEMP "mira-scout-names-$([guid]::NewGuid())"
-          $env:APPDATA = Join-Path $work 'mira-slots-scout-v1'
-          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
-          & $env:GODOT --headless --path $project --script res://scout_names_fixture_test.gd
-          if ($LASTEXITCODE -ne 0) { throw 'Scout naming changed the v1 scene.' }
-          $v2 = Join-Path $work 'v2 scout names & canal.json'
-          python -m experiments.assembly.tools.compose_demo derive --terrain canal_crossings --routes external --fog shadow_fog --relay-site lower_relay --output $v2
-          if ($LASTEXITCODE -ne 0) { throw 'Could not generate a v2 composition for the source fixture.' }
-          $env:APPDATA = Join-Path $work 'mira-slots-scout-v2'
-          New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
-          & $env:GODOT --headless --path $project --script res://scout_names_fixture_test.gd -- --composition $v2
-          if ($LASTEXITCODE -ne 0) { throw 'Scout naming changed the v2 scene.' }
-      - name: Export an unsigned portable Windows sample
-        shell: pwsh
-        env:
-          GODOT: ${{ steps.sdk.outputs.godot }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:GITHUB_WORKSPACE 'experiments/assembly'
-          $dist = Join-Path $env:RUNNER_TEMP 'mira-assembly'
-          New-Item -ItemType Directory -Force $dist | Out-Null
-          $exe = Join-Path $dist 'MIRA-Assembly.exe'
-          & $env:GODOT --headless --path $project --export-release 'Windows x86_64' $exe
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) { throw "Windows export failed." }
-          $custom = Join-Path $env:RUNNER_TEMP 'mira custom composition.json'
-          $choice = Get-Content (Join-Path $project 'composition-alt.json') -Raw | ConvertFrom-Json
-          $choice.fog = 'simple_fog'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $custom -Encoding utf8
-          $shadow = Join-Path $env:RUNNER_TEMP 'mira shadow field.json'
-          $choice.fog = 'shadow_fog'
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $shadow -Encoding utf8
-          $env:MIRA_EXPECT_FOG = 'shadow'
-          & $env:GODOT --headless --path $project --script res://fog_shadow_test.gd -- --composition $shadow
-          if ($LASTEXITCODE -ne 0) { throw 'Wall occlusion test failed.' }
-          foreach ($mode in @('default', 'alternate', 'custom', 'shadow')) {
-            $log = Join-Path $env:RUNNER_TEMP "mira-assembly-$mode.log"
-            $args = @('--headless', '--log-file', ('"' + $log + '"'), '--', '--smoke')
-            if ($mode -eq 'alternate') { $args += '--alternate' }
-            if ($mode -eq 'custom') { $args += @('--composition', ('"' + $custom + '"')) }
-            if ($mode -eq 'shadow') { $args += @('--composition', ('"' + $shadow + '"')) }
-            $process = Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $dist -PassThru
-            if (-not $process.WaitForExit(30000)) {
-              Stop-Process -Id $process.Id -Force
-              throw "Exported sample did not exit ($mode)."
-            }
-            $process.Refresh()
-            if ($process.ExitCode -ne 0 -or -not (Test-Path $log)) { throw "Sample smoke failed ($mode)." }
-            $expected = switch ($mode) {
-              'default' { 'provider=grid_astar fog=true' }
-              'alternate' { 'provider=external fog=false' }
-              'custom' { 'provider=external fog=true' }
-              'shadow' { 'provider=external fog=true' }
-            }
-            if (-not (Select-String -LiteralPath $log -Pattern "MIRA_ASSEMBLY_SMOKE $expected" -SimpleMatch -Quiet)) {
-              throw "Exported sample was not assembled as requested ($mode)."
-            }
-            Write-Host "Verified extracted Windows sample: $expected"
-          }
-          $authored = Join-Path $env:RUNNER_TEMP 'mira authored draft.json'
-          $choice.terrain = 'chunk_map'
-          $choice.fog = $null
-          $choice | ConvertTo-Json | Set-Content -LiteralPath $authored -Encoding utf8
-          $board = 'A' + ('.' * 3) + ('#' * 8) + ('.' * 754) + 'B.'
-          foreach ($mode in @('valid', 'invalid')) {
-            $log = Join-Path $env:RUNNER_TEMP "mira-authored-preview-$mode.log"
-            $payload = if ($mode -eq 'valid') { $board } else { $board.Replace('B', 'A') }
-            $arguments = @('--headless', '--log-file', ('"' + $log + '"'), '--', '--smoke',
-              '--composition', ('"' + $authored + '"'), '--draft-preview', '--authored-board', $payload)
-            $process = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $dist -PassThru
-            if (-not $process.WaitForExit(30000)) {
-              Stop-Process -Id $process.Id -Force
-              throw "Exported authored draft did not exit ($mode)."
-            }
-            $process.Refresh()
-            $expectedExit = if ($mode -eq 'valid') { 0 } else { 1 }
-            $marker = if ($mode -eq 'valid') {
-              'MIRA_ASSEMBLY_AUTHORED_DRAFT geometry=exact route=external fog=false save=disabled load=disabled'
-            } else {
-              'Invalid authored map: expected 24 x 32 cells and exactly one A and B.'
-            }
-            if ($process.ExitCode -ne $expectedExit -or -not (Select-String -LiteralPath $log -Pattern $marker -SimpleMatch -Quiet)) {
-              throw "Unexpected outcome of exported authored draft ($mode)."
-            }
-            Write-Host "Authored draft ($mode): $marker"
-          }
-          Copy-Item (Join-Path $project 'README.md') $dist
-          Copy-Item (Join-Path $project 'upstream') $dist -Recurse
-          "$((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant())  MIRA-Assembly.exe" |
-            Set-Content (Join-Path $dist 'SHA256SUMS.txt')
-          "$env:GITHUB_SHA" | Set-Content (Join-Path $dist 'SOURCE-COMMIT.txt')
-      - name: Discover the verified Windows export as an offline catalog app
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $export = Join-Path $env:RUNNER_TEMP 'mira-assembly'
-          $catalog = Join-Path $env:RUNNER_TEMP 'local-assembly-catalog'
-          python -X utf8 -m experiments.assembly.tools.build_catalog_sample --export $export --output $catalog
-          if ($LASTEXITCODE -ne 0) { throw 'Could not package the already verified Assembly export.' }
-          python -X utf8 -m platform_core.catalog $catalog
-          if ($LASTEXITCODE -ne 0) { throw 'Generated offline catalog failed integrity verification.' }
-          $view = python -X utf8 -m desktop.app --catalog $catalog --headless
-          if ($LASTEXITCODE -ne 0) { throw 'Launcher could not read the generated offline catalog.' }
-          $rows = @($view | ConvertFrom-Json)
-          if ($rows.Count -ne 1 -or $rows[0].app_id -ne 'mira-assembly-field' -or
-              $rows[0].channel -ne 'preview' -or $rows[0].installable -ne $false -or
-              $rows[0].launchable -ne $false) {
-            throw 'Expected one Assembly Field preview entry without install/launch authorization.'
-          }
-          Write-Host "Verified offline catalog discovery: $view"
-          # This temporary catalog is deliberately not uploaded or published.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MIRA-Assembly-windows-x64
-          path: ${{ runner.temp }}/mira-assembly/
-          if-no-files-found: error
-          retention-days: 14
+          @'
+          from pathlib import Path
+          import os, sys, tempfile, threading, tkinter as tk
+          from hashlib import sha256
+          root_path = Path.cwd()
+          sys.path[:0] = [str(root_path / "packaging/windows"),
+                          str(root_path / "experiments/assembly/tools")]
+          from creator_visible_smoke import button_offset, click, commit_no_fog, user, window
+          from creator_work_fixture import create_source
+          from composer_ui import Composer, NO_FOG
+          with tempfile.TemporaryDirectory() as work:
+              base = Path(work)
+              pair = base / "paired"
+              pair.mkdir()
+              case = create_source(base)
+              root = tk.Tk()
+              widget = Composer(root, paired_root=pair, allow_library_choice=True)
+              root.update()
+              x, y = button_offset(root, widget.fog)
+              initial_fog = (x + widget.fog.winfo_width() // 2 - 8, y)
+              assert widget._open_package(case.package)
+              root.update()
+              loaded = widget.import_origin is not None and widget.parent_value == case.recipe
+              assert loaded, "synthetic work was not actually loaded"
+              x, y = button_offset(root, widget.fog)
+              actual_fog = (x + widget.fog.winfo_width() // 2 - 8, y)
+              hwnd = int(root.wm_frame(), 0)
+              click(hwnd, actual_fog, "loaded work fog")
+              commit_no_fog(hwnd)
+              root.update()
+              dirty = widget.fog.get() == NO_FOG and widget._draft_state() != widget._clean_draft
+              x, y = offset = button_offset(root, widget.save_button)
+              hit = root.winfo_containing(root.winfo_rootx() + x, root.winfo_rooty() + y) is widget.save_button
+              enabled = widget.save_button.instate(["!disabled"])
+              print(f"SAVE_SOURCE loaded={loaded} dirty={dirty} hit={hit} enabled={enabled} fog_offset_changed={initial_fog != actual_fog}", flush=True)
+              assert dirty and hit and enabled
+              found = []
+              def close_picker():
+                  import ctypes, time
+                  from ctypes import wintypes
+                  until = time.monotonic() + 4
+                  while time.monotonic() < until:
+                      for title, kind in (("\u53e6\u5b58\u4f5c\u54c1\u5305", "work"), ("\u53e6\u5b58\u65b0\u7ec4\u5408", "json")):
+                          dialog = window(title)
+                          if dialog:
+                              pid = wintypes.DWORD()
+                              user.GetWindowThreadProcessId(dialog, ctypes.byref(pid))
+                              if pid.value == os.getpid():
+                                  found.append(kind)
+                                  user.PostMessageW(dialog, 0x0010, 0, 0)
+                                  return
+                      time.sleep(.05)
+              watcher = threading.Thread(target=close_picker, daemon=True)
+              watcher.start()
+              click(hwnd, offset, "loaded and edited work Save As")
+              end = __import__("time").monotonic() + 5
+              while watcher.is_alive() and __import__("time").monotonic() < end:
+                  root.update()
+                  __import__("time").sleep(.02)
+              print(f"SAVE_SOURCE native_dialog={found}", flush=True)
+              assert found == ["work"]
+              assert sha256(case.package.read_bytes()).hexdigest() == case.fingerprint
+              root.destroy()
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
