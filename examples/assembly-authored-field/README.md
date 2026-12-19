@@ -69,3 +69,29 @@ When sending a reproducible **gameplay configuration**, share the two option
 values as well as the text and hash. The map's SHA-256 identifies only map
 bytes: it is identical for the same ASCII board with different routing or
 fog. No component choices are written into the map or checkpoint.
+
+
+## Experimental A → B → C: a single editable map work
+
+This local experiment is separate from the Creator UI and existing
+`.mira-assembly.zip` format. A `.mira-field.json` keeps the canonical 24×32
+board, two bundled provider IDs and (for derivatives) the SHA-256 of the
+direct parent file read by the tool. Send just that one file. The fingerprint
+can match an independently supplied copy; it is not a signature, proof of
+authorship, or permission to redistribute.
+
+```powershell
+$tool = "examples/assembly-authored-field/field_work.py"
+python $tool create examples/assembly-authored-field/field.txt A.mira-field.json --routes external --fog none
+python $tool extract A.mira-field.json edit-B.txt
+# Paint a new wall or move a scout in edit-B.txt before the next command.
+python $tool derive A.mira-field.json B.mira-field.json --board edit-B.txt
+python $tool derive B.mira-field.json C.mira-field.json --fog shadow_fog
+python $tool play C.mira-field.json --godot "C:/Godot/Godot.exe"
+```
+
+Use `play ... --verify-share` for the existing headless topology, movement
+and no-save proof. Optional `--expect-sha256` on play/extract checks the
+whole incoming file; on derive it checks the exact parent. Output paths
+must be new. Play prepares a private temporary map and the checked-in
+Player; nothing in the work names a script, executable, file path, or save.
