@@ -621,9 +621,13 @@ class Composer(ttk.Frame):
                 self, text="用当前寻路/迷雾试玩自绘地图…",
                 command=self._play_authored_map, name="play_authored_map",
             )
-            # Keep the details viewport usable in the compact window.
-            align = "e" if hasattr(self, "preset_trial_button") else "w"
-            self.authored_map_button.grid(row=14, columnspan=2, sticky=align, pady=(6, 0))
+            if self.paired_root is not None:
+                # Keep the details viewport usable in the compact window.
+                align = "e" if hasattr(self, "preset_trial_button") else "w"
+                self.authored_map_button.grid(row=14, columnspan=2, sticky=align, pady=(6, 0))
+            else:
+                self.authored_map_button.grid(row=15, columnspan=2, sticky="w", pady=(6, 0))
+        if self.paired_root is None and hasattr(self, "authored_map_button"):
             self.copy_authored_args_button = ttk.Button(
                 self, text="复制上次自绘试玩参数", command=self._copy_authored_args,
                 state="disabled", name="copy_authored_args",

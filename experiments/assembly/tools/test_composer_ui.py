@@ -2013,7 +2013,7 @@ class ComposerTest(unittest.TestCase):
         def controls_visible():
             root.update()
             for widget in (ui.save_button, ui.play_button, ui.apply_mod_button, ui.import_mod_button,
-                           ui.export_mod_button, ui.preset_trial_button):
+                           ui.export_mod_button, ui.preset_trial_button, ui.authored_map_button):
                 self.assertTrue(widget.winfo_viewable())
                 x = widget.winfo_rootx() - root.winfo_rootx()
                 y = widget.winfo_rooty() - root.winfo_rooty()
@@ -2024,6 +2024,12 @@ class ComposerTest(unittest.TestCase):
 
         self.assertEqual(ui._terrain_id(), "chunk_map")
         controls_visible()
+        preset, authored = ui.preset_trial_button, ui.authored_map_button
+        self.assertLess(preset.winfo_rootx() + preset.winfo_width(), authored.winfo_rootx())
+        for button in (preset, authored):
+            x = button.winfo_rootx() + button.winfo_width() // 2
+            y = button.winfo_rooty() + button.winfo_height() // 2
+            self.assertIs(root.winfo_containing(x, y), button)
         with patch("composer_ui.filedialog.askopenfilename", return_value=str(incoming)):
             ui.open_button.invoke()
         controls_visible()
