@@ -332,7 +332,7 @@ def check_installed_authored_map(player, title, creator, creator_window, offset,
           "walls_floor_and_spawns=rendered F9_F5=unchanged cleanup=passed", flush=True)
 
 
-def main():
+def check_lane(lane):
     from desktop.app import load_catalog, make_window
     repo = Path(__file__).resolve().parents[2]
     sys.path.insert(0, str(repo / "experiments/assembly/tools"))
@@ -443,27 +443,31 @@ def main():
         if process_path(composer_window) != creator or window(player_title):
             raise RuntimeError("Unexpected Composer identity or implicit game launch")
         print("MIRA_GUI creator=installed visible_pointer_click=passed", flush=True)
-        def sample_window():
-            if window("另存新组合"):
-                raise RuntimeError("Try sample opened the native Save As dialog")
-            return window(player_title)
+        if lane == "sample":
+            def sample_window():
+                if window("另存新组合"):
+                    raise RuntimeError("Try sample opened the native Save As dialog")
+                return window(player_title)
 
-        sample_start_files = set(profile.rglob("*.json"))
-        click(composer_window, sample_offset, "Composer try-sample button")
-        sample = wait_for(sample_window, "installed sample window without a save dialog")
-        if process_path(sample) != player or destination.exists():
-            raise RuntimeError("Unexpected sample identity or composition save")
-        if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
-            raise ctypes.WinError(ctypes.get_last_error())
-        wait_for(lambda: not sample_window(), "sample window closes", timeout=8)
-        if destination.exists() or set(profile.rglob("*.json")) != sample_start_files:
-            raise RuntimeError("Try sample created a composition or profile JSON")
-        print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
+            sample_start_files = set(profile.rglob("*.json"))
+            click(composer_window, sample_offset, "Composer try-sample button")
+            sample = wait_for(sample_window, "installed sample window without a save dialog")
+            if process_path(sample) != player or destination.exists():
+                raise RuntimeError("Unexpected sample identity or composition save")
+            if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
+                raise ctypes.WinError(ctypes.get_last_error())
+            wait_for(lambda: not sample_window(), "sample window closes", timeout=8)
+            if destination.exists() or set(profile.rglob("*.json")) != sample_start_files:
+                raise RuntimeError("Try sample created a composition or profile JSON")
+            print("MIRA_GUI sample=installed visible_pointer_click=passed save_dialog=not_seen new_json=none", flush=True)
+            return
 
-        check_draft(player, player_title, composer_window, (new_offset, fog_offset, draft_offset),
-                    temporary, profile, isolated(profile, temporary), work)
-        check_installed_authored_map(player, player_title, creator, composer_window, authored_offset,
-                                     temporary, profile, work)
+        if lane == "authored":
+            check_draft(player, player_title, composer_window, (new_offset, fog_offset, draft_offset),
+                        temporary, profile, isolated(profile, temporary), work)
+            check_installed_authored_map(player, player_title, creator, composer_window, authored_offset,
+                                         temporary, profile, work)
+            return
 
         open_title = "打开组合或作品包"
         save_title = "另存作品包"
@@ -600,6 +604,46 @@ def main():
             if owned is not None and owned.poll() is None:
                 subprocess.run(["taskkill", "/F", "/T", "/PID", str(owned.pid)],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+LANES = ("sample", "authored", "work")
+
+
+def main():
+    if len(sys.argv) == 4 and sys.argv[3] in LANES:
+        check_lane(sys.argv[3])
+        return
+
+    install, work = map(lambda name: Path(name).resolve(), sys.argv[1:3])
+    results = {}
+    for lane in LANES:
+        lane_root = work / ("creator-visible-" + lane)
+        lane_root.mkdir()
+        home = lane_root / "source-home"
+        scratch = lane_root / "source-temp"
+        home.mkdir()
+        scratch.mkdir()
+        env = {**os.environ, "APPDATA": str(home), "LOCALAPPDATA": str(home),
+               "TEMP": str(scratch), "TMP": str(scratch)}
+        print(f"MIRA_GUI_LANE lane={lane} stage=start", flush=True)
+        with (work / ("creator-lane-" + lane + ".log")).open("wb") as lane_log:
+            child = subprocess.Popen(
+                [sys.executable, "-u", str(Path(__file__).resolve()), str(install), str(lane_root), lane],
+                env={**env, "PYTHONIOENCODING": "utf-8"}, stdout=lane_log, stderr=subprocess.STDOUT)
+            try:
+                results[lane] = child.wait(timeout=110)
+            except subprocess.TimeoutExpired:
+                results[lane] = "timeout"
+                # This disposable job owns the harness child and its GUI tree.
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(child.pid)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                               timeout=10)
+                child.wait(timeout=10)
+        print((work / ("creator-lane-" + lane + ".log")).read_text(
+            encoding="utf-8", errors="replace"), end="", flush=True)
+        print(f"MIRA_GUI_LANE lane={lane} result={results[lane]}", flush=True)
+    if any(result != 0 for result in results.values()):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
