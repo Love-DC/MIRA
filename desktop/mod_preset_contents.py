@@ -25,7 +25,7 @@ def describe_planned_mods(library, plan):
         profile.need(actual == digest and data.get("id") == name and data.get("version") == revision,
                      "预设记录已改变，请重新打开预览")
         content = []
-        for key, label in (("plants", "植物"), ("recipes", "配方")):
+        for key, label in (("plants", "植物"), ("recipes", "配方"), ("items", "物品"), ("buildings", "建筑")):
             if isinstance(data.get(key), list):
                 content.append(f"{label} {len(data[key])} 项")
         if "assembly_selection" in data:
