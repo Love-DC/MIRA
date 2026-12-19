@@ -143,8 +143,18 @@ class FieldEditor(ttk.Frame):
         self.restore_button = ttk.Button(actions, text="恢复原稿…", command=self.restore_baseline)
         self.restore_button.pack(side="left", padx=(6, 0))
         if self.work_io is not None:
-            self.save_work_button = ttk.Button(self, text="另存场地作品…", command=self.save_field_work)
-            self.save_work_button.pack(anchor="w", pady=(6, 0))
+            work_actions = ttk.Frame(self)
+            work_actions.pack(fill="x", pady=(6, 0))
+            self.save_work_button = ttk.Button(work_actions, text="另存场地作品…", command=self.save_field_work)
+            self.save_work_button.pack(side="left")
+            self.play_work_button = ttk.Button(work_actions, text="试玩已保存场地作品…", command=self.play_saved_work)
+            self.play_work_button.pack(side="left", padx=(6, 0))
+            self._work_parent = None
+            self.work_parent_text = tk.StringVar(master=root)
+            parent_field = ttk.Entry(self, textvariable=self.work_parent_text, state="readonly")
+            parent_field.pack(fill="x", pady=(4, 0))
+            for option in (self.routes, self.fog):
+                option.trace_add("write", self._refresh_work_controls)
         self.connectivity_status = tk.StringVar(master=root)
         ttk.Label(self, textvariable=self.connectivity_status).pack(anchor="w", pady=(7, 0))
         self.status = tk.StringVar(master=root, value="点选工具后画地图；保存为可分享的普通 .txt。")
@@ -185,6 +195,20 @@ class FieldEditor(ttk.Frame):
         self.restore_button.configure(state="normal" if dirty else "disabled")
         self.copy_play_button.configure(state=ready)
         self.paste_play_button.configure(state=ready)
+        self._refresh_work_controls()
+
+    def _refresh_work_controls(self, *_trace):
+        if self.work_io is None:
+            return
+        ready = self._work_source is not None and not self._has_unsaved_work()
+        self.play_work_button.configure(state="normal" if ready else "disabled")
+        if self._work_source is None:
+            detail = "未打开场地作品"
+        elif self._work_parent is None:
+            detail = "无直接父件（原始作品）"
+        else:
+            detail = f"直接父件 SHA-256：{self._work_parent}"
+        self.work_parent_text.set(detail)
 
     def _draw_connectivity(self):
         visible = self.show_connections.get()
@@ -356,6 +380,7 @@ class FieldEditor(ttk.Frame):
         self.baseline = work.board
         self._work_source = (path, work.fingerprint)
         self._work_options = (work.routes, work.fog)
+        self._work_parent = work.direct_parent_sha256
         self.routes.set(work.routes)
         self.fog.set(work.fog)
 
@@ -483,6 +508,25 @@ class FieldEditor(ttk.Frame):
         self.fog.set(fog)
         self.player_status.set("已采用匹配地图的组件选项。需要时再点试玩。")
 
+    def play_saved_work(self):
+        if self.work_io is None or self._work_source is None or self._has_unsaved_work():
+            return
+        if self.player is not None and self.player.poll() is None:
+            self.player_status.set("上一次试玩进程仍在运行。若试玩窗口已打开，请先关闭它。")
+            return
+        source, digest = self._work_source
+        executable = filedialog.askopenfilename(parent=self, title="选择可信的本地 Godot 4 可执行文件",
+                                                filetypes=[("Godot 可执行文件", "*.exe"), ("所有文件", "*")])
+        if not executable:
+            return
+        try:
+            self.work_io.read_work(source, expected=digest)
+        except (OSError, ValueError, RecursionError):
+            self.player_status.set("场地作品已更改或无法读取。请重新打开原件或另存；未启动试玩。")
+            return
+        self._start_source_player([sys.executable, str(EXAMPLE / "field_work.py"), "play",
+                                   str(source), "--expect-sha256", digest, "--godot", executable])
+
     def play_board(self):
         current = self.field.bytes()
         if self.saved is None or current != self.baseline:
@@ -522,12 +566,13 @@ class FieldEditor(ttk.Frame):
         args = self._verified_play_args()
         if args is None:
             return
+        self._start_source_player([sys.executable, str(EXAMPLE / "run_authored_field.py"), "--godot",
+                                   executable, str(self.saved), *args])
+
+    def _start_source_player(self, command):
         try:
-            player = subprocess.Popen(
-                [sys.executable, str(EXAMPLE / "run_authored_field.py"), "--godot", executable,
-                 str(self.saved), *args],
-                shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
+            player = subprocess.Popen(command, shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
         except (OSError, ValueError):
             self.player_status.set("未能启动试玩进程。请确认本机 Python 能运行，再点击试玩重试。")
             return
