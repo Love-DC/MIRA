@@ -139,3 +139,81 @@ class AuthoredPlayArgsRoundtripTest(unittest.TestCase):
         self.assertEqual((received[0] == sha256(original).hexdigest(),
                           received[0] == sha256(other_map).hexdigest()), (True, False))
         print("MIRA_AUTHORED_SHARE_ARGS ordinary_receiver=1 unsafe_refused=1 wrong_map_digest=1", flush=True)
+
+
+class AuthoredFieldWorkTest(unittest.TestCase):
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(FIXTURE.with_name("field_work.py")), *map(str, args)],
+                              check=False, capture_output=True, encoding="utf-8")
+
+    def test_a_b_c_round_trip_keeps_edited_board_exact_choices_and_direct_parents(self):
+        from field_work import play_work, read_work
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        a, b, c = (folder / (name + ".mira-field.json") for name in ("a", "b", "c"))
+        created = self.cli("create", FIXTURE, a, "--routes", "external", "--fog", "none")
+        self.assertEqual(created.returncode, 0, created.stderr)
+        a_before = a.read_bytes()
+        a_hash = sha256(a_before).hexdigest()
+        editable = folder / "edit-b.txt"
+        extracted = self.cli("extract", a, editable, "--expect-sha256", a_hash)
+        self.assertEqual(extracted.returncode, 0, extracted.stderr)
+        self.assertEqual(editable.read_bytes(), read_board(FIXTURE))
+        b_board = editable.read_bytes().replace(b".", b"#", 1)
+        editable.write_bytes(b_board)
+        made_b = self.cli("derive", a, b, "--board", editable, "--fog", "shadow_fog")
+        self.assertEqual(made_b.returncode, 0, made_b.stderr)
+        b_before = b.read_bytes()
+        b_hash = sha256(b_before).hexdigest()
+        made_c = self.cli("derive", b, c, "--routes", "grid_astar", "--expect-sha256", b_hash)
+        self.assertEqual(made_c.returncode, 0, made_c.stderr)
+        aw, bw, cw = (read_work(path) for path in (a, b, c))
+        self.assertIsNone(aw.direct_parent_sha256)
+        self.assertEqual((aw.routes, aw.fog), ("external", "none"))
+        self.assertEqual((bw.direct_parent_sha256, bw.board, bw.routes, bw.fog),
+                         (a_hash, b_board, "external", "shadow_fog"))
+        self.assertEqual((cw.direct_parent_sha256, cw.board, cw.routes, cw.fog),
+                         (b_hash, b_board, "grid_astar", "shadow_fog"))
+        for parent in (a, b):
+            failed = self.cli("derive", parent, parent, "--fog", "simple_fog")
+            self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual((a.read_bytes(), b.read_bytes()), (a_before, b_before))
+
+        def check_projection(args, **kwargs):
+            config_path = Path(args[args.index("--composition") + 1])
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            project = Path(args[args.index("--path") + 1])
+            self.assertEqual((project / "authored-field.txt").read_bytes(), b_board)
+            self.assertEqual((config["routes"], config["fog"]), ("grid_astar", "shadow_fog"))
+            self.assertIn("--draft-preview", args)
+            self.assertEqual(kwargs["env"]["APPDATA"], str(project.parent / "profile"))
+            return type("Result", (), {"returncode": 0})()
+
+        engine = folder / "trusted-godot.exe"
+        engine.touch()
+        with patch("run_authored_field.subprocess.run", side_effect=check_projection) as launched:
+            self.assertEqual(play_work(c, engine, expected=cw.fingerprint), 0)
+            launched.assert_called_once()
+        self.assertEqual((a.read_bytes(), b.read_bytes()), (a_before, b_before))
+
+    def test_invalid_data_and_mismatched_whole_work_pin_never_launch(self):
+        from field_work import create_work, play_work, read_work
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        source = folder / "source.mira-field.json"
+        good = create_work(FIXTURE, source, routes="external", fog="none")
+        data = json.loads(source.read_bytes())
+        with patch("run_authored_field.run") as launch:
+            with self.assertRaisesRegex(ValueError, "expected SHA-256"):
+                play_work(source, folder / "never-used.exe", expected="0" * 64)
+            for changes in ({"board": "." * 40}, {"routes": "../plugin.gd"},
+                            {"direct_parent_sha256": "fake"}, {"script": "remote.gd"},
+                            {"schema": True}):
+                with self.subTest(changes=changes):
+                    bad = folder / "broken.mira-field.json"
+                    bad.write_text(json.dumps({**data, **changes}, sort_keys=True,
+                                              separators=(",", ":")) + "\n", encoding="utf-8")
+                    with self.assertRaises(ValueError):
+                        play_work(bad, folder / "never-used.exe")
+            launch.assert_not_called()
+        self.assertEqual(read_work(source, expected=good.fingerprint), good)

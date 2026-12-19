@@ -120,6 +120,27 @@ class NativeEditorPlayerTest(unittest.TestCase):
         self.assertEqual(saved.read_bytes(), expected_board)
         print("MIRA_AUTHORED_EDITOR_NATIVE window=1 painted_input=1 providers=1 closed=1 isolated=1", flush=True)
 
+    def test_authored_work_generations_play_exact_board_and_components_in_real_godot(self):
+        from field_work import create_work, derive_work, play_work
+        from run_authored_field import FIXTURE
+
+        sandbox = Path(self.enterContext(TemporaryDirectory()))
+        a, b, c = (sandbox / (name + ".mira-field.json") for name in ("a", "b", "c"))
+        map_b = sandbox / "edited.txt"
+        aw = create_work(FIXTURE, a, routes="external", fog="none")
+        map_b.write_bytes(aw.board.replace(b".", b"#", 1))
+        bw = derive_work(a, b, board=map_b, fog="shadow_fog", expected=aw.fingerprint)
+        cw = derive_work(b, c, routes="grid_astar", expected=bw.fingerprint)
+        self.assertEqual((bw.direct_parent_sha256, cw.direct_parent_sha256),
+                         (aw.fingerprint, bw.fingerprint))
+        engine = Path(os.environ["MIRA_REAL_GODOT"])
+        for path, work in ((a, aw), (b, bw), (c, cw)):
+            with self.subTest(work=path.name):
+                self.assertEqual(play_work(path, engine, expected=work.fingerprint, verify_share=True), 0)
+        self.assertEqual((a.read_bytes(), b.read_bytes(), c.read_bytes()),
+                         (aw.payload(), bw.payload(), cw.payload()))
+        print("MIRA_AUTHORED_FIELD_WORK generations=3 exact_play=3 direct_parents=2 unchanged=3", flush=True)
+
     @staticmethod
     def _stop_only_test_process(proc):
         if proc.poll() is None:
