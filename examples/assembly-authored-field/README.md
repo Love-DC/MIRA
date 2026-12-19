@@ -78,8 +78,14 @@ reads a local `.mira-field.json` and fills the map, route and fog controls toget
 Change the map or components, then click **另存场地作品…** to create a separate
 child. The plain-text **另存地图…** button still exports only the map and does
 not save the project's components. Source editor acceptance does not imply the
-installed Creator can import this format. To play the single file, use the
-explicit CLI entry below.
+installed Creator can import this format.
+
+The source editor shows the currently opened work's full direct-parent SHA-256
+(or no parent for an original). **试玩已保存场地作品…** opens that exact saved
+work in the configured local Godot chosen at the prompt. Unsaved changes to
+the map or either provider disable the button, and a replaced file is refused.
+The digest names the claimed exact parent, not a located or licensed copy.
+The CLI remains available below.
 
 This local experiment is separate from the Creator UI and existing
 `.mira-assembly.zip` format. A `.mira-field.json` keeps the canonical 24×32

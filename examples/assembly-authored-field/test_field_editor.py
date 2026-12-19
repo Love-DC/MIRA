@@ -119,6 +119,53 @@ class FieldEditorTest(unittest.TestCase):
         self.assertNotEqual(saved_b, b.read_bytes())  # only the explicit external replacement wrote B.
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_source_plays_only_the_exact_saved_field_work_with_a_visible_parent(self):
+        import field_work
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root, work_io=field_work)
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        a, b = (folder / (name + field_work.SUFFIX) for name in ("a", "b"))
+        original = field_work.create_work(FIXTURE, a, routes="external", fog="none")
+        a_bytes = a.read_bytes()
+        child = field_work.derive_work(a, b, routes="grid_astar", expected=original.fingerprint)
+        b_bytes = b.read_bytes()
+        self.assertTrue(tool.play_work_button.instate(["disabled"]))
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(a)):
+            tool.open_button.invoke()
+        self.assertEqual(tool.work_parent_text.get(), "无直接父件（原始作品）")
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(b)):
+            tool.open_button.invoke()
+        root.update()
+        self.assertTrue(tool.play_work_button.winfo_viewable())
+        self.assertEqual(tool.work_parent_text.get(), f"直接父件 SHA-256：{original.fingerprint}")
+        self.assertTrue(tool.play_work_button.instate(["!disabled"]))
+        tool.fog.set("shadow_fog")
+        self.assertTrue(tool.play_work_button.instate(["disabled"]))
+        with patch.object(editor.filedialog, "askopenfilename") as prompt:
+            tool.play_work_button.invoke()
+            prompt.assert_not_called()
+        tool.fog.set("none")
+        self.assertTrue(tool.play_work_button.instate(["!disabled"]))
+        with (patch.object(editor.filedialog, "askopenfilename", return_value="C:/Godot/Godot.exe") as choose,
+              patch.object(editor.subprocess, "Popen") as process):
+            process.return_value.poll.return_value = 0
+            tool.play_work_button.invoke()
+            self.assertEqual(process.call_args.args[0],
+                             [sys.executable, str(editor.EXAMPLE / "field_work.py"), "play",
+                              str(b), "--expect-sha256", child.fingerprint, "--godot", choose.return_value])
+            self.assertFalse(process.call_args.kwargs["shell"])
+            self.assertEqual(a.read_bytes(), a_bytes)
+            self.assertEqual(b.read_bytes(), b_bytes)
+            process.reset_mock()
+            b.write_bytes(a_bytes)
+            tool.play_work_button.invoke()
+            process.assert_not_called()
+            self.assertIn("未启动试玩", tool.player_status.get())
+            self.assertEqual(a.read_bytes(), a_bytes)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_restore_baseline_discards_only_current_canvas_after_confirmation(self):
         root = tk.Tk()
         self.addCleanup(root.destroy)
