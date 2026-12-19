@@ -252,8 +252,11 @@ def show_library(root, parent):
         # Remember the existing keyboard cursor and range anchor by identity,
         # because refreshing the sorted list may move those rows.
         position = {}
-        if records:
-            position = {mark: records[listing.index(mark)] for mark in ("active", "anchor")}
+        for mark in ("active", "anchor"):
+            index = listing.index(mark)
+            # Tk can leave a mark one past the last row when inserting into an empty list.
+            if 0 <= index < len(records):
+                position[mark] = records[index]
         refresh_library(keep_selection=True)
         for mark, record in position.items():
             if record in records:

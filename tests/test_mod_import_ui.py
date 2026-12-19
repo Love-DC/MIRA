@@ -14,6 +14,60 @@ from tools.mod_creator import archive, validate
 
 class ModImportUITests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_imports_consecutive_zips_into_fresh_window_and_preserves_live_marks(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        packages = []
+        for name in ("studio.middle", "studio.alpha", "studio.aardvark"):
+            manifest = parent / f"{name}.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": name, "version": 1, "default_enabled": False, "provider": "content",
+            }), encoding="utf-8")
+            payload, entry = validate(manifest)
+            package = parent / f"{name}.zip"
+            package.write_bytes(archive(payload, entry))
+            packages.append((package, entry["sha256"]))
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        body = window.nametowidget("library")
+        listing = body.nametowidget("records")
+        button = body.nametowidget("import_single_zip")
+
+        def click_import():
+            x, y = button.winfo_width() // 2, button.winfo_height() // 2
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                button.event_generate(event, x=x, y=y)
+                root.update()
+
+        self.assertEqual(listing.size(), 0)
+        with (patch.object(root, "report_callback_exception") as callback_error,
+              patch("tkinter.filedialog.askopenfilename", side_effect=[str(path) for path, _ in packages]),
+              patch("tkinter.messagebox.showinfo") as receipt):
+            click_import()
+            self.assertEqual(listing.size(), 1)
+            self.assertEqual(listing.curselection(), ())
+            click_import()
+            callback_error.assert_not_called()
+            self.assertEqual(listing.size(), 2)
+            self.assertEqual(listing.curselection(), ())
+
+            listing.selection_set(0, 1)
+            listing.activate(0)
+            listing.selection_anchor(1)
+            click_import()
+            callback_error.assert_not_called()
+            self.assertEqual(receipt.call_count, 3)
+        self.assertEqual(listing.curselection(), (1, 2))
+        self.assertEqual(listing.index("active"), 1)
+        self.assertEqual(listing.index("anchor"), 2)
+        self.assertEqual(tuple(row.split(" · ")[0] for row in listing.get(0, "end")),
+                         tuple(digest[:12] for _, digest in reversed(packages)))
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_saves_item_and_building_author_templates_from_empty_library(self):
         import tkinter as tk
 
