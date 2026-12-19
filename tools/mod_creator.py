@@ -65,6 +65,18 @@ def archive(payload, entry):
     return stream.getvalue()
 
 
+def template_payload(mod_id, kind=None):
+    """Build the same editable, inactive template for CLI and desktop use."""
+    profile.need(profile.identity(mod_id), "MOD ID 必须是非保留的 author.name")
+    profile.need(kind in (None, "animals", "items", "buildings"), "不支持该数据模板类型")
+    data = {"schema": 1, "id": mod_id, "version": 1, "default_enabled": False, "provider": "content"}
+    if kind is None:
+        data["requires"] = {}
+    else:
+        data[kind] = []
+    return canonical(data)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
@@ -82,18 +94,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.action == "template":
-            profile.need(profile.identity(args.id), "MOD ID 必须是非保留的 author.name")
-            data = {"schema": 1, "id": args.id, "version": 1, "default_enabled": False,
-                    "provider": "content"}
-            if args.animals:
-                data["animals"] = []
-            elif args.items:
-                data["items"] = []
-            elif args.buildings:
-                data["buildings"] = []
-            else:
-                data["requires"] = {}
-            print(canonical(data).decode("utf-8"), end="")
+            kind = next((key for key in ("animals", "items", "buildings") if getattr(args, key)), None)
+            print(template_payload(args.id, kind).decode("utf-8"), end="")
             return
         payload, entry = validate(args.manifest)
         if args.action == "pack":
