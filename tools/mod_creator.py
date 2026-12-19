@@ -13,7 +13,7 @@ from mods import profile
 # This preview recognizes the same content sections as the documented examples.
 # Section contents remain game-owned; this is not a runtime validator.
 _FIELDS = {"schema", "id", "version", "default_enabled", "provider", "requires",
-           "plants", "recipes", "work_time_factor", "assembly_selection"}
+           "plants", "animals", "recipes", "work_time_factor", "assembly_selection"}
 
 
 def canonical(data):
@@ -34,7 +34,7 @@ def validate(path: Path):
     profile.need(isinstance(requires, dict) and all(profile.identity(k) and k != name and profile.version(v)
                                                     for k, v in requires.items()),
                  "依赖须指定其他 MOD 的 ID 和精确整数版本")
-    for key in ("plants", "recipes"):
+    for key in ("plants", "animals", "recipes"):
         if key in manifest:
             profile.need(isinstance(manifest[key], list) and all(isinstance(row, dict) for row in manifest[key]),
                          f"{key} 必须是对象列表")
@@ -70,6 +70,7 @@ def main(argv=None):
     subs = parser.add_subparsers(dest="action", required=True)
     template = subs.add_parser("template", help="输出可编辑模板 JSON")
     template.add_argument("id")
+    template.add_argument("--animals", action="store_true", help="输出不声明依赖的动物数据模板")
     for command in ("validate", "pack"):
         task = subs.add_parser(command)
         task.add_argument("manifest", type=Path)
@@ -79,8 +80,13 @@ def main(argv=None):
     try:
         if args.action == "template":
             profile.need(profile.identity(args.id), "MOD ID 必须是非保留的 author.name")
-            print(canonical({"schema": 1, "id": args.id, "version": 1, "default_enabled": False,
-                             "provider": "content", "requires": {}}).decode("utf-8"), end="")
+            data = {"schema": 1, "id": args.id, "version": 1, "default_enabled": False,
+                    "provider": "content"}
+            if args.animals:
+                data["animals"] = []
+            else:
+                data["requires"] = {}
+            print(canonical(data).decode("utf-8"), end="")
             return
         payload, entry = validate(args.manifest)
         if args.action == "pack":
