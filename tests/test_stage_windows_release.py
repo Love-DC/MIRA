@@ -32,9 +32,9 @@ class WindowsReleaseTests(unittest.TestCase):
         return subprocess.run([sys.executable, "-m", module, *map(str, args)], capture_output=True,
                               encoding="utf-8", timeout=15, env={**os.environ, "PYTHONUTF8": "1"})
 
-    def stage(self):
+    def stage(self, *options):
         return self.cli("tools.stage_windows_release", self.source, self.output,
-                        "--app-id", APP, "--channel", CHANNEL, "--sequence", 7, "--version", "0.1.0")
+                        "--app-id", APP, "--channel", CHANNEL, "--sequence", 7, "--version", "0.1.0", *options)
 
     def test_real_layout_and_no_overwrite(self):
         result = self.stage()
@@ -71,6 +71,46 @@ class WindowsReleaseTests(unittest.TestCase):
         self.assertEqual(self.stage().returncode, 1)
         self.assertEqual(set(self.root.iterdir()), {self.source})
         self.assertEqual(self.source.read_bytes(), before)
+
+    def test_optional_preapproval_layout_accepts_exact_multifile_package_without_executing(self):
+        with ZipFile(self.source, "w") as archive:
+            archive.writestr("Scout.exe", "placeholder, deliberately not an executable")
+            archive.writestr("assets/", "")
+            archive.writestr("assets/Scout.pck", "fixture map data")
+            archive.writestr("readme.txt", "fixture instructions")
+        original = self.source.read_bytes()
+        result = self.stage("--expect-entrypoint", "Scout.exe",
+                            "--expect-sidecar", "assets/Scout.pck", "--expect-sidecar", "readme.txt")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("未解包或执行", result.stdout)
+        self.assertIn("不授予安装许可", result.stdout)
+        artifact = read_json(self.output / f"releases/{APP}/{CHANNEL}.json")["artifacts"][0]
+        self.assertEqual((self.output / artifact["target"]).read_bytes(), original)
+        self.assertFalse(any(path.name == "Scout.exe" for path in self.output.rglob("*")))
+        self.assertFalse((self.output / "metadata").exists())
+
+    def test_expected_layout_refuses_extra_folder_missing_and_extra_sidecars_atomically(self):
+        for label, members in (
+            ("wrapped", ("game/Scout.exe", "game/assets/Scout.pck")),
+            ("missing", ("Scout.exe",)),
+            ("extra", ("Scout.exe", "assets/Scout.pck", "support.txt")),
+            ("empty stray folder", ("Scout.exe", "assets/Scout.pck", "unused/")),
+        ):
+            with self.subTest(label=label):
+                with ZipFile(self.source, "w") as archive:
+                    for name in members:
+                        archive.writestr(name, "" if name.endswith("/") else "not a runnable fixture")
+                before = self.source.read_bytes()
+                result = self.stage("--expect-entrypoint", "Scout.exe", "--expect-sidecar", "assets/Scout.pck")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertEqual(set(self.root.iterdir()), {self.source})
+                self.assertEqual(self.source.read_bytes(), before)
+
+    def test_explicit_sidecars_require_an_entrypoint_and_no_duplicate_names(self):
+        self.assertEqual(self.stage("--expect-sidecar", "hello.txt").returncode, 1)
+        self.assertEqual(self.stage("--expect-entrypoint", "hello.exe",
+                                    "--expect-sidecar", "HELLO.EXE").returncode, 1)
+        self.assertEqual(set(self.root.iterdir()), {self.source})
 
     @unittest.skipIf(CryptoSigner is None, "install requirements-release.txt")
     def test_unlisted_id_round_trips_through_existing_real_tuf_client(self):
