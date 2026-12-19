@@ -109,6 +109,7 @@ def show_library(root, parent):
         digest = selected_digest()
         digest_detail.configure(text=f"清单 SHA-256：{digest}" if digest else "")
         copy_button.configure(state="normal" if digest else "disabled")
+        manifest_button.configure(state="normal" if digest else "disabled")
         if remove_button is not None:
             remove_button.configure(state="normal" if digest else "disabled")
         chosen_state = "normal" if listing.curselection() else "disabled"
@@ -353,6 +354,25 @@ def show_library(root, parent):
 
     ttk.Button(body, text="按版本标识定位…", name="locate_exact_record",
                command=locate_exact_record).grid(row=7, columnspan=2, sticky="e", pady=(6, 0))
+    def stage_selected_manifest():
+        from mods.manifest_handoff import stage_local_manifest
+
+        selected = listing.curselection()
+        if len(selected) != 1:
+            return
+        try:
+            path = stage_local_manifest(libdir, records[selected[0]])
+        except (OSError, ValueError, RecursionError):
+            messagebox.showerror("无法另存 MOD 清单", "所选本地版本已变化，或无法创建交接文件。没有改动游戏。",
+                                 parent=window)
+            return
+        status.configure(text="已另存原始清单。未启用 MOD，也未修改游戏。")
+        messagebox.showinfo("已另存 MOD 清单", f"{path.name}\n{path.parent}\n\n"
+                            "请按目标游戏的说明手动交接。未安装或启用任何 MOD。", parent=window)
+
+    manifest_button = ttk.Button(body, text="另存所选 MOD 清单…", name="stage_manifest",
+                                 command=stage_selected_manifest, state="disabled")
+    manifest_button.grid(row=11, columnspan=2, sticky="w", pady=(6, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
