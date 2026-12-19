@@ -24,8 +24,16 @@ if any((demo / name).resolve() != (demo / name) or not (demo / name).is_file()
        for name in (*resources, *notices)):
     raise ValueError("A required Assembly Field resource is missing or symlinked.")
 
+editor_paths, editor_modules, editor_data = [], [], []
 paired = []
 if os.name == "nt":
+    editor = demo.parents[1] / "examples" / "assembly-authored-field"
+    fixture = editor / "field.txt"
+    if fixture.resolve() != fixture or not fixture.is_file():
+        raise ValueError("Missing fixed authored-field canvas example.")
+    editor_paths = [str(editor)]
+    editor_modules = ["hosted_field_editor"]
+    editor_data = [(str(fixture), "authored-field")]
     player = demo.parents[1] / "build" / "assembly-pair" / "MIRA-Assembly.exe"
     if player.resolve() != player or not player.is_file():
         raise ValueError("Run the pinned assembly export before freezing the Windows composer.")
@@ -39,13 +47,13 @@ if os.name == "nt":
 
 a = Analysis(
     [str(tools / "standalone_composer.py")],
-    pathex=[str(tools), str(demo.parents[1])],
-    hiddenimports=["assembly_mod_profile"] if os.name == "nt" else [],
+    pathex=[str(tools), str(demo.parents[1])] + editor_paths,
+    hiddenimports=(["assembly_mod_profile"] if os.name == "nt" else []) + editor_modules,
     binaries=[],
     # The frozen entry point selects this fixed directory before importing the Tk UI.
     datas=[(str(demo / name), "assembly") for name in resources] + [
         (str(demo / name), "assembly/upstream") for name in notices
-    ] + paired,
+    ] + paired + editor_data,
 )
 pyz = PYZ(a.pure)
 gui = EXE(pyz, a.scripts, [], exclude_binaries=True, name="MIRA-Composer",
