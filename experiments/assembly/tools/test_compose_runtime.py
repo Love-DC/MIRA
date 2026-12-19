@@ -251,3 +251,68 @@ class CompositionRuntimeTest(unittest.TestCase):
         self.assertNotEqual(first_path, check("miss", other))
         self.assertEqual(first_path, check("read", moved))
         self.assertEqual(old_slot.read_bytes(), legacy)
+
+
+    @unittest.skipUnless(sys.platform.startswith(("linux", "win")), "Requires an isolated Godot profile")
+    def test_exact_mod_presets_with_distinct_effects_keep_separate_checkpoints(self):
+        """Same Assembly game, two exact MOD choices; slots follow effects, not pins."""
+        repo = DEMO.parents[1]
+        library = self.scratch / "library"
+        library.mkdir(mode=0o700)
+        parent = DEMO / "composition.json"
+        source_before = parent.read_bytes()
+        isolated = self.scratch / "mira-slots-mod-versions"
+        isolated.mkdir()
+        env = {**os.environ, "APPDATA": str(isolated), "XDG_DATA_HOME": str(isolated)}
+        files = []
+
+        def cli(module, *args):
+            result = subprocess.run(
+                [sys.executable, "-m", module, *map(str, args)],
+                cwd=repo, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
+
+        mod_id = "studio.slot_mist"
+        for version, routes, fog in ((1, "external", None), (2, "grid_astar", "simple_fog")):
+            manifest = self.scratch / f"author-{version}.json"
+            package = self.scratch / f"release-{version}.zip"
+            preset = self.scratch / f"preset-{version}.json"
+            work = self.scratch / f"world-{version}.json"
+            data = json.loads(cli("tools.mod_creator", "template", mod_id))
+            data.update(version=version, assembly_selection={"routes": routes, "fog": fog})
+            manifest.write_text(json.dumps(data), encoding="utf-8")
+            cli("tools.mod_creator", "pack", manifest, package)
+            record = json.loads(cli("mods.import_package", package, library))
+            self.assertEqual((record["id"], record["version"]), (mod_id, version))
+            preset.write_text(json.dumps({"schema": 1, "pins": {
+                mod_id: {"version": version, "sha256": record["sha256"], "enabled": True},
+            }}), encoding="utf-8")
+            cli("experiments.assembly.tools.assembly_mod_profile", library, preset, work, "--parent", parent)
+            self.assertEqual(json.loads(work.read_bytes()), {**self.base, "routes": routes, "fog": fog})
+            files.extend((package, preset, work))
+        a, b = self.scratch / "world-1.json", self.scratch / "world-2.json"
+        before = {path: path.read_bytes() for path in [parent, *files, *library.iterdir()]}
+
+        def check(phase, selection, provider, fog):
+            result = subprocess.run(
+                [GODOT, "--headless", "--path", str(DEMO), "--script", "res://verify_slots.gd",
+                 "--", phase, "--composition", str(selection)],
+                cwd=self.scratch, env=env, capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(f"MIRA_SLOT_SELECTION provider={provider} fog={fog}", result.stdout)
+            marker = f"MIRA_SLOT phase={phase} path="
+            self.assertIn(marker, result.stdout)
+            return result.stdout.split(marker, 1)[1].splitlines()[0]
+
+        first = check("write", a, "external", "false")
+        second = check("miss", b, "grid_astar", "true")
+        self.assertNotEqual(first, second)
+        self.assertEqual(second, check("write-alt", b, "grid_astar", "true"))
+        self.assertEqual(first, check("read", a, "external", "false"))
+        self.assertEqual(second, check("read-alt", b, "grid_astar", "true"))
+        self.assertEqual(len(list(isolated.rglob("selection-*.json"))), 2)
+        self.assertEqual(parent.read_bytes(), source_before)
+        self.assertEqual({path: path.read_bytes() for path in before}, before)
