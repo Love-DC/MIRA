@@ -144,6 +144,10 @@ class FieldEditorTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             field.paint(7, 10, "A")
         self.assertEqual(field.bytes().decode("ascii").splitlines(), rows)
+        wall_x, wall_y = next((x, y) for y, row in enumerate(rows) for x, mark in enumerate(row) if mark == "#")
+        with self.assertRaisesRegex(ValueError, "出生点不能放在墙上"):
+            field.paint(wall_x, wall_y, "B")
+        self.assertEqual(field.bytes().decode("ascii").splitlines(), rows)
 
     def test_four_way_connectivity_rejects_diagonal_and_recognizes_new_opening(self):
         rows = [list("A#."), list("#B."), list("...")]
@@ -341,6 +345,40 @@ class FieldEditorTest(unittest.TestCase):
         self.assertEqual(row(8)[2:10], "A.......")
         self.assertEqual(row(4)[24], "B")
         print("MIRA_FIELD_FAST_STROKE continuous=1 erase=1 scouts_safe=1 reentry_clear=1", flush=True)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_spawn_click_rejects_wall_until_author_clears_the_cell(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        tool.new_blank_button.invoke()
+
+        def click(x, y):
+            for event in ("<ButtonPress-1>", "<ButtonRelease-1>"):
+                tool.canvas.event_generate(event, x=x * editor.CELL + 4, y=y * editor.CELL + 4)
+            root.update()
+
+        click(5, 7)
+        self.assertEqual(tool.field.rows[7][5], "#")
+        before = tool.field.bytes()
+        undo = tuple(tool._undo)
+        tool.tool.set("A")
+        click(5, 7)
+        self.assertEqual(tool.field.bytes(), before)
+        self.assertEqual(tuple(tool._undo), undo)
+        self.assertIn("请先用空地工具擦掉墙", tool.status.get())
+        tool.tool.set(".")
+        click(5, 7)
+        tool.tool.set("A")
+        click(5, 7)
+        self.assertEqual(tool.field.rows[7][5], "A")
+        self.assertEqual(tool.field.rows[4][4], ".")
+        self.assertEqual(tool.field.bytes().count(b"B"), 1)
+        tool.undo_button.invoke()
+        self.assertEqual(tool.field.rows[7][5], ".")
+        tool.undo_button.invoke()
+        self.assertEqual(tool.field.bytes(), before)
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_new_blank_board_cancels_then_preserves_original_and_moves_a_spawn(self):
