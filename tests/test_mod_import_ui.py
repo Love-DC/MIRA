@@ -14,6 +14,109 @@ from tools.mod_creator import archive, validate
 
 class ModImportUITests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_imports_consecutive_zips_into_fresh_window_and_preserves_live_marks(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        packages = []
+        for name in ("studio.middle", "studio.alpha", "studio.aardvark"):
+            manifest = parent / f"{name}.json"
+            manifest.write_text(json.dumps({
+                "schema": 1, "id": name, "version": 1, "default_enabled": False, "provider": "content",
+            }), encoding="utf-8")
+            payload, entry = validate(manifest)
+            package = parent / f"{name}.zip"
+            package.write_bytes(archive(payload, entry))
+            packages.append((package, entry["sha256"]))
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        body = window.nametowidget("library")
+        listing = body.nametowidget("records")
+        button = body.nametowidget("import_single_zip")
+
+        def click_import():
+            x, y = button.winfo_width() // 2, button.winfo_height() // 2
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                button.event_generate(event, x=x, y=y)
+                root.update()
+
+        self.assertEqual(listing.size(), 0)
+        with (patch.object(root, "report_callback_exception") as callback_error,
+              patch("tkinter.filedialog.askopenfilename", side_effect=[str(path) for path, _ in packages]),
+              patch("tkinter.messagebox.showinfo") as receipt):
+            click_import()
+            self.assertEqual(listing.size(), 1)
+            self.assertEqual(listing.curselection(), ())
+            click_import()
+            callback_error.assert_not_called()
+            self.assertEqual(listing.size(), 2)
+            self.assertEqual(listing.curselection(), ())
+
+            listing.selection_set(0, 1)
+            listing.activate(0)
+            listing.selection_anchor(1)
+            click_import()
+            callback_error.assert_not_called()
+            self.assertEqual(receipt.call_count, 3)
+        self.assertEqual(listing.curselection(), (1, 2))
+        self.assertEqual(listing.index("active"), 1)
+        self.assertEqual(listing.index("anchor"), 2)
+        self.assertEqual(tuple(row.split(" · ")[0] for row in listing.get(0, "end")),
+                         tuple(digest[:12] for _, digest in reversed(packages)))
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_saves_item_and_building_author_templates_from_empty_library(self):
+        import tkinter as tk
+
+        from tools.mod_creator import template_payload
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        vault = parent / LIBRARY_NAME
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        window.geometry("430x400")
+        root.update()
+        button = window.nametowidget("library.new_mod_template")
+        x, y = button.winfo_width() // 2, button.winfo_height() // 2
+        self.assertIs(window.winfo_containing(button.winfo_rootx() + x, button.winfo_rooty() + y), button)
+        self.assertFalse(vault.exists())
+
+        def template(kind, mod_id):
+            button.invoke()
+            root.update()
+            modal = next(child for child in window.winfo_children() if isinstance(child, tk.Toplevel))
+            panel = modal.nametowidget("mod_template")
+            panel.nametowidget("kind").current(kind)
+            panel.nametowidget("mod_id").insert(0, mod_id)
+            return panel
+
+        item, building = parent / "items.json", parent / "buildings.json"
+        for index, (file, key) in enumerate(((item, "items"), (building, "buildings"))):
+            mod_id = "studio." + key
+            panel = template(index, mod_id)
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(file)):
+                panel.nametowidget("save_template").invoke()
+            self.assertEqual(file.read_bytes(), template_payload(mod_id, key))
+            self.assertEqual(json.loads(file.read_bytes())[key], [])
+            self.assertFalse(json.loads(file.read_bytes())["default_enabled"])
+
+        panel = template(0, "studio.another")
+        with patch("tkinter.filedialog.asksaveasfilename", side_effect=[str(item), ""]):
+            save = panel.nametowidget("save_template")
+            save.invoke()
+            self.assertIn("未覆盖", panel.nametowidget("problem").cget("text"))
+            self.assertEqual(item.read_bytes(), template_payload("studio.items", "items"))
+            save.invoke()
+        panel.nametowidget("cancel_template").invoke()
+        self.assertEqual(set(parent.iterdir()), {item, building})
+        self.assertFalse(vault.exists())
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_inspects_one_zip_before_import_without_creating_any_vault(self):
         import tkinter as tk
 
@@ -2315,6 +2418,8 @@ class ModImportUITests(unittest.TestCase):
         for name, section, deps in (
             ("studio.flax", {"plants": [{"private_label": "do not display nested content"}]}, {}),
             ("studio.loom", {"recipes": [{}, {}], "assembly_selection": {"fog": None}}, {"studio.flax": 1}),
+            ("studio.token", {"items": [{"name": "do not display item"}]}, {}),
+            ("studio.cabinet", {"buildings": [{"name": "do not display building"}, {}]}, {"studio.token": 1}),
         ):
             manifest = parent / "author-private-name.json"
             manifest.write_text(json.dumps({
@@ -2345,6 +2450,9 @@ class ModImportUITests(unittest.TestCase):
         self.assertLess(report.index("studio.flax"), report.index("studio.loom"))
         self.assertIn("植物 1 项", report)
         self.assertIn("配方 2 项；声明了组装选项", report)
+        self.assertIn("studio.token · 版本 1\n声明内容：物品 1 项\n声明依赖：无", report)
+        self.assertIn("studio.cabinet · 版本 1\n声明内容：建筑 2 项\n声明依赖：studio.token 版本 1", report)
+        self.assertIn("不代表游戏一定支持", panel.nametowidget("heading").cget("text"))
         self.assertIn("声明依赖：studio.flax 版本 1", report)
         self.assertNotIn("do not display", report)
         self.assertNotIn(str(parent), report)

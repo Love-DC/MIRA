@@ -149,6 +149,8 @@ class FieldEditor(ttk.Frame):
             self.save_work_button.pack(side="left")
             self.play_work_button = ttk.Button(work_actions, text="试玩已保存场地作品…", command=self.play_saved_work)
             self.play_work_button.pack(side="left", padx=(6, 0))
+            self.copy_work_button = ttk.Button(work_actions, text="复制作品摘要", command=self.copy_work_digest)
+            self.copy_work_button.pack(side="left", padx=(6, 0))
             self._work_parent = None
             self.work_parent_text = tk.StringVar(master=root)
             parent_field = ttk.Entry(self, textvariable=self.work_parent_text, state="readonly")
@@ -202,7 +204,8 @@ class FieldEditor(ttk.Frame):
         if self.work_io is None:
             return
         ready = self._work_source is not None and not self._has_unsaved_work()
-        self.play_work_button.configure(state="normal" if ready else "disabled")
+        for button in (self.play_work_button, self.copy_work_button):
+            button.configure(state="normal" if ready else "disabled")
         if self._work_source is None:
             detail = "未打开场地作品"
         elif self._work_parent is None:
@@ -508,6 +511,23 @@ class FieldEditor(ttk.Frame):
         self.routes.set(routes)
         self.fog.set(fog)
         self.player_status.set("已采用匹配地图的组件选项。需要时再点试玩。")
+
+    def copy_work_digest(self):
+        if self.work_io is None or self._work_source is None or self._has_unsaved_work():
+            return
+        source, digest = self._work_source
+        try:
+            self.work_io.read_work(source, expected=digest)
+        except (OSError, ValueError, RecursionError):
+            self.player_status.set("场地作品已更改或无法读取。请重新打开；未复制摘要。")
+            return
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(digest)
+        except tk.TclError:
+            self.player_status.set("未能复制摘要。请稍后重试。")
+            return
+        self.player_status.set("已复制当前已保存作品的 SHA-256。可和文件一起分享；摘要不证明作者或许可。")
 
     def play_saved_work(self):
         if self.work_io is None or self._work_source is None or self._has_unsaved_work():
