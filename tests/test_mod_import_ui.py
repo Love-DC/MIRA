@@ -148,6 +148,62 @@ class ModImportUITests(unittest.TestCase):
             self.assertEqual(list(parent.glob("mira-mod-export-*/*.json")), copies)
             self.assertEqual(copies[0].read_bytes(), expected)
 
+    @unittest.skipUnless(os.name == "nt" and os.environ.get("MIRA_TEST_TK") == "1",
+                         "requires native Windows Tk test display")
+    def test_library_opens_only_the_latest_unchanged_staged_manifest_folder(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+        source = parent / "source.json"
+        source.write_text('{"schema":1,"id":"maker.test","version":1,"default_enabled":false,"provider":"content"}',
+                          encoding="utf-8")
+        raw, descriptor = validate(source)
+        original = parent / "original.zip"
+        original.write_bytes(archive(raw, descriptor))
+        import_package(original, library)
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        body = window.nametowidget("library")
+        listing = body.nametowidget("records")
+        save = body.nametowidget("stage_manifest")
+        reveal = body.nametowidget("open_staged_manifest_folder")
+        self.assertFalse(reveal.winfo_viewable())
+        listing.selection_set(0)
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        with patch("tkinter.messagebox.showinfo"), patch("tkinter.messagebox.showerror") as error, \
+             patch("desktop.mod_import_ui.os.startfile") as explorer:
+            save.invoke()
+            root.update()
+            explorer.assert_not_called()
+            staged, = parent.glob("mira-mod-export-*/maker.test.json")
+            self.assertTrue(reveal.winfo_viewable())
+            x, y = reveal.winfo_width() // 2, reveal.winfo_height() // 2
+            self.assertIs(window.winfo_containing(reveal.winfo_rootx() + x, reveal.winfo_rooty() + y), reveal)
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                reveal.event_generate(event, x=x, y=y)
+                root.update()
+            explorer.assert_called_once_with(str(staged.parent), "open")
+            self.assertEqual(staged.read_bytes(), raw)
+            record = library / (descriptor["sha256"] + ".json")
+            record.write_bytes(raw + b" ")
+            explorer.reset_mock()
+            reveal.invoke()
+            root.update()
+            explorer.assert_not_called()
+            self.assertFalse(reveal.winfo_viewable())
+            error.assert_called_once()
+            save.invoke()
+            root.update()
+            explorer.assert_not_called()
+            self.assertFalse(reveal.winfo_viewable())
+            self.assertEqual(list(parent.glob("mira-mod-export-*/maker.test.json")), [staged])
+
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_single_zip_import_reveals_exact_row_without_replacing_selection_or_keyboard_anchor(self):
         import tkinter as tk
