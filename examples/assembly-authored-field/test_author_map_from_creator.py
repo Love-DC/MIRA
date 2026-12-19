@@ -78,6 +78,11 @@ class AuthoredMapCreatorWindowsTest(unittest.TestCase):
 
         proc = creator.preview_process
         self.assertIsNotNone(proc)
+        from hashlib import sha256
+        from authored_play_args import read_play_args
+        creator.copy_authored_args_button.invoke()
+        self.assertEqual(read_play_args(root.clipboard_get()), (sha256(board).hexdigest(), "external", "none"))
+        self.assertNotIn(str(requested), root.clipboard_get())
         self.addCleanup(native.SourceCreatorReviewedRouteTest._stop_own_tree, proc)
         deadline = time.monotonic() + 35
         hwnd = None
