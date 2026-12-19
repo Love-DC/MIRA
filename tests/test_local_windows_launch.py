@@ -1309,6 +1309,37 @@ class LocalWindowsLaunchTest(TestCase):
                     root.after_cancel(callback)
                 root.destroy()
 
+    def test_existing_window_button_empty_catalog_explains_existing_windows_entry(self):
+        import tkinter as tk
+
+        for trusted, expected in ((False, "当前本地目录没有应用。"),
+                                  (True, "已验证的签名目录没有应用。")):
+            with self.subTest(trusted=trusted), patch("desktop.steam_shortcuts.is_windows", return_value=True):
+                try:
+                    root, listing, _, actions = make_window([], trusted=trusted)
+                except tk.TclError:
+                    if os.environ.get("MIRA_TEST_TK") == "1":
+                        raise
+                    self.skipTest("requires a desktop Tk display")
+                try:
+                    root.update()
+                    shell = listing.master
+                    detail = shell.grid_slaves(row=1, column=1)[0].nametowidget("description")
+                    steam = shell.grid_slaves(row=5, column=0)[0]
+                    self.assertEqual(listing.size(), 0)
+                    self.assertFalse(listing.curselection())
+                    self.assertGreater(len(actions), 0)
+                    self.assertTrue(all(action.instate(["disabled"]) for action in actions))
+                    self.assertTrue(steam.winfo_viewable())
+                    self.assertEqual(steam.cget("text"), "Steam 快捷方式")
+                    description = detail.get("1.0", "end")
+                    self.assertIn(expected, description)
+                    self.assertIn("Steam 快捷方式", description)
+                    self.assertNotIn("未加载", description)
+                    self.assertNotIn("未找到", description)
+                finally:
+                    root.destroy()
+
     def test_existing_window_button_checks_platform_candidate_only_on_explicit_request(self):
         import tkinter as tk
 
