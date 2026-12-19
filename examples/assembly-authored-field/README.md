@@ -88,7 +88,7 @@ the map or either provider disable the button, and a replaced file is refused.
 The digest names the claimed exact parent, not a located or licensed copy.
 The CLI remains available below.
 
-This local experiment is separate from the Creator UI and existing
+This local experiment is separate from the existing
 `.mira-assembly.zip` format. A `.mira-field.json` keeps the canonical 24×32
 board, two bundled provider IDs and (for derivatives) the SHA-256 of the
 direct parent file read by the tool. Send just that one file. The fingerprint

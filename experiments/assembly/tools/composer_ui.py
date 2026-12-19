@@ -733,6 +733,7 @@ class Composer(ttk.Frame):
                 self.winfo_toplevel(), admit_local_path=compose._local_manifest,
                 play_verified_board=self._play_editor_board,
                 initial_options=(routes, "none" if fog == NO_FOG else fog),
+                admit_new_path=lambda path: compose._ordinary_local_path(path, new_file=True),
             )
         except (OSError, ValueError, RuntimeError, tk.TclError):
             self.status.set("未能打开配套地图编辑器。请检查安装，当前组合没有改动。")
