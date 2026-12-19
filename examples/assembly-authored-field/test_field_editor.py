@@ -4,16 +4,45 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import tkinter as tk
 import time
+import sys
 import unittest
 from unittest.mock import patch
 
 import edit_authored_field as editor
+from hosted_field_editor import open_hosted_field_editor
 from run_authored_field import FIXTURE, read_board
 from authored_play_args import read_play_args
 from authored_board import read_board as read_local_board
 
 
 class FieldEditorTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_hosted_canvas_uses_fixed_frozen_resource_and_owns_only_child_window(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.protocol("WM_DELETE_WINDOW", lambda: None)
+        parent_close = root.protocol("WM_DELETE_WINDOW")
+        work = Path(self.enterContext(TemporaryDirectory())).resolve()
+        asset = work / "authored-field" / "field.txt"
+        asset.parent.mkdir()
+        initial = read_board(FIXTURE)
+        asset.write_bytes(initial)
+        with (patch.object(sys, "frozen", True, create=True),
+              patch.object(sys, "_MEIPASS", str(work), create=True),
+              patch.object(editor, "import_module", side_effect=AssertionError("no source runner")),
+              patch.object(editor.subprocess, "Popen") as launch):
+            tool = open_hosted_field_editor(root, admit_local_path=lambda path: self.fail("no user map"),
+                                            play_verified_board=lambda *args: self.fail("no autoplay"))
+            child = tool.winfo_toplevel()
+            root.update()
+            self.assertIsNot(child, root)
+            self.assertEqual(tool.field.bytes(), initial)
+            self.assertEqual(root.protocol("WM_DELETE_WINDOW"), parent_close)
+            tool._close_window()
+            self.assertTrue(root.winfo_exists())
+            self.assertFalse(child.winfo_exists())
+            launch.assert_not_called()
+
     def test_moves_a_spawn_and_prevents_two_scouts_on_one_tile(self):
         field = editor.FieldGrid(read_board(FIXTURE))
         self.assertTrue(field.paint(5, 4, "A"))
