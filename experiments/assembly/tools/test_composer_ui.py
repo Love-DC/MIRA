@@ -8,7 +8,7 @@ import sys
 import tempfile
 import tkinter as tk
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from composer_ui import Composer, DEFAULT_PARENT, NO_FOG, inspect, preview_args, save_new_selection, save_selection
 
@@ -2187,33 +2187,41 @@ class ComposerTest(unittest.TestCase):
             self.assertIn("未启动试玩", editor.player_status.get())
 
         b.write_bytes(child_before)
-        with patch("composer_ui.subprocess.Popen") as launch:
-            proc = launch.return_value
+        children = [Mock() for _ in range(3)]
+        for proc in children:
             proc.poll.return_value = None
-            editor.play_work_button.invoke()
-            self.assertIn("已请求", editor.player_status.get())
-            self.assertIsNotNone(ui._draft_session)
-            proc.poll.return_value = 7
-            ui._collect_draft_session(*ui._draft_session)
+        with patch("composer_ui.subprocess.Popen", side_effect=children) as launch:
+            failed, clean, replaced = children
+
+            def launch_and_get_session(proc):
+                editor.play_work_button.invoke()
+                self.assertIn("已请求", editor.player_status.get())
+                session = ui._draft_session
+                self.assertIsNotNone(session)
+                self.assertIs(session[0], proc)
+                return session
+
+            session = launch_and_get_session(failed)
+            failed.poll.return_value = 7
+            ui._collect_draft_session(*session)
             self.assertIn("退出码 7", editor.player_status.get())
             self.assertIn("重新试玩", editor.player_status.get())
 
-            proc.poll.return_value = None
-            editor.play_work_button.invoke()
-            proc.poll.return_value = 0
-            ui._collect_draft_session(*ui._draft_session)
+            session = launch_and_get_session(clean)
+            clean.poll.return_value = 0
+            ui._collect_draft_session(*session)
             self.assertNotIn("异常结束", editor.player_status.get())
 
-            proc.poll.return_value = None
-            editor.play_work_button.invoke()
+            session = launch_and_get_session(replaced)
             with patch("tkinter.filedialog.askopenfilename", return_value=str(a)):
                 editor.open_button.invoke()
             self.assertIn("已验证并打开", editor.status.get())
             self.assertIn("可点「试玩已保存场地作品", editor.status.get())
             after_open = editor.player_status.get()
-            proc.poll.return_value = 9
-            ui._collect_draft_session(*ui._draft_session)
+            replaced.poll.return_value = 9
+            ui._collect_draft_session(*session)
             self.assertEqual(editor.player_status.get(), after_open)
+            self.assertEqual(launch.call_count, 3)
         self.assertEqual(a.read_bytes(), before)
         self.assertEqual(b.read_bytes(), child_before)
 
