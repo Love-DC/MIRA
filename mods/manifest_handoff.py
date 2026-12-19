@@ -1,5 +1,6 @@
 """Stage one selected data-only MOD for manual handoff; never touch a game."""
 from hashlib import sha256
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
@@ -30,12 +31,19 @@ def stage_local_manifest(library: Path, record: tuple[str, int, str]) -> Path:
     # Use only a fresh directory in MIRA's own private area, never a game path.
     stage = Path(mkdtemp(prefix="mira-mod-export-", dir=parent))
     target = stage / (mod_id + ".json")
+    created = None
     try:
         with target.open("xb") as stream:
+            created = os.fstat(stream.fileno())
             stream.write(original)
     except OSError:
+        if created is not None and created.st_ino:
+            try:
+                if os.path.samestat(created, target.lstat()):
+                    target.unlink()
+            except OSError:
+                pass
         try:
-            target.unlink(missing_ok=True)
             stage.rmdir()
         except OSError:
             pass

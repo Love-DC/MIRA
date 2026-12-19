@@ -64,6 +64,63 @@ class ModImportUITests(unittest.TestCase):
         self.assertFalse((parent / LIBRARY_NAME).exists())
         self.assertEqual({p.name: p.read_bytes() for p in parent.iterdir()}, original)
 
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_stages_selected_mod_manifest_by_original_id(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        lib = parent / LIBRARY_NAME
+        lib.mkdir(mode=0o700)
+        mod_id = "studio.dune_reed"
+        originals = {}
+        for version in (1, 2):
+            source = parent / f"original-{version}.json"
+            source.write_text(json.dumps({"schema": 1, "id": mod_id, "version": version,
+                                          "default_enabled": False, "provider": "content",
+                                          "plants": [{"name": "Dune Reed"}]}), encoding="utf-8")
+            payload, spec = validate(source)
+            package = parent / f"mod-{version}.zip"
+            package.write_bytes(archive(payload, spec))
+            import_package(package, lib)
+            originals[version] = (payload, lib / (spec["sha256"] + ".json"))
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        body = window.nametowidget("library")
+        listing = body.nametowidget("records")
+        export = body.nametowidget("stage_manifest")
+
+        def select(first, last=None):
+            listing.selection_clear(0, "end")
+            listing.selection_set(first, last)
+            listing.event_generate("<<ListboxSelect>>")
+            root.update()
+
+        self.assertTrue(export.instate(["disabled"]))
+        select(0, 1)
+        self.assertTrue(export.instate(["disabled"]))
+        select(1)  # same ID, distinct version; exact selected record wins.
+        self.assertTrue(export.winfo_viewable())
+        self.assertFalse(export.instate(["disabled"]))
+        with patch("tkinter.messagebox.showinfo") as info, patch("tkinter.messagebox.showerror") as error:
+            export.invoke()
+            info.assert_called_once()
+            self.assertIn(mod_id + ".json", info.call_args.args[1])
+            self.assertIn("未安装或启用", info.call_args.args[1])
+            copies = list(parent.glob("mira-mod-export-*/*.json"))
+            self.assertEqual(len(copies), 1)
+            self.assertEqual(copies[0].name, mod_id + ".json")
+            expected, local = originals[2]
+            self.assertEqual(copies[0].read_bytes(), expected)
+            self.assertEqual(local.read_bytes(), expected)
+            local.write_bytes(expected + b" ")
+            export.invoke()
+            error.assert_called_once()
+            self.assertEqual(list(parent.glob("mira-mod-export-*/*.json")), copies)
+            self.assertEqual(copies[0].read_bytes(), expected)
+
     def test_dialog_selection_reaches_real_import(self):
         with TemporaryDirectory() as tmp:
             parent = Path(tmp)

@@ -1,12 +1,10 @@
 import hashlib
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
 
-from desktop.mod_import_ui import LIBRARY_NAME, show_library
+from desktop.mod_import_ui import LIBRARY_NAME
 from mods.import_package import import_package
 from mods.manifest_handoff import stage_local_manifest
 from tools.mod_creator import archive, validate
@@ -17,7 +15,7 @@ class ModManifestHandoffTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.library = self.root / LIBRARY_NAME
         self.library.mkdir(mode=0o700)
-        self.mod_id = "studio.dune_hopper"
+        self.mod_id = "studio.dune_reed"
         source = self.root / "input.json"
         source.write_text(json.dumps({
             "schema": 1, "id": self.mod_id, "version": 2, "default_enabled": False,
@@ -58,34 +56,3 @@ class ModManifestHandoffTests(unittest.TestCase):
         self.assertEqual(self.exports(), [])
         self.assertEqual(self.source.read_bytes(), changed)
 
-    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
-    def test_selected_library_button_stages_manifest_and_rechecks_record(self):
-        import tkinter as tk
-
-        root = tk.Tk()
-        self.addCleanup(root.destroy)
-        show_library(root, self.root)
-        root.update()
-        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
-        body = window.nametowidget("library")
-        listing = body.nametowidget("records")
-        export = body.nametowidget("stage_manifest")
-        self.assertTrue(export.instate(["disabled"]))
-        with patch("tkinter.messagebox.showinfo") as info, patch("tkinter.messagebox.showerror") as error:
-            listing.selection_set(0)
-            listing.event_generate("<<ListboxSelect>>")
-            root.update()
-            self.assertTrue(export.winfo_viewable())
-            self.assertFalse(export.instate(["disabled"]))
-            export.invoke()
-            info.assert_called_once()
-            self.assertIn(self.mod_id + ".json", info.call_args.args[1])
-            self.assertIn("未安装或启用", info.call_args.args[1])
-            self.assertEqual(len(self.exports()), 1)
-            placed = self.exports()[0] / (self.mod_id + ".json")
-            self.assertEqual(placed.read_bytes(), self.original)
-            self.source.write_bytes(self.original + b" ")
-            export.invoke()
-            error.assert_called_once()
-            self.assertEqual(len(self.exports()), 1)
-            self.assertEqual(placed.read_bytes(), self.original)
