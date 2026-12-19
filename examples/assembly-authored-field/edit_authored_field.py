@@ -130,6 +130,8 @@ class FieldEditor(ttk.Frame):
         self.connectivity_button = ttk.Checkbutton(
             actions, text="显示 A 的可达区域", variable=self.show_connections, command=self._draw_connectivity)
         self.connectivity_button.pack(side="left", padx=6)
+        self.restore_button = ttk.Button(actions, text="恢复原稿…", command=self.restore_baseline)
+        self.restore_button.pack(side="left", padx=(6, 0))
         self.connectivity_status = tk.StringVar(master=root)
         ttk.Label(self, textvariable=self.connectivity_status).pack(anchor="w", pady=(7, 0))
         self.status = tk.StringVar(master=root, value="点选工具后画地图；保存为可分享的普通 .txt。")
@@ -162,6 +164,7 @@ class FieldEditor(ttk.Frame):
         self.undo_button.configure(state="normal" if self._undo else "disabled")
         self.redo_button.configure(state="normal" if self._redo else "disabled")
         self.play_button.configure(state=ready)
+        self.restore_button.configure(state="normal" if self.field.bytes() != self.baseline else "disabled")
         self.copy_play_button.configure(state=ready)
         self.paste_play_button.configure(state=ready)
 
@@ -254,6 +257,16 @@ class FieldEditor(ttk.Frame):
     def _close_window(self):
         if self.confirm_close():
             self.winfo_toplevel().destroy()
+
+    def restore_baseline(self):
+        if self.field.bytes() == self.baseline or not messagebox.askokcancel(
+                "恢复原稿？", "返回上次打开、另存或新建时的地图。会丢弃未保存的改动，不改地图文件。",
+                parent=self, default=messagebox.CANCEL):
+            return
+        self._forget_strokes()
+        self.field = FieldGrid(self.baseline)
+        self.status.set("已恢复原稿；没有读取或写入地图文件。")
+        self._draw()
 
     def new_blank_board(self):
         if self.field.bytes() != self.baseline and not messagebox.askokcancel(
