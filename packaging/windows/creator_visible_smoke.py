@@ -484,14 +484,16 @@ def main():
         wait_for(lambda: next(temporary.glob("mira-assembly-work-*/work/composition.json"), None),
                  "installed sender imports controlled A")
         foreground(composer_window, "sender foreground after Open")
-        tab_through(composer_window, open_to_fog)
-        keypress(0x28)  # ttk Combobox <Down> posts its list.
+        click(composer_window, fog_offset, "open imported work fog options")
         commit_no_fog(composer_window)
         assert_unsaved("fog edit")
-        tab_through(composer_window, fog_to_save)
-        space()
-        saver = dialog(save_title)
-        print("MIRA_GUI work_package=keyboard_save_dialog", flush=True)
+
+        def open_save_dialog():
+            click(composer_window, after_offset, "open installed Save As")
+            return dialog(save_title)
+
+        saver = open_save_dialog()
+        print("MIRA_GUI work_package=pointer_save_dialog_owned_by_creator", flush=True)
 
         foreground(saver, "Save As before cancel")
         keypress(0x1B)
@@ -500,15 +502,13 @@ def main():
         assert_unsaved("cancelled save")
         print("MIRA_GUI work_package=cancel_kept_draft_unsaved", flush=True)
 
-        space()
-        fill_save_dialog(dialog(save_title), source.package)
+        fill_save_dialog(open_save_dialog(), source.package)
         wait_for(lambda: not window(save_title), "attempt overwrite of isolated source returns")
         foreground(composer_window, "sender foreground after attempting existing path")
         assert_unsaved("existing source path")
         print("MIRA_GUI work_package=existing_source_preserved", flush=True)
 
-        space()
-        fill_save_dialog(dialog(save_title), destination)
+        fill_save_dialog(open_save_dialog(), destination)
         wait_for(destination.is_file, "explicit B package Save As")
         wait_for(lambda: not window(save_title), "successful B save dialog closes")
         if window(player_title):
