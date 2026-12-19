@@ -581,6 +581,26 @@ def check_lane(lane):
     if lane == "sample" and source_pointer is not layout.sample_button:
         raise RuntimeError("The calibrated pointer does not hit the sample button in the equivalent source layout")
     open_package_offset = button_offset(root, layout.open_button)
+    if lane == "home-field":
+        from field_work_data import FieldWork, SUFFIX
+        from hosted_field_editor import read_bundled_field
+
+        received = work / ("received-public-fixture" + SUFFIX)
+        expected = FieldWork(read_bundled_field(), "external", "none", None).payload()
+        received.write_bytes(expected)
+        hx, hy = open_package_offset
+        if root.winfo_containing(root.winfo_rootx() + hx, root.winfo_rooty() + hy) is not layout.open_button:
+            raise RuntimeError("Calibration missed Creator home Open")
+        editor = layout._open_field_editor()
+        editor.open_board_path(received)
+        if editor.play_work_button.instate(["disabled"]):
+            raise RuntimeError("Public field fixture did not load in source rehearsal")
+        child = editor.winfo_toplevel()
+        play_home_field = button_offset(child, editor.play_work_button)
+        hx, hy = play_home_field
+        if child.winfo_containing(child.winfo_rootx() + hx, child.winfo_rooty() + hy) is not editor.play_work_button:
+            raise RuntimeError("Calibration missed field Play")
+        child.destroy()
     new_offset = button_offset(root, layout.new_button)
     fog_x, fog_y = button_offset(root, layout.fog)
     fog_offset = (fog_x + layout.fog.winfo_width() // 2 - 8, fog_y)
@@ -668,6 +688,45 @@ def check_lane(lane):
         if process_path(composer_window) != creator or window(player_title):
             raise RuntimeError("Unexpected Composer identity or implicit game launch")
         print("MIRA_GUI creator=installed visible_pointer_click=passed", flush=True)
+        if lane == "home-field":
+            user.WindowFromPoint.argtypes = (W.POINT,)
+            user.WindowFromPoint.restype = W.HWND
+            user.GetAncestor.argtypes = (W.HWND, W.UINT)
+            user.GetAncestor.restype = W.HWND
+
+            def click_owned(handle, offset, label):
+                foreground(handle, label)
+                point = W.POINT(*offset)
+                if (not user.ClientToScreen(handle, ctypes.byref(point))
+                        or user.GetAncestor(user.WindowFromPoint(point), 2) != handle):
+                    raise RuntimeError("Calibrated native action missed: " + label)
+                click(handle, offset, label)
+
+            open_title = "打开组合或作品包"
+            editor_title = "Assembly · 自制地图"
+            click_owned(composer_window, open_package_offset, "Creator home open")
+            dialog = wait_for(lambda: window(open_title), "one Creator home picker")
+            if process_path(dialog) != creator or window(editor_title):
+                raise RuntimeError("Wrong native picker owner")
+            fill_save_dialog(dialog, received)
+            editor_handle = wait_for(lambda: window(editor_title), "received work opens in installed editor")
+            until = time.monotonic() + 1.4
+            while time.monotonic() < until:
+                if (process_path(editor_handle) != creator or window(open_title)
+                        or window("打开地图或场地作品") or window(player_title)):
+                    raise RuntimeError("Opening received work showed a second picker or implicitly launched")
+                time.sleep(0.1)
+            print("MIRA_CREATOR_HOME_FIELD one_picker=1 installed_field_editor=1 autoplay=0", flush=True)
+            click_owned(editor_handle, play_home_field, "explicit field work Play")
+            handle = wait_for(lambda: window(player_title), "explicit Play opens paired installed Player")
+            if process_path(handle) != player or received.read_bytes() != expected:
+                raise RuntimeError("Wrong Player binary or received work changed")
+            if not user.PostMessageW(handle, 0x0010, 0, 0):
+                raise ctypes.WinError(ctypes.get_last_error())
+            wait_for(lambda: not window(player_title), "received field Player closes")
+            print("MIRA_CREATOR_HOME_FIELD explicit_play=1 paired_player=1 source_unchanged=1", flush=True)
+            return
+
         if lane == "sample":
             def sample_window():
                 if window("另存新组合"):
@@ -866,7 +925,7 @@ def check_lane(lane):
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
 
 
-LANES = ("sample", "authored", "hosted", "work", "preset")
+LANES = ("home-field",)  # Test-only exact installer proof, not for merge.
 
 
 def main():
