@@ -38,10 +38,26 @@ def close(handle, title):
     wait_for(lambda: not window(title), title + " closed")
 
 
-def choose(creator, editor, offset, title, path):
+def choose(creator, editor, offset, title, path, *, save_phase=None):
     click(editor, offset, title)
     fill_save_dialog(owned(title, creator), path)
-    wait_for(lambda: not window(title), title + " closed")
+    if save_phase is None:
+        wait_for(lambda: not window(title), title + " closed")
+        return
+
+    def finished():
+        return not window(title) and path.is_file() and path.stat().st_size > 0
+
+    try:
+        wait_for(finished, save_phase + " exact nonempty fixture file", timeout=12)
+    except RuntimeError:
+        siblings = tuple(path.parent.iterdir())
+        print(f"MIRA_FIELD_CHAIN stage={save_phase} dialog_open={int(bool(window(title)))} "
+              f"exact_is_file={int(path.is_file())} directories={sum(x.is_dir() for x in siblings)} "
+              f"files={sum(x.is_file() for x in siblings)} "
+              f"matching_prefix={sum(x.is_file() and x.name.startswith(path.name) for x in siblings)}",
+              flush=True)
+        raise
 
 
 def point(handle, x, y):
@@ -159,7 +175,7 @@ def main():
         commit_no_fog(editor)  # Select the last item of the open combobox; here it is external.
         click(editor, at["fog"], "choose no fog")
         commit_no_fog(editor)
-        choose(creator, editor, at["save"], NEW, a)
+        choose(creator, editor, at["save"], NEW, a, save_phase="save-A")
         aw = data.read_work(a)
         scene = [list("." * 32) for _ in range(24)]
         scene[4][4], scene[4][24], scene[5][5] = "A", "B", "#"
@@ -175,7 +191,7 @@ def main():
             key(0x11, True)
         keypress(0x0D)
         foreground(editor, "route choice applied to A draft")
-        choose(creator, editor, at["save"], DERIVE, b)
+        choose(creator, editor, at["save"], DERIVE, b, save_phase="save-B")
         bw = data.read_work(b)
         if a.read_bytes() != aw.payload() or (bw.board, bw.routes, bw.fog, bw.direct_parent_sha256) != (
                 aw.board, "grid_astar", aw.fog, aw.fingerprint):
@@ -210,7 +226,7 @@ def main():
         wait_for(lambda: not recipe.parent.parent.exists(), "temporary play cleans up")
         no_slots(profile)
         click(editor, at["wall_c"], "recipient paints a second wall in B")
-        choose(creator, editor, at["save"], DERIVE, c)
+        choose(creator, editor, at["save"], DERIVE, c, save_phase="save-C")
         cw = data.read_work(c)
         scene[5][6] = "#"
         expected_c = ("\n".join("".join(row) for row in scene) + "\n").encode("ascii")

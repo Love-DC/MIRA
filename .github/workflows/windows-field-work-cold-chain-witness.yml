@@ -2,7 +2,9 @@ name: MIRA installed field-work cold-chain witness
 on:
   push:
     branches: ['dot/verify-installed-field-work-cold-chain']
-    paths: ['.github/workflows/windows-field-work-cold-chain-witness.yml']
+    paths:
+      - '.github/workflows/windows-field-work-cold-chain-witness.yml'
+      - 'packaging/windows/creator_field_chain_smoke.py'
 permissions:
   contents: read
   actions: read
