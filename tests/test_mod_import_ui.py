@@ -205,7 +205,7 @@ class ModImportUITests(unittest.TestCase):
             self.assertEqual(list(parent.glob("mira-mod-export-*/maker.test.json")), [staged])
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
-    def test_single_zip_import_reveals_exact_row_without_replacing_selection_or_keyboard_anchor(self):
+    def test_library_single_zip_import_reveals_exact_row_without_replacing_selection_or_keyboard_anchor(self):
         import tkinter as tk
 
         parent = Path(self.enterContext(TemporaryDirectory()))
@@ -1786,6 +1786,75 @@ class ModImportUITests(unittest.TestCase):
         with self.assertRaises(ValueError):
             import_received_handoff(folder, library, reviewed, confirmed=True)
         self.assertEqual(list(library.iterdir()), [])
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_received_zip_wrong_version_uses_explicit_local_fingerprint_and_saves_derivative(self):
+        import tkinter as tk
+
+        parent, library, folder, single = self._received_dependency_fixture()
+        library.mkdir(mode=0o700)
+        import_package(folder / "mod-01.zip", library)
+        variants = []
+        for factor in (1, 2):
+            source = parent / "local.json"
+            source.write_text(json.dumps({"schema": 1, "id": "studio.flax", "version": 2, "default_enabled": False,
+                                          "provider": "content", "work_time_factor": factor}), encoding="utf-8")
+            raw, descriptor = validate(source)
+            package = parent / f"local-{factor}.zip"
+            package.write_bytes(archive(raw, descriptor))
+            import_package(package, library)
+            variants.append(descriptor["sha256"])
+        before = {item.name: item.read_bytes() for item in library.iterdir()}
+        received_preset = (folder / "preset.json").read_bytes()
+        received_zip = single.read_bytes()
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        library_window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(single)):
+            library_window.nametowidget("library.review_handoff_zip").invoke()
+            root.update()
+        receipt = next(child for child in library_window.winfo_children() if isinstance(child, tk.Toplevel))
+        panel = receipt.nametowidget("handoff_preview")
+        self.assertNotIn("import_matches", panel.children)
+        self.assertNotIn("save_received_preset", panel.children)
+        destination = parent / "derivative.json"
+        errors = []
+
+        def choose(attempt=0):
+            dialog = next((child for child in receipt.winfo_children()
+                           if isinstance(child, tk.Toplevel) and hasattr(child, "versions")), None)
+            if dialog is None:
+                if attempt < 20:
+                    root.after(30, lambda: choose(attempt + 1))
+                else:
+                    errors.append(AssertionError("dependency variant chooser did not open"))
+                    receipt.destroy()
+                return
+            try:
+                self.assertEqual(dialog.versions.curselection(), ())
+                self.assertFalse(dialog.validate())
+                self.assertEqual([row.split("：")[-1] for row in dialog.versions.get(0, "end")], sorted(variants))
+                dialog.versions.selection_set(1)
+                dialog.ok()
+            except Exception as error:
+                errors.append(error)
+                dialog.cancel()
+
+        root.after(60, choose)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(destination)):
+            panel.nametowidget("repair_local_dependency").invoke()
+        if errors:
+            raise errors[0]
+        original_data = json.loads(received_preset)
+        derived = json.loads(destination.read_bytes())
+        self.assertEqual(derived["pins"]["studio.loom"], original_data["pins"]["studio.loom"])
+        self.assertEqual(derived["pins"]["studio.flax"],
+                         {"version": 2, "sha256": sorted(variants)[1], "enabled": True})
+        self.assertEqual((folder / "preset.json").read_bytes(), received_preset)
+        self.assertEqual(single.read_bytes(), received_zip)
+        self.assertEqual({item.name: item.read_bytes() for item in library.iterdir()}, before)
 
     def test_received_handoff_preserves_existing_records_and_source_bytes(self):
         _, library, folder, pins = self._received_pair()

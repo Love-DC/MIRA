@@ -713,6 +713,39 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
         ttk.Button(panel, name="save_received_preset", text="另存交接预设…",
                    command=save).grid(row=3, columnspan=2, sticky="w", pady=(6, 0))
 
+    dependency_issue = report.get("dependency_version")
+    if dependency_issue is not None:
+        from desktop.mod_preset_local_variant_ui import dependency_repair_choices, save_variant
+
+        try:
+            choices = dependency_repair_choices(report["pins"], dependency_issue, read_library(parent)[0])
+        except (OSError, ValueError, RecursionError):
+            choices = None
+        if choices is not None:
+            wrong_pin, options = choices
+
+            def repair_dependency():
+                def verify_receipt():
+                    with open_source(archive_digest) as (source_folder, _):
+                        current, current_digest = inspect_received_handoff_snapshot(source_folder, library)
+                    profile.need(current == report and current_digest == reviewed_preset_digest,
+                                 "交接内容已变化，请重新核对")
+
+                try:
+                    with open_source(archive_digest) as (source_folder, _):
+                        derived = save_variant(window, library, source_folder / "preset.json", wrong_pin, options,
+                                               required_version=dependency_issue["required_version"],
+                                               verify_source=verify_receipt)
+                except (BadZipFile, OSError, ValueError, RuntimeError):
+                    messagebox.showerror("没有另存派生预设", "交接内容已变化，请重新核对。", parent=window)
+                    return
+                if derived is not None:
+                    window.destroy()
+                    show_preset_preview(root, parent, derived, on_import=on_import)
+
+            ttk.Button(panel, name="repair_local_dependency", text="选择本地依赖并另存…",
+                       command=repair_dependency).grid(row=4, columnspan=2, sticky="w", pady=(6, 0))
+
     if (valid and local_complete) or partial_local:
         offer_reviewed_preset()
     if valid and local and local["missing"]:

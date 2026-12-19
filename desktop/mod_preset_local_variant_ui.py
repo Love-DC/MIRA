@@ -2,6 +2,7 @@
 import os
 from pathlib import Path, PureWindowsPath
 from string import ascii_letters
+from zipfile import BadZipFile
 import stat
 
 from mods import profile
@@ -62,6 +63,24 @@ def alternate_versions(missing, records):
                         if row[0] == wanted["id"] and row[1] != wanted["version"]))
 
 
+def dependency_repair_choices(pins, issue, records):
+    """Offer only explicit local choices for this one wrong enabled dependency."""
+    if issue is None:
+        return None
+    name, required = issue["id"], issue["required_version"]
+    wanted = pins.get(name)
+    if not wanted or not wanted["enabled"] or wanted["version"] != issue["selected_version"]:
+        return None
+    available = set(records)
+    if any((other, pin["version"], pin["sha256"]) not in available
+           for other, pin in pins.items() if other != name):
+        return None
+    options = tuple(sorted(record for record in records if record[:2] == (name, required)))
+    if not options:
+        return None
+    return {"id": name, "version": wanted["version"], "sha256": wanted["sha256"]}, options
+
+
 def derive_preset(library, source, missing, replacement):
     name, version, digest = replacement
     pins = _validated_pins(source)
@@ -74,7 +93,7 @@ def derive_preset(library, source, missing, replacement):
     return candidate
 
 
-def save_variant(window, library, source_path, missing, options):
+def save_variant(window, library, source_path, missing, options, *, required_version=None, verify_source=None):
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -87,8 +106,12 @@ def save_variant(window, library, source_path, missing, options):
 
     class Variant(simpledialog.Dialog):
         def body(self, master):
-            ttk.Label(master, text=f"原预设要求 {missing['id']} 版本 {missing['version']}。"
-                                  "请选择一个本地其他版本，再另存一份新预设。原预设和游戏不会改变。",
+            heading = (f"依赖需要 {missing['id']} 版本 {required_version}。"
+                       "请按指纹明确选择一个本地版本，再另存派生预设。"
+                       if required_version is not None else
+                       f"原预设要求 {missing['id']} 版本 {missing['version']}。"
+                       "请选择一个本地其他版本，再另存一份新预设。")
+            ttk.Label(master, text=heading + "原预设和游戏不会改变。",
                       wraplength=460, justify="left").pack(anchor="w", padx=8, pady=6)
             panel = ttk.Frame(master)
             panel.pack(fill="both", expand=True, padx=8)
@@ -114,7 +137,8 @@ def save_variant(window, library, source_path, missing, options):
         def validate(self):
             indices = self.versions.curselection()
             if not indices:
-                self.notice.configure(text="请明确选择一个其他版本。")
+                self.notice.configure(text="请明确选择一个本地版本。" if required_version is not None
+                                      else "请明确选择一个其他版本。")
                 return False
             self.selected = options[indices[0]]
             try:
@@ -142,14 +166,17 @@ def save_variant(window, library, source_path, missing, options):
     if not selected:
         return None
     try:
+        if verify_source is not None:
+            verify_source()
         target = checked_local_json(selected, existing=False)
         profile.need(not target.parent.resolve().is_relative_to(Path(library).resolve()), "请选择库外的新本地 JSON")
         _, current_digest = profile.read(checked_local_json(source_path, existing=True))
         profile.need(current_digest == original_digest, "原预设在另存期间变化")
+        profile.need(required_version is None or replacement[1] == required_version, "选中的依赖版本不符")
         candidate = derive_preset(library, original, missing, replacement)
         with target.open("xb") as stream:
             stream.write(canonical(candidate))
-    except (OSError, ValueError, RecursionError):
+    except (BadZipFile, OSError, ValueError, RuntimeError):
         messagebox.showerror("没有另存预设", "原预设或本地记录已变化，或目标不是新文件。没有覆盖原预设。", parent=window)
         return None
     return target

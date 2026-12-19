@@ -188,6 +188,7 @@ def inspect_received_handoff_snapshot(folder, library):
         matches = {name: [] for name in pins}
         descriptors = []
         issues = []
+        dependency_version = None
         staged = scratch / "verify.zip"
         for item in sorted(items, key=lambda path: (path.name.casefold(), path.name)):
             if item.suffix.lower() != ".zip":
@@ -220,6 +221,8 @@ def inspect_received_handoff_snapshot(folder, library):
                 issues.append(("缺少启用的依赖", f"{error.dependency_id} 需要版本 {error.version}，{reason}。"
                                "请向分享者索取修正后的完整交接。"))
             except profile.DependencyVersionMismatch as error:
+                dependency_version = {"id": error.dependency_id, "required_version": error.required_version,
+                                      "selected_version": error.selected_version}
                 issues.append(("依赖版本不匹配", f"{error.module_id} 需要 {error.dependency_id} 版本 "
                                f"{error.required_version}，预设选的是版本 {error.selected_version}。"
                                "请向分享者索取修正后的完整交接。"))
@@ -229,7 +232,10 @@ def inspect_received_handoff_snapshot(folder, library):
             local = review_library_preset(library, preset)
         except (OSError, ValueError, RecursionError):
             local = None
-        return {"pins": pins, "matches": matches, "issues": issues, "local": local}, preset_digest
+        report = {"pins": pins, "matches": matches, "issues": issues, "local": local}
+        if dependency_version is not None:
+            report["dependency_version"] = dependency_version
+        return report, preset_digest
 
 
 def import_received_handoff(folder, library, reviewed, *, confirmed=False):
