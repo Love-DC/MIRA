@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>MIRA · 离线场地试玩</title>
+<style>
+:root { color-scheme: dark; font: 16px system-ui,sans-serif; background: #142127; color: #eff8fa; }
+main { max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+canvas { display: block; width: 100%; max-width: 640px; height: auto; cursor: crosshair; background: #253b46; }
+p { line-height: 1.55; } #status { min-height: 3em; color: #a2e9da; }
+</style>
+<main>
+<h1>离线场地试玩</h1>
+<p>打开一份 24×32 的地图 TXT。点击可达空地，蓝色侦察员从 A 沿格子移动；B 是目标。灰色为墙。</p>
+<label for="file">本机地图：</label> <input id="file" type="file" accept=".txt,text/plain">
+<p id="status" role="status">未打开地图。不会上传文件或保存进度。</p>
+<canvas id="board" width="640" height="480" aria-label="地图：点击可达位置移动侦察员"></canvas>
+</main>
+<script>
+"use strict";
+const W = 32, H = 24, CELL = 20;
+const input = document.querySelector("#file");
+const status = document.querySelector("#status");
+const canvas = document.querySelector("#board");
+const ctx = canvas.getContext("2d");
+let board = null, scout = -1, target = -1, route = [], steps = 0, version = 0;
+
+function parseBoard(bytes) {
+  if (bytes.length > 1024 || bytes.some(value => ![10, 13, 35, 46, 65, 66].includes(value))) {
+    throw new Error("只接受 1 KiB 以内、由 . # A B 和换行组成的 ASCII 地图。");
+  }
+  const rows = new TextDecoder().decode(bytes).replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
+  if (rows.length !== H || rows.some(row => !/^[.#AB]{32}$/.test(row))) {
+    throw new Error("地图必须正好 24 行、每行 32 格。");
+  }
+  const cells = rows.join("");
+  if (cells.split("A").length !== 2 || cells.split("B").length !== 2) {
+    throw new Error("地图必须恰好有一个 A 和一个 B。");
+  }
+  return cells;
+}
+
+function pathTo(start, end) {
+  if (board[end] === "#") return null;
+  const from = new Map([[start, -1]]);
+  const queue = [start];
+  for (let i = 0; i < queue.length; i++) {
+    const here = queue[i];
+    if (here === end) {
+      const path = [];
+      for (let cell = end; cell !== start; cell = from.get(cell)) path.push(cell);
+      return path.reverse();
+    }
+    const x = here % W, y = Math.floor(here / W);
+    for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+      const next = ny * W + nx;
+      if (nx >= 0 && nx < W && ny >= 0 && ny < H && board[next] !== "#" && !from.has(next)) {
+        from.set(next, here);
+        queue.push(next);
+      }
+    }
+  }
+  return null;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!board) return;
+  for (let cell = 0; cell < board.length; cell++) {
+    const x = (cell % W) * CELL, y = Math.floor(cell / W) * CELL;
+    ctx.fillStyle = board[cell] === "#" ? "#78848a" : "#253b46";
+    ctx.fillRect(x, y, CELL - 1, CELL - 1);
+    if (board[cell] === "A" || board[cell] === "B") {
+      ctx.fillStyle = board[cell] === "A" ? "#cce9f9" : "#ffe38c";
+      ctx.font = "bold 14px system-ui";
+      ctx.fillText(board[cell], x + 5, y + 15);
+    }
+  }
+  const x = (scout % W) * CELL + CELL / 2, y = Math.floor(scout / W) * CELL + CELL / 2;
+  ctx.strokeStyle = "#68d4ff";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(x, y, 8, 0, 2 * Math.PI);
+  ctx.stroke();
+}
+
+input.addEventListener("change", async () => {
+  const file = input.files[0];
+  if (!file) return;
+  input.value = "";
+  const selection = ++version;
+  board = null;
+  route = [];
+  draw();
+  try {
+    if (file.size > 1024) throw new Error("地图不能超过 1 KiB。");
+    let bytes;
+    try { bytes = new Uint8Array(await file.arrayBuffer()); }
+    catch { throw new Error("无法读取本机地图。"); }
+    if (selection !== version) return;
+    board = parseBoard(bytes);
+    scout = board.indexOf("A");
+    target = board.indexOf("B");
+    draw();
+    status.textContent = "地图已打开：24×32。点击任意可达格移动。";
+  } catch (error) {
+    if (selection === version) status.textContent = "未打开地图：" + error.message;
+  }
+});
+
+canvas.addEventListener("click", event => {
+  if (!board) return;
+  const rect = canvas.getBoundingClientRect();
+  const x = Math.floor((event.clientX - rect.left) * W / rect.width);
+  const y = Math.floor((event.clientY - rect.top) * H / rect.height);
+  if (x < 0 || x >= W || y < 0 || y >= H) return;
+  const end = y * W + x;
+  const next = pathTo(scout, end);
+  if (next === null) {
+    status.textContent = board[end] === "#" ? "这是墙，不能前往。" : "没有可达路线。";
+    return;
+  }
+  route = next;
+  steps = 0;
+  status.textContent = route.length ? "正在移动。" : "侦察员已在该格。";
+});
+
+setInterval(() => {
+  if (!route.length) return;
+  scout = route.shift();
+  steps++;
+  draw();
+  if (!route.length) {
+    status.textContent = (scout === target ? "已抵达 B" : "已抵达目标格") + "，共 " + steps + " 步。";
+  }
+}, 95);
+</script>
+</html>
