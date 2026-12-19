@@ -42,11 +42,43 @@ FOG_COMPONENT_DETAILS = {
     "shadow_fog": "阻挡物遮住视野（Albert Ford · CC0 1.0）",
     NO_FOG: "不加载迷雾组件",
 }
+# Only these explicit, shipped notices are eligible, never anything read from a work package.
+_COMPONENT_SOURCE_NOTICES = {
+    "external": ("GridSearch.md", "GridSearch-LICENSE.txt"),
+    "shadow_fog": ("SymmetricShadowcasting.md", "SymmetricShadowcasting-CC0.txt"),
+}
 SITE_TITLES = ("东侧中继站", "下游中继站", "分站值守")
 RELAY_EFFECTS = {"east_relay": "东侧单站", "lower_relay": "下游单站", "split_relay": "双站各一人"}
 FOG_EFFECTS = {None: "关闭", "simple_fog": "基础", "shadow_fog": "遮挡"}
 CATALOG = compose.DEMO / "components.json"
 DEFAULT_PARENT = compose.DEMO / "composition.json"
+
+
+def _component_source_text(routes, fog):
+    sections = ["以下仅为当前选项中随 MIRA 提供的组件公告。"
+                "组件许可不代表整张地图或收到的作品可再发布；请另向作品权利人核对。"]
+    for slot, selected in (("寻路", routes), ("迷雾", fog)):
+        title = f"{slot} · {selected}"
+        names = _COMPONENT_SOURCE_NOTICES.get(selected, ())
+        if not names:
+            text = "未加载迷雾组件。" if selected == NO_FOG else "没有可在此核对的独立来源公告；不推断许可。"
+            sections.append(f"{title}\n{text}")
+            continue
+        try:
+            contents = []
+            for name in names:
+                path = compose.DEMO / "upstream" / name
+                if path.resolve(strict=True) != path or not path.is_file():
+                    raise ValueError("not the bundled file")
+                with path.open("rb") as stream:
+                    content = stream.read(16_385)
+                if len(content) > 16_384:
+                    raise ValueError("oversized notice")
+                contents.append(content.decode("utf-8").strip())
+        except (OSError, ValueError, RuntimeError):
+            contents = ["本机缺少或无法读取随附的来源公告。不要将该组件视为已核对许可。"]
+        sections.append(f"{title}\n" + "\n\n".join(contents))
+    return "\n\n".join(sections)
 
 
 def player_changes(original, terrain, fog, relay):
@@ -496,6 +528,7 @@ class Composer(ttk.Frame):
         self.saved_names = ()
         self._shared_result = None
         self._last_saved_recipe = None
+        self._saved_playpoint = None
         self.active_package = None
         self.import_origin = None
         self.scout_names = ()
@@ -717,6 +750,9 @@ class Composer(ttk.Frame):
         self.copy_changes_button = ttk.Button(
             body, name="copy_work_changes", text="复制草稿改动摘要", command=self._copy_work_changes,
         )
+        component_sources = ttk.Button(
+            body, name="component_sources", text="查看当前组件来源与许可…", command=self._show_component_sources,
+        )
         self.reveal_work_output_button = ttk.Button(
             body, name="reveal_work_output", text="打开作品所在文件夹",
             command=self._reveal_shared_folder,
@@ -747,7 +783,7 @@ class Composer(ttk.Frame):
             canvas.yview_scroll(direction, "pages")
             return "break"
 
-        for row, label in zip((0, 1, 2, 5), detail_labels):
+        for row, label in zip((0, 1, 2, 6), detail_labels):
             label.grid(row=row, column=0, sticky="ew", pady=(0, 3 if row < 3 else 0))
         self.copy_lineage_button.grid(row=3, column=0, sticky="w", pady=(0, 4))
         self.copy_lineage_button.grid_remove()
@@ -755,8 +791,9 @@ class Composer(ttk.Frame):
         self.reveal_work_output_button.grid_remove()
         self.copy_changes_button.grid(row=4, column=0, sticky="w", pady=(0, 4))
         self.copy_changes_button.grid_remove()
+        component_sources.grid(row=5, column=0, sticky="w", pady=(0, 4))
         for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button,
-                       self.reveal_work_output_button, *detail_labels):
+                       self.reveal_work_output_button, component_sources, *detail_labels):
             widget.bind("<MouseWheel>", wheel)
             widget.bind("<Button-4>", wheel)
             widget.bind("<Button-5>", wheel)
@@ -765,6 +802,19 @@ class Composer(ttk.Frame):
         canvas.bind("<Configure>", wrap_text)
         body.bind("<Configure>", resize_view)
         self.status.trace_add("write", lambda *_args: canvas.yview_moveto(0))
+
+    def _show_component_sources(self):
+        from tkinter.scrolledtext import ScrolledText
+
+        parent = self.winfo_toplevel()
+        window = tk.Toplevel(parent)
+        window.title("当前组件来源与许可")
+        window.transient(parent)
+        details = ScrolledText(window, width=70, height=17, wrap="word", name="component_source_text")
+        details.insert("1.0", _component_source_text(self.routes.get(), self.fog.get()))
+        details.configure(state="disabled")
+        details.pack(fill="both", expand=True, padx=12, pady=12)
+        ttk.Button(window, text="关闭", command=window.destroy).pack(anchor="e", padx=12, pady=(0, 12))
 
     def _new(self):
         if self.parent_value is not None and self._draft_state() != self._clean_draft:
@@ -776,6 +826,7 @@ class Composer(ttk.Frame):
         self._clear_play_selection()
         self._forget_work_output()
         self._last_saved_recipe = None
+        self._saved_playpoint = None
         try:
             selection = inspect_selection(compose.new_selection())
         except (OSError, ValueError) as exc:
@@ -964,6 +1015,7 @@ class Composer(ttk.Frame):
         self.active_package = self.import_origin = None
         self.copy_lineage_button.grid_remove()
         self._last_saved_recipe = None
+        self._saved_playpoint = None
         value, routes, fog, terrain = selection
         self.parent_path, self.parent_value = path, value
         self.scout_names = self.parent_names = names
@@ -990,8 +1042,8 @@ class Composer(ttk.Frame):
             return
         self.scout_names = dialog.result
         self._preview()
-        if self.import_origin is not None and self.saved_preview is not None:
-            self.status.set(self._received_work_unchanged_hint())
+        if self.saved_preview is not None:
+            self.status.set(self._saved_work_unchanged_hint())
             return
         save_hint = "保存为新组合可保留姓名。" if self.parent_path is None else "另存自己的副本可保留姓名，原件不变。"
         self.status.set("姓名只改显示。" + save_hint + self._draft_preview_action())
@@ -1003,6 +1055,7 @@ class Composer(ttk.Frame):
         self._forget_mod_trial()
         self.saved_preview = (path, selection)
         self._last_saved_recipe = path
+        self._saved_playpoint = (path, selection, names)
         self.saved_names = names
         self._clean_draft = self._draft_state()
         self.share_button.state(["!disabled"])
@@ -1019,19 +1072,22 @@ class Composer(ttk.Frame):
         index = self.terrain.current()
         return self._terrain_ids[index] if index >= 0 else None
 
-    def _received_work_unchanged_hint(self):
+    def _saved_work_unchanged_hint(self):
         actions = "可试玩或分享。" if self.preview_configured else "可分享。"
-        return "已恢复到打开时的作品，无需另存。" + actions
+        label = "打开时的作品" if self.import_origin is not None else "已保存的组合"
+        return f"已恢复到{label}，无需另存。" + actions
 
     def _preview(self, _event=None):
         if self.mod_trial is not None and not self._matches_mod_trial():
             self._forget_mod_trial()
         self._clear_play_selection()
-        restored = self.import_origin is not None and self._draft_state() == self._clean_draft
+        restored = self._saved_playpoint is not None and self._draft_state() == self._clean_draft
         if restored:
-            self._remember_saved(self.parent_path, self.parent_value, self.parent_names)
+            # A saved local copy may differ from the originally opened parent.
+            # The ordinary Play/Share entry points revalidate this exact copy.
+            self._remember_saved(*self._saved_playpoint)
         if _event is not None and restored:
-            self.status.set(self._received_work_unchanged_hint())
+            self.status.set(self._saved_work_unchanged_hint())
         elif _event is not None:
             save_hint = "保存为新组合。" if self.parent_path is None else "可另存自己的副本，原件不变。"
             self.status.set("改动未保存。" + save_hint + self._draft_preview_action())

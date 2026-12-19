@@ -368,7 +368,23 @@ def check_installed_hosted_editor(creator, player, player_title, composer, offse
                        (rect.top + rect.bottom) // 2 - pointer.y), title + " OK")
         wait_for(lambda: not window(title), "confirm " + title)
 
-    edit, blank, first_wall, second_wall, fog, save, play, composer_fog = offsets
+    edit, source_size, blank, first_wall, second_wall, fog, save, play, composer_fog = offsets
+    foreground(composer, "installed Edit Map")
+    user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+    user.WindowFromPoint.argtypes = (W.POINT,)
+    user.WindowFromPoint.restype = W.HWND
+    user.GetAncestor.argtypes = (W.HWND, W.UINT)
+    user.GetAncestor.restype = W.HWND
+    area, pointer = W.RECT(), W.POINT(*edit)
+    in_client = (user.GetClientRect(composer, ctypes.byref(area))
+                 and 0 <= pointer.x < area.right and 0 <= pointer.y < area.bottom)
+    hit = (in_client and user.ClientToScreen(composer, ctypes.byref(pointer))
+           and user.GetAncestor(user.WindowFromPoint(pointer), 2) == composer)
+    print(f"MIRA_GUI hosted_open source_client={source_size[0]}x{source_size[1]} "
+          f"installed_client={area.right}x{area.bottom} offset={edit} client_hit={int(bool(hit))}",
+          flush=True)
+    if not hit:
+        raise RuntimeError("The calibrated Edit Map pointer missed the installed Creator client")
     click(composer, edit, "installed Edit Map")
     editor_title = "Assembly · 自制地图"
     editor = owned(editor_title)
@@ -495,6 +511,14 @@ def check_lane(lane):
     fog_x, fog_y = button_offset(root, layout.fog)
     fog_offset = (fog_x + layout.fog.winfo_width() // 2 - 8, fog_y)
     initial_fog = layout.fog.current()
+    if lane == "hosted":
+        # Installed Creator is still on the untouched first screen when its
+        # Edit Map button is clicked. A dirty draft changes the details height.
+        edit = button_offset(root, layout.edit_map_button)
+        edit_source_size = root.winfo_width(), root.winfo_height()
+        source_hit = root.winfo_containing(root.winfo_rootx() + edit[0], root.winfo_rooty() + edit[1])
+        if source_hit is not layout.edit_map_button:
+            raise RuntimeError("The clean-source pointer does not hit the Edit Map button")
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     draft_offset = button_offset(root, layout.draft_play_button)
@@ -502,7 +526,6 @@ def check_lane(lane):
     hosted_offsets = None
     if lane == "hosted":
         from tkinter import ttk
-        edit = button_offset(root, layout.edit_map_button)
         layout._open_field_editor()  # Geometry only; installed lane uses the real pointer.
         editor = layout._field_editor
         child = editor.winfo_toplevel()
@@ -515,7 +538,7 @@ def check_lane(lane):
                          if isinstance(widget, ttk.Combobox) and str(widget["textvariable"]) == str(editor.fog))
         fog_pos = button_offset(child, fog_field)
         fog_pos = (fog_pos[0] + fog_field.winfo_width() // 2 - 8, fog_pos[1])
-        hosted_offsets = (edit, clear, *walls, fog_pos, button_offset(child, editor.save_button),
+        hosted_offsets = (edit, edit_source_size, clear, *walls, fog_pos, button_offset(child, editor.save_button),
                           button_offset(child, editor.play_button), fog_offset)
         child.destroy()
     # Geometry-only source rehearsal must not leave a dirty Tk editor and
@@ -777,6 +800,10 @@ def main():
         return
 
     install, work = map(lambda name: Path(name).resolve(), sys.argv[1:3])
+    # Each lane's original UTF-8 file is the evidence. The parent process must
+    # not abort the remaining lanes when echoing a localized failure to CI.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     results = {}
     for lane in LANES:
         lane_root = work / ("creator-visible-" + lane)
