@@ -2315,6 +2315,8 @@ class ModImportUITests(unittest.TestCase):
         for name, section, deps in (
             ("studio.flax", {"plants": [{"private_label": "do not display nested content"}]}, {}),
             ("studio.loom", {"recipes": [{}, {}], "assembly_selection": {"fog": None}}, {"studio.flax": 1}),
+            ("studio.token", {"items": [{"name": "do not display item"}]}, {}),
+            ("studio.cabinet", {"buildings": [{"name": "do not display building"}, {}]}, {"studio.token": 1}),
         ):
             manifest = parent / "author-private-name.json"
             manifest.write_text(json.dumps({
@@ -2345,6 +2347,9 @@ class ModImportUITests(unittest.TestCase):
         self.assertLess(report.index("studio.flax"), report.index("studio.loom"))
         self.assertIn("植物 1 项", report)
         self.assertIn("配方 2 项；声明了组装选项", report)
+        self.assertIn("studio.token · 版本 1\n声明内容：物品 1 项\n声明依赖：无", report)
+        self.assertIn("studio.cabinet · 版本 1\n声明内容：建筑 2 项\n声明依赖：studio.token 版本 1", report)
+        self.assertIn("不代表游戏一定支持", panel.nametowidget("heading").cget("text"))
         self.assertIn("声明依赖：studio.flax 版本 1", report)
         self.assertNotIn("do not display", report)
         self.assertNotIn(str(parent), report)
