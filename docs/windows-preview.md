@@ -6,18 +6,22 @@ Python、Go、Godot 或游戏。
 
 ## 下载一份预览包
 
-- [Windows 安装包 ZIP](https://github.com/Love-DC/MIRA/actions/runs/49959915403/artifacts/17073262216)。
-  如 GitHub 要求登录，登录后从该链接下载，或到[同一构建页面](https://github.com/Love-DC/MIRA/actions/runs/49959915403)
-  的 Artifacts 选择 `frontier-hub-windows-preview-test-only`。不需要另外下载测试应用 ZIP。
-- 这是提交 [`a8c08bb0`](https://github.com/Love-DC/MIRA/commit/a8c08bb0b0590c6fc2e0c42bc30bf85b82242c42)
-  的固定产物，GitHub 标记到期时间为 2027-03-17 02:30 UTC。过期时去
-  [Windows 预览构建页](https://github.com/Love-DC/MIRA/actions/workflows/preview.yml) 选最近一次
-  **main 成功构建**中的同名产物；不要从镜像下载未知文件。
-- 如果要核对这一个 ZIP，右键所在文件夹选择「在终端中打开」，执行
+- [下载 MIRA Windows 预览 ZIP](https://github.com/Love-DC/MIRA/actions/runs/50441810163/artifacts/17291111585)。
+  下载页的 ZIP 和解压后的安装器仍沿用 **FrontierHub** 旧名；安装完请在 Windows
+  开始菜单搜索 **MIRA Preview**。不需要另外下载测试应用 ZIP。
+- 如 GitHub 要求登录，登录后从上述链接下载，或到[同一构建页面](https://github.com/Love-DC/MIRA/actions/runs/50441810163)
+  的 Artifacts 选择 `frontier-hub-windows-preview-test-only`。
+  此未签名测试包来自成功的主线提交 [`1b41be68`](https://github.com/Love-DC/MIRA/commit/1b41be68865c836dfe5f15a2c7ce39fb0498b914)，
+  GitHub 标记到期时间为 2027-03-19 04:11 UTC。过期时去
+  [Windows 预览构建页](https://github.com/Love-DC/MIRA/actions/workflows/preview.yml)
+  选最近一次 **main 成功构建**中的同名产物；不要从镜像下载未知文件。
+- 如要核对这个 ZIP，右键所在文件夹选择「在终端中打开」，执行
   `Get-FileHash -Algorithm SHA256 -LiteralPath '你下载的 ZIP 文件名.zip'`。
-  此批 ZIP 预期 SHA-256 是
-  `b7ade7cdb3b25e563f838df56fedf86805aaa7f577f510d47a06e4751e168266`。
+  此批 ZIP 的 SHA-256 是
+  `a81dd9f94ae51ea493c529d2e22623499e6f57ec93a3e5fd0274bfb9855c4b75`。
   这不是解压后 EXE 的摘要，也不能替代 Windows 的安全判断。
+- 历史留档：[旧版 ZIP](https://github.com/Love-DC/MIRA/actions/runs/49959915403/artifacts/17073262216)
+  （提交 `a8c08bb0`，2027-03-17 02:30 UTC 到期）。
 
 ## 手动走一遍（约 5 分钟）
 
