@@ -8,38 +8,33 @@ import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 from tempfile import TemporaryDirectory
 
 EXAMPLE = Path(__file__).resolve().parent
 ASSEMBLY = EXAMPLE.parents[1] / "experiments" / "assembly"
 FIXTURE = EXAMPLE / "field.txt"
-ROUTES = ("grid_astar", "external")
-FOGS = ("simple_fog", "shadow_fog", "none")
 
 
-def check_board(payload):
-    text = payload.decode("ascii").replace("\r\n", "\n")
-    rows = text.removesuffix("\n").split("\n")
-    if len(rows) != 24 or any(len(row) != 32 or set(row) - set(".#AB") for row in rows):
-        raise ValueError("Map must have 24 rows of 32 cells with only . # A B.")
-    if text.count("A") != 1 or text.count("B") != 1:
-        raise ValueError("Place exactly one A and one B on the map.")
-    return ("\n".join(rows) + "\n").encode("ascii")
+def _fixed_board_module():
+    # Creator can load this runner by its checkout path without changing sys.path.
+    location = EXAMPLE / "authored_board.py"
+    if location.resolve() != location or not location.is_file():
+        raise ImportError("The fixed authored-board module is missing or linked.")
+    spec = spec_from_file_location("_mira_fixed_authored_board", location)
+    board = module_from_spec(spec)
+    spec.loader.exec_module(board)
+    return board
+
+
+_board = _fixed_board_module()
+ROUTES, FOGS = _board.ROUTES, _board.FOGS
+check_board, read_local_board = _board.check_board, _board.read_board
 
 
 def read_board(path):
-    # Check ordinary local storage on each read, including the runner's second read.
-    path = _composition_validator()._local_manifest(path)
-    meta = path.lstat()
-    if not stat.S_ISREG(meta.st_mode) or getattr(meta, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-        raise ValueError("Choose a regular map text file, not a link.")
-    with path.open("rb") as stream:
-        data = stream.read(1025)
-    if len(data) > 1024:
-        raise ValueError("Map data exceeds 1 KiB.")
-    return check_board(data)
+    # Keep source entry behavior: the fixed checkout validator guards each read.
+    return read_local_board(path, local_path=_composition_validator()._local_manifest)
 
 
 def run(godot, source, *, verify=False, verify_share=False, expected_sha256=None, emit_text=None,

@@ -62,6 +62,11 @@ def run_smoke(destination, *, verify_player=False):
         if verify_player:
             if PAIRED_ROOT is None:
                 raise RuntimeError("A frozen Windows package is required for paired smoke")
+            from hosted_field_editor import read_bundled_field
+
+            board = read_bundled_field()
+            if len(board) != 24 * 33 or b"#" not in board:
+                raise RuntimeError("The frozen hosted canvas example is incomplete")
             verify_local_mod_zip(work)
             args = composer_ui.preview_args(None, imported, selection, paired_root=PAIRED_ROOT)
             log = destination.with_name(destination.name + ".player.log")
@@ -84,7 +89,8 @@ def run_smoke(destination, *, verify_player=False):
             if "MIRA_ASSEMBLY_SAMPLE terrain=canal_crossings save=disabled" not in sample_output:
                 raise RuntimeError("The paired player did not run the fixed, non-saving sample")
             # Keep both exact process records for the CI report.
-            log.write_text("\n".join(output + sample_output) + "\n", encoding="utf-8")
+            marker = "MIRA_FROZEN_FIELD_EDITOR resource=verified window=not_opened"
+            log.write_text("\n".join([*output, *sample_output, marker]) + "\n", encoding="utf-8")
 
 
 def _receive_startup_work(composer, work):

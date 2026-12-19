@@ -1,7 +1,7 @@
 """Interpret the editor's bounded, data-only play parameters (not shell input)."""
 import re
 
-from run_authored_field import FOGS, ROUTES
+from authored_board import FOGS, ROUTES
 
 
 def read_play_args(text):
@@ -14,3 +14,12 @@ def read_play_args(text):
             or tokens[3] not in ROUTES or tokens[5] not in FOGS):
         raise ValueError("Unsupported play parameters.")
     return tokens[1], tokens[3], tokens[5]
+
+def write_play_args(digest, routes, fog):
+    """Format the existing three portable fields, refusing unrepresentable input."""
+    if not all(isinstance(value, str) for value in (digest, routes, fog)):
+        raise ValueError("Unsupported play parameters.")
+    text = f"--expect-sha256 {digest} --routes {routes} --fog {fog}"
+    if read_play_args(text) != (digest, routes, fog):
+        raise ValueError("Unsupported play parameters.")
+    return text

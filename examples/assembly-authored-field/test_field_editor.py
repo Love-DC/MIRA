@@ -4,15 +4,55 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import tkinter as tk
 import time
+import sys
 import unittest
 from unittest.mock import patch
 
 import edit_authored_field as editor
+from hosted_field_editor import open_hosted_field_editor
 from run_authored_field import FIXTURE, read_board
 from authored_play_args import read_play_args
+from authored_board import read_board as read_local_board
 
 
 class FieldEditorTest(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_hosted_canvas_uses_fixed_frozen_resource_and_owns_only_child_window(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.protocol("WM_DELETE_WINDOW", lambda: None)
+        parent_close = root.protocol("WM_DELETE_WINDOW")
+        work = Path(self.enterContext(TemporaryDirectory())).resolve()
+        asset = work / "authored-field" / "field.txt"
+        asset.parent.mkdir()
+        initial = read_board(FIXTURE)
+        asset.write_bytes(initial)
+        with (patch.object(sys, "frozen", True, create=True),
+              patch.object(sys, "_MEIPASS", str(work), create=True),
+              patch.object(editor, "import_module", side_effect=AssertionError("no source runner")),
+              patch.object(editor.subprocess, "Popen") as launch):
+            tool = open_hosted_field_editor(root, admit_local_path=lambda path: self.fail("no user map"),
+                                            play_verified_board=lambda *args: self.fail("no autoplay"))
+            child = tool.winfo_toplevel()
+            root.update()
+            self.assertIsNot(child, root)
+            self.assertEqual(tool.field.bytes(), initial)
+            self.assertEqual(root.protocol("WM_DELETE_WINDOW"), parent_close)
+            self.assertTrue(tool.field.paint(0, 0, "." if initial[0] == ord("#") else "#"))
+            with patch.object(editor.messagebox, "askokcancel", side_effect=[False, True]) as ask:
+                self.assertFalse(tool.confirm_close())
+                self.assertTrue(root.winfo_exists())
+                self.assertTrue(child.winfo_exists())
+                self.assertTrue(tool.confirm_close())
+                self.assertTrue(child.winfo_exists())
+                self.assertEqual(ask.call_count, 2)
+                self.assertEqual(ask.call_args.kwargs["default"], editor.messagebox.CANCEL)
+            with patch.object(editor.messagebox, "askokcancel", return_value=True):
+                tool._close_window()
+            self.assertTrue(root.winfo_exists())
+            self.assertFalse(child.winfo_exists())
+            launch.assert_not_called()
+
     def test_moves_a_spawn_and_prevents_two_scouts_on_one_tile(self):
         field = editor.FieldGrid(read_board(FIXTURE))
         self.assertTrue(field.paint(5, 4, "A"))
@@ -42,6 +82,210 @@ class FieldEditorTest(unittest.TestCase):
                          "x" * 161):
             with self.subTest(supplied=supplied), self.assertRaises(ValueError):
                 read_play_args(supplied)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    @patch.object(editor, "import_module", side_effect=AssertionError("host must not load the source runner"))
+    def test_native_embedded_play_passes_only_verified_normalized_board_and_options(self, _load_runner):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        calls = []
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        received = folder / "map.txt"
+        normalized = read_board(FIXTURE)
+
+        def admit(path):
+            self.assertEqual(path, received)
+            return path
+
+        tool = editor.FieldEditor(root, play_verified_board=lambda *values: calls.append(values),
+                                  board_reader=lambda path: read_local_board(path, local_path=admit),
+                                  initial_board=normalized)
+        root.update()
+        original = normalized.replace(b"\n", b"\r\n")
+        received.write_bytes(original)
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(received)):
+            tool.open_board()
+        tool.routes.set("external")
+        tool.fog.set("none")
+        with patch.object(editor.filedialog, "askopenfilename", side_effect=AssertionError("no exe picker")), \
+             patch.object(editor.subprocess, "Popen") as launch:
+            self.assertTrue(tool.play_button.winfo_viewable())
+            tool.play_button.invoke()
+            self.assertEqual(calls, [(normalized, "external", "none")])
+            self.assertEqual(received.read_bytes(), original)
+            self.assertEqual(tool.field.bytes(), normalized)
+            changed = bytearray(original)
+            changed[0] = ord("#") if changed[0] == ord(".") else ord(".")
+            received.write_bytes(changed)
+            tool.play_button.invoke()
+            self.assertEqual(calls, [(normalized, "external", "none")])
+            self.assertIn("同一份已保存地图", tool.player_status.get())
+            launch.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_undo_groups_strokes_and_never_touches_saved_map(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        tool.new_blank_button.invoke()
+        initial = tool.field.bytes()
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        target = folder / "saved.txt"
+        with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(target)):
+            tool.save_button.invoke()
+        self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+
+        def pointer(event, x, y):
+            tool.canvas.event_generate(event, x=x * editor.CELL + 4, y=y * editor.CELL + 4)
+            root.update()
+
+        with patch.object(editor.subprocess, "Popen") as launcher:
+            pointer("<ButtonPress-1>", 2, 7)
+            pointer("<B1-Motion>", 6, 7)
+            pointer("<B1-Motion>", 9, 7)
+            pointer("<ButtonRelease-1>", 9, 7)
+            painted = tool.field.bytes()
+            self.assertEqual("".join(tool.field.rows[7][2:10]), "#" * 8)
+
+            tool.tool.set(".")
+            pointer("<ButtonPress-1>", 9, 7)
+            pointer("<B1-Motion>", 5, 7)
+            pointer("<B1-Motion>", 2, 7)
+            pointer("<ButtonRelease-1>", 2, 7)
+            self.assertEqual(tool.field.bytes(), initial)
+            tool.tool.set("A")
+            pointer("<ButtonPress-1>", 2, 8)
+            pointer("<ButtonRelease-1>", 2, 8)
+            self.assertEqual(tool.field.rows[8][2], "A")
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), initial)
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), painted)
+            self.assertEqual(str(tool.play_button.cget("state")), "disabled")
+            tool.undo_button.invoke()
+            self.assertEqual(tool.field.bytes(), initial)
+            self.assertEqual(str(tool.play_button.cget("state")), "normal")
+            self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+            self.assertEqual(target.read_bytes(), initial)
+
+            pointer("<ButtonPress-1>", 2, 8)
+            pointer("<ButtonRelease-1>", 2, 8)
+            with patch.object(editor.messagebox, "askokcancel", return_value=True), \
+                 patch.object(editor.filedialog, "askopenfilename", return_value=str(target)):
+                tool.open_board()
+            self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+            pointer("<ButtonPress-1>", 2, 8)
+            pointer("<ButtonRelease-1>", 2, 8)
+            with patch.object(editor.messagebox, "askokcancel", return_value=True):
+                tool.new_blank_button.invoke()
+            self.assertEqual(str(tool.undo_button.cget("state")), "disabled")
+            self.assertEqual(list(folder.iterdir()), [target])
+            self.assertEqual(target.read_bytes(), initial)
+            launcher.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_fast_stroke_bridges_skipped_samples_without_crossing_outside_canvas(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+
+        def pointer(event, x, y):
+            tool.canvas.event_generate(event, x=x * editor.CELL + 4, y=y * editor.CELL + 4)
+            root.update()
+
+        def row(y):
+            return "".join(tool.field.rows[y])
+
+        # Reproduce the previous one-sample callback in the actual Tk canvas.
+        tool.new_blank_button.invoke()
+        tool.canvas.bind("<B1-Motion>", lambda event: tool._paint(event) if tool.tool.get() in ("#", ".") else None)
+        pointer("<ButtonPress-1>", 2, 7)
+        pointer("<B1-Motion>", 9, 7)
+        pointer("<ButtonRelease-1>", 9, 7)
+        self.assertEqual(row(7)[2:10], "#......#")
+        print("MIRA_FIELD_FAST_STROKE previous_sample_only=gap_confirmed", flush=True)
+
+        with patch.object(editor.messagebox, "askokcancel", return_value=True):
+            tool.new_blank_button.invoke()
+        tool.canvas.bind("<B1-Motion>", tool._drag)
+        pointer("<ButtonPress-1>", 2, 7)
+        pointer("<B1-Motion>", 9, 7)
+        pointer("<ButtonRelease-1>", 9, 7)
+        self.assertEqual(row(7)[2:10], "#" * 8)
+        tool.tool.set(".")
+        pointer("<ButtonPress-1>", 9, 7)
+        pointer("<B1-Motion>", 2, 7)
+        pointer("<ButtonRelease-1>", 2, 7)
+        self.assertEqual(row(7)[2:10], "." * 8)
+
+        tool.tool.set("#")
+        pointer("<ButtonPress-1>", 2, 4)
+        pointer("<B1-Motion>", 9, 4)
+        self.assertEqual(row(4)[2:10], "##A#####")
+        pointer("<B1-Motion>", -2, 4)
+        pointer("<B1-Motion>", 20, 4)
+        self.assertEqual(row(4)[10:21], "." * 10 + "#")
+        pointer("<Leave>", 32, 4)
+        pointer("<B1-Motion>", 29, 4)
+        pointer("<ButtonRelease-1>", 29, 4)
+        self.assertEqual(row(4)[21:30], "...B....#")
+
+        tool.tool.set("A")
+        pointer("<ButtonPress-1>", 2, 8)
+        pointer("<B1-Motion>", 9, 8)
+        pointer("<ButtonRelease-1>", 9, 8)
+        self.assertEqual(row(8)[2:10], "A.......")
+        self.assertEqual(row(4)[24], "B")
+        print("MIRA_FIELD_FAST_STROKE continuous=1 erase=1 scouts_safe=1 reentry_clear=1", flush=True)
+
+    @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
+    def test_native_new_blank_board_cancels_then_preserves_original_and_moves_a_spawn(self):
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        tool = editor.FieldEditor(root)
+        root.update()
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        original = folder / "original.txt"
+        old = read_board(FIXTURE)
+        original.write_bytes(old)
+        destination = folder / "new-blank.txt"
+        with patch.object(editor.filedialog, "askopenfilename", return_value=str(original)):
+            tool.open_board()
+        self.assertIn(b"#", tool.field.bytes())
+        tool.field.paint(5, 4, "A")
+        edited = tool.field.bytes()
+        self.assertNotEqual(edited, old)
+        tool.routes.set("external")
+        tool.fog.set("none")
+
+        with patch.object(editor.messagebox, "askokcancel", side_effect=[False, True]) as confirm, \
+             patch.object(editor.subprocess, "Popen") as launcher:
+            self.assertTrue(tool.new_blank_button.winfo_viewable())
+            tool.new_blank_button.invoke()
+            self.assertEqual(tool.field.bytes(), edited)
+            self.assertEqual(tool.saved, original)
+            tool.new_blank_button.invoke()
+            self.assertEqual(confirm.call_count, 2)
+            blank = tool.field.bytes()
+            self.assertNotIn(b"#", blank)
+            self.assertEqual((blank.count(b"A"), blank.count(b"B")), (1, 1))
+            self.assertIsNone(tool.saved)
+            self.assertEqual((tool.routes.get(), tool.fog.get()), ("external", "none"))
+            self.assertEqual(str(tool.play_button.cget("state")), "disabled")
+            self.assertEqual(list(folder.iterdir()), [original])
+            tool.tool.set("A")
+            tool.canvas.event_generate("<ButtonPress-1>", x=5 * editor.CELL + 4, y=4 * editor.CELL + 4)
+            root.update()
+            rows = tool.field.bytes().decode("ascii").splitlines()
+            self.assertEqual(rows[4][4:6], ".A")
+            with patch.object(editor.filedialog, "asksaveasfilename", return_value=str(destination)):
+                tool.save_button.invoke()
+            self.assertEqual(read_board(destination), tool.field.bytes())
+            self.assertEqual(original.read_bytes(), old)
+            self.assertEqual(str(tool.play_button.cget("state")), "normal")
+            launcher.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "requires Windows native Tk canvas")
     def test_native_paste_sets_options_only_for_the_current_loaded_map(self):

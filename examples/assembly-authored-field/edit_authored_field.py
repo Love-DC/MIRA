@@ -1,5 +1,7 @@
 """Source-mode graphical editor for the data-only authored Assembly field."""
+from collections import deque
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 import subprocess
 import sys
@@ -8,13 +10,39 @@ from tkinter import filedialog, messagebox, ttk
 
 from authored_play_args import read_play_args
 from field_connectivity import connected_field
-from run_authored_field import EXAMPLE, FIXTURE, FOGS, ROUTES, check_board, read_board
+from authored_board import FOGS, ROUTES, check_board
+
+EXAMPLE = Path(__file__).resolve().parent
+FIXTURE = EXAMPLE / "field.txt"
+
+
+def read_board(path):
+    # The standalone editor retains the source runner's local-file policy.
+    # A host supplies its own reader and never loads that runner.
+    return import_module("run_authored_field").read_board(path)
 
 CELL = 18
 CELL_BORDER = "#314b55"
 REACHABLE_BORDER = "#78dba8"
 ISOLATED_SPAWN_BORDER = "#ed977c"
 COLORS = {".": "#263b44", "#": "#a98760", "A": "#f3c27c", "B": "#92d9e4"}
+
+
+def stroke_cells(first, last):
+    x, y = first
+    end_x, end_y = last
+    dx, dy = abs(end_x - x), -abs(end_y - y)
+    sx, sy = (1 if x < end_x else -1), (1 if y < end_y else -1)
+    error = dx + dy
+    while (x, y) != (end_x, end_y):
+        twice = 2 * error
+        if twice >= dy:
+            error += dy
+            x += sx
+        if twice <= dx:
+            error += dx
+            y += sy
+        yield x, y
 
 
 class FieldGrid:
@@ -42,15 +70,23 @@ class FieldGrid:
 
 
 class FieldEditor(ttk.Frame):
-    def __init__(self, root):
+    def __init__(self, root, *, play_verified_board=None, board_reader=None, initial_board=None):
         super().__init__(root, padding=12)
         self.pack(fill="both", expand=True)
-        self.field = FieldGrid(read_board(FIXTURE))
+        # The host may offer an already trusted player, not an executable path.
+        self.play_verified_board = play_verified_board
+        self._read_board = read_board if board_reader is None else board_reader
+        if board_reader is not None and play_verified_board is None:
+            raise ValueError("A hosted map reader requires a hosted player.")
+        self.field = FieldGrid(self._read_board(FIXTURE) if initial_board is None else initial_board)
         self.saved = None
         self.baseline = self.field.bytes()
         self.player = None
         self._player_watch = None
         self._tiles = {}
+        self._stroke = None
+        self._stroke_recorded = False
+        self._undo = deque(maxlen=20)
         self.show_connections = tk.BooleanVar(master=root, value=False)
         root.title("Assembly · 自制地图")
         root.protocol("WM_DELETE_WINDOW", self._close_window)
@@ -59,10 +95,14 @@ class FieldEditor(ttk.Frame):
         self.tool = tk.StringVar(master=root, value="#")
         for label, mark in (("墙", "#"), ("空地", "."), ("侦察员 A", "A"), ("侦察员 B", "B")):
             ttk.Radiobutton(bar, text=label, variable=self.tool, value=mark).pack(side="left", padx=(0, 8))
+        self.undo_button = ttk.Button(bar, text="撤销上一笔", command=self.undo_stroke)
+        self.undo_button.pack(side="left", padx=(8, 0))
         self.canvas = tk.Canvas(self, width=32 * CELL, height=24 * CELL, highlightthickness=0, borderwidth=0)
         self.canvas.pack(pady=8)
         self.canvas.bind("<ButtonPress-1>", self._paint)
         self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._end_stroke)
+        self.canvas.bind("<Leave>", self._end_stroke)
         options = ttk.Frame(self)
         options.pack(fill="x")
         self.routes = tk.StringVar(master=root, value="grid_astar")
@@ -77,6 +117,8 @@ class FieldEditor(ttk.Frame):
         self.paste_play_button.pack(side="left", padx=(6, 0))
         actions = ttk.Frame(self)
         actions.pack(fill="x", pady=(7, 0))
+        self.new_blank_button = ttk.Button(actions, text="新建空白地图", command=self.new_blank_board)
+        self.new_blank_button.pack(side="left", padx=(0, 6))
         ttk.Button(actions, text="打开文本地图…", command=self.open_board).pack(side="left")
         self.save_button = ttk.Button(actions, text="另存地图…", command=self.save_board)
         self.save_button.pack(side="left", padx=6)
@@ -114,6 +156,7 @@ class FieldEditor(ttk.Frame):
         if self.show_connections.get():
             self._draw_connectivity()
         ready = "normal" if self.saved is not None and self.field.bytes() == self.baseline else "disabled"
+        self.undo_button.configure(state="normal" if self._undo else "disabled")
         self.play_button.configure(state=ready)
         self.copy_play_button.configure(state=ready)
         self.paste_play_button.configure(state=ready)
@@ -132,38 +175,99 @@ class FieldEditor(ttk.Frame):
                        ISOLATED_SPAWN_BORDER if cell == other_spawn else CELL_BORDER)
             self.canvas.itemconfigure(rectangle, outline=outline)
 
-    def _paint(self, event):
-        try:
-            changed = self.field.paint(event.x // CELL, event.y // CELL, self.tool.get())
-        except ValueError as error:
-            self.status.set(str(error))
-            return
+    @staticmethod
+    def _cell(event):
+        x, y = event.x // CELL, event.y // CELL
+        return (x, y) if 0 <= x < 32 and 0 <= y < 24 else None
+
+    def _end_stroke(self, _event):
+        self._stroke = None
+
+    def _paint_cells(self, cells, mark):
+        previous = None if self._stroke_recorded else self.field.bytes()
+        changed = False
+        blocked = None
+        for x, y in cells:
+            try:
+                changed = self.field.paint(x, y, mark) or changed
+            except ValueError as error:
+                blocked = str(error)
         if changed:
+            if previous is not None:
+                self._undo.append(previous)
+                self._stroke_recorded = True
             self.status.set("地图已修改；先另存再试玩。")
             self._draw()
+        elif blocked:
+            self.status.set(blocked)
+
+    def _paint(self, event):
+        self._stroke_recorded = False
+        cell, mark = self._cell(event), self.tool.get()
+        self._stroke = (cell, mark) if cell is not None and mark in ("#", ".") else None
+        if cell is not None:
+            self._paint_cells((cell,), mark)
 
     def _drag(self, event):
-        if self.tool.get() in ("#", "."):
-            self._paint(event)
+        cell, mark = self._cell(event), self.tool.get()
+        before = self._stroke
+        self._stroke = (cell, mark) if cell is not None and mark in ("#", ".") else None
+        if self._stroke is not None:
+            cells = stroke_cells(before[0], cell) if before is not None and before[1] == mark else (cell,)
+            self._paint_cells(cells, mark)
+
+    def _forget_strokes(self):
+        self._undo.clear()
+        self._stroke = None
+        self._stroke_recorded = False
+
+    def undo_stroke(self):
+        if not self._undo:
+            return
+        self.field = FieldGrid(self._undo.pop())
+        self._stroke = None
+        self._stroke_recorded = False
+        if self.saved is not None and self.field.bytes() == self.baseline:
+            self.status.set("已撤销上一笔，当前地图与已保存文件一致。")
+        else:
+            self.status.set("已撤销上一笔；没有写入文件。")
+        self._draw()
+
+    def confirm_close(self):
+        """Ask about unsaved work without destroying the child or its host."""
+        return self.field.bytes() == self.baseline or messagebox.askokcancel(
+            "丢弃草稿？", "地图还有未保存的改动。", parent=self, default=messagebox.CANCEL)
 
     def _close_window(self):
+        if self.confirm_close():
+            self.winfo_toplevel().destroy()
+
+    def new_blank_board(self):
         if self.field.bytes() != self.baseline and not messagebox.askokcancel(
-                "丢弃草稿？", "地图还有未保存的改动。", parent=self, default=messagebox.CANCEL):
+                "丢弃草稿？", "新建空白地图会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
             return
-        self.winfo_toplevel().destroy()
+        rows = [list("." * 32) for _ in range(24)]
+        rows[4][4], rows[4][24] = "A", "B"
+        blank = ("\n".join("".join(row) for row in rows) + "\n").encode("ascii")
+        self._forget_strokes()
+        self.field = FieldGrid(blank)
+        self.saved, self.baseline = None, blank
+        self.status.set("已新建空白地图。可画墙或移动出生点；尚未保存，也未启动试玩。")
+        self._draw()
 
     def open_board(self):
         source = filedialog.askopenfilename(parent=self, title="打开纯文本地图", filetypes=[("文本地图", "*.txt")])
         if not source:
             return
         try:
-            incoming = read_board(Path(source))
+            incoming = self._read_board(Path(source))
         except (OSError, ValueError) as error:
             self.status.set(f"地图未打开：{error}")
             return
         if self.field.bytes() != self.baseline and not messagebox.askokcancel(
                 "丢弃草稿？", "打开此地图会替换未保存的草稿。", parent=self, default=messagebox.CANCEL):
             return
+        self._forget_strokes()
         self.field = FieldGrid(incoming)
         self.saved, self.baseline = Path(source), incoming
         self.status.set("地图已打开。原文件不会被覆盖。")
@@ -210,7 +314,7 @@ class FieldEditor(ttk.Frame):
             self.player_status.set(f"试玩未能正常结束（退出码 {result}）。请确认本机 Godot 4 能单独运行，"
                                    "再点击试玩重新选择。地图未改动。")
 
-    def _verified_play_args(self):
+    def _verified_play_data(self):
         if self.saved is None or self.field.bytes() != self.baseline:
             return None
         routes, fog = self.routes.get(), self.fog.get()
@@ -218,12 +322,19 @@ class FieldEditor(ttk.Frame):
             self.player_status.set("请选择编辑器内置的寻路和迷雾选项。")
             return None
         try:
-            saved_bytes = read_board(self.saved)
+            saved_bytes = self._read_board(self.saved)
         except (OSError, ValueError):
             saved_bytes = None
         if saved_bytes != self.baseline:
             self.player_status.set("无法读取同一份已保存地图。请重新打开地图，或另存后再试玩。")
             return None
+        return saved_bytes, routes, fog
+
+    def _verified_play_args(self):
+        verified = self._verified_play_data()
+        if verified is None:
+            return None
+        saved_bytes, routes, fog = verified
         return ["--expect-sha256", sha256(saved_bytes).hexdigest(), "--routes", routes, "--fog", fog]
 
     def copy_play_args(self):
@@ -259,6 +370,17 @@ class FieldEditor(ttk.Frame):
             return
         if self.player is not None and self.player.poll() is None:
             self.player_status.set("上一次试玩进程仍在运行。若试玩窗口已打开，请先关闭它。")
+            return
+        if self.play_verified_board is not None:
+            verified = self._verified_play_data()
+            if verified is None:
+                return
+            try:
+                self.play_verified_board(*verified)
+            except (OSError, ValueError, RuntimeError):
+                self.player_status.set("未能启动配套试玩。地图未改动。")
+            else:
+                self.player_status.set("已请求配套试玩；地图未改动。")
             return
         executable = filedialog.askopenfilename(parent=self, title="选择可信的本地 Godot 4 可执行文件",
                                                 filetypes=[("Godot 可执行文件", "*.exe"), ("所有文件", "*")])
