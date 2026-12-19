@@ -1,0 +1,244 @@
+"""Run once against an existing installed Windows Creator edition; never build/install it.
+
+Usage: python packaging/windows/creator_field_chain_smoke.py INSTALL_DIR NEW_WORK_DIR
+Requires a visible Windows desktop, repo checkout for coordinate calibration, and
+the caller's exact already-installed Creator/Player. Evidence comes from the binaries.
+"""
+from contextlib import contextmanager
+import ctypes
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from ctypes import wintypes as W
+
+from creator_visible_smoke import (button_offset, click, commit_no_fog, fill_save_dialog, foreground,
+                                   key, keypress, process_path, rendered_board, user, wait_for, window)
+
+CREATOR = "MIRA · 组装实验"
+EDITOR = "Assembly · 自制地图"
+PLAYER = "MIRA Assembly Field"
+OPEN = "打开地图或场地作品"
+NEW = "保存新场地作品"
+DERIVE = "另存派生场地作品"
+
+
+def owned(title, exe):
+    handle = wait_for(lambda: window(title), title)
+    if process_path(handle) != exe:
+        raise RuntimeError("Unexpected installed window owner: " + title)
+    return handle
+
+
+def close(handle, title):
+    if not user.PostMessageW(handle, 0x0010, 0, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    wait_for(lambda: not window(title), title + " closed")
+
+
+def choose(creator, editor, offset, title, path, *, save_phase=None):
+    click(editor, offset, title)
+    fill_save_dialog(owned(title, creator), path)
+    if save_phase is None:
+        wait_for(lambda: not window(title), title + " closed")
+        return
+
+    def finished():
+        return not window(title) and path.is_file() and path.stat().st_size > 0
+
+    try:
+        wait_for(finished, save_phase + " exact nonempty fixture file", timeout=12)
+    except RuntimeError:
+        siblings = tuple(path.parent.iterdir())
+        print(f"MIRA_FIELD_CHAIN stage={save_phase} dialog_open={int(bool(window(title)))} "
+              f"exact_is_file={int(path.is_file())} directories={sum(x.is_dir() for x in siblings)} "
+              f"files={sum(x.is_file() for x in siblings)} "
+              f"matching_prefix={sum(x.is_file() and x.name.startswith(path.name) for x in siblings)}",
+              flush=True)
+        raise
+
+
+def point(handle, x, y):
+    user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+    rect = W.RECT()
+    if not user.GetClientRect(handle, ctypes.byref(rect)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    scale = min(rect.right / 960, rect.bottom / 660)
+    return W.POINT(round((rect.right - 960 * scale) / 2 + x * scale),
+                   round((rect.bottom - 660 * scale) / 2 + y * scale))
+
+
+def pointer(handle, x, y):
+    pos = point(handle, x, y)
+    if not user.ClientToScreen(handle, ctypes.byref(pos)) or not user.SetCursorPos(pos.x, pos.y):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def move_both(handle):
+    foreground(handle, "received B Player")
+    # Box from above-left of both starts to below-right (scene plane).
+    pointer(handle, 24 + 3 * 24, 64 + 3 * 24)
+    user.mouse_event(0x0002, 0, 0, 0, 0)
+    try:
+        pointer(handle, 24 + 26 * 24, 64 + 6 * 24)
+        time.sleep(0.12)
+    finally:
+        user.mouse_event(0x0004, 0, 0, 0, 0)
+    time.sleep(0.12)
+    pointer(handle, 24 + 12 * 24 + 12, 64 + 10 * 24 + 12)
+    user.mouse_event(0x0008, 0, 0, 0, 0)
+    user.mouse_event(0x0010, 0, 0, 0, 0)
+
+
+def calibrate(creator):
+    import tkinter as tk
+    from tkinter import ttk
+    from composer_ui import Composer
+    from hosted_field_editor import open_hosted_field_editor
+    from edit_authored_field import CELL
+
+    root = tk.Tk()
+    try:
+        layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True,
+                          field_editor_factory=open_hosted_field_editor)
+        edit = button_offset(root, layout.edit_map_button)
+        layout._open_field_editor()
+        tool = layout._field_editor
+        child = tool.winfo_toplevel()
+        values = {name: button_offset(child, getattr(tool, widget)) for name, widget in (
+            ("blank", "new_blank_button"), ("open", "open_button"), ("save", "save_work_button"),
+            ("play", "play_work_button"))}
+        for name in ("routes", "fog"):
+            var = getattr(tool, name)
+            widget = next(w for w in tool.copy_play_button.master.winfo_children()
+                          if isinstance(w, ttk.Combobox) and str(w["textvariable"]) == str(var))
+            x, y = button_offset(child, widget)
+            values[name] = (x + widget.winfo_width() // 2 - 8, y)
+        cx = tool.canvas.winfo_rootx() - child.winfo_rootx()
+        cy = tool.canvas.winfo_rooty() - child.winfo_rooty()
+        values.update(edit=edit, wall_a=(cx + 5 * CELL + CELL // 2, cy + 5 * CELL + CELL // 2),
+                      wall_c=(cx + 6 * CELL + CELL // 2, cy + 5 * CELL + CELL // 2))
+        return values
+    finally:
+        root.destroy()
+
+
+@contextmanager
+def open_editor(creator, work, offsets):
+    work.mkdir()
+    profile, temporary = work / "profile", work / "temp"
+    profile.mkdir()
+    temporary.mkdir()
+    env = {**os.environ, "APPDATA": str(profile), "LOCALAPPDATA": str(profile),
+           "TEMP": str(temporary), "TMP": str(temporary)}
+    if any(window(title) for title in (CREATOR, EDITOR, PLAYER)):
+        raise RuntimeError("Close previous Creator/Player before a fresh profile")
+    process = subprocess.Popen([str(creator)], cwd=creator.parent, env=env)
+    try:
+        host = owned(CREATOR, creator)
+        click(host, offsets["edit"], "installed Edit Map")
+        editor = owned(EDITOR, creator)
+        yield editor, profile, temporary
+        close(host, CREATOR)
+        process.wait(timeout=10)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+
+
+def no_slots(profile):
+    if tuple(profile.rglob("selection-v1-*.json")):
+        raise RuntimeError("Work preview wrote a save slot")
+
+
+def main():
+    repo = Path(__file__).resolve().parents[2]
+    sys.path[:0] = [str(repo / "experiments/assembly/tools"), str(repo / "examples/assembly-authored-field")]
+    from compose_demo import _local_manifest
+    from field_work_data import FieldWorkIO, SUFFIX
+
+    install, work = (Path(arg).resolve() for arg in sys.argv[1:3])
+    work.mkdir()
+    creator = (install / "_internal/creator/MIRA-Composer.exe").resolve(strict=True)
+    player = (creator.parent / "_internal/assembly-player/MIRA-Assembly.exe").resolve(strict=True)
+    data = FieldWorkIO(_local_manifest)
+    at = calibrate(creator)
+
+    a, b = (work / (name + SUFFIX) for name in ("A", "B"))
+    with open_editor(creator, work / "author", at) as (editor, profile, temporary):
+        click(editor, at["blank"], "create a blank map in installed Creator")
+        click(editor, at["wall_a"], "paint one wall")
+        click(editor, at["routes"], "choose external route implementation")
+        commit_no_fog(editor)  # Select the last item of the open combobox; here it is external.
+        click(editor, at["fog"], "choose no fog")
+        commit_no_fog(editor)
+        choose(creator, editor, at["save"], NEW, a, save_phase="save-A")
+        aw = data.read_work(a)
+        scene = [list("." * 32) for _ in range(24)]
+        scene[4][4], scene[4][24], scene[5][5] = "A", "B", "#"
+        geometry = ("\n".join("".join(row) for row in scene) + "\n").encode("ascii")
+        if (aw.board, aw.routes, aw.fog, aw.direct_parent_sha256) != (geometry, "external", "none", None):
+            raise RuntimeError("A did not originate as the intended blank-map edit")
+        click(editor, at["routes"], "choose the other bundled route implementation")
+        time.sleep(0.15)
+        key(0x11)
+        try:
+            keypress(0x24)  # Ctrl+Home selects the first option, grid_astar.
+        finally:
+            key(0x11, True)
+        keypress(0x0D)
+        foreground(editor, "route choice applied to A draft")
+        choose(creator, editor, at["save"], DERIVE, b, save_phase="save-B")
+        bw = data.read_work(b)
+        if a.read_bytes() != aw.payload() or (bw.board, bw.routes, bw.fog, bw.direct_parent_sha256) != (
+                aw.board, "grid_astar", aw.fog, aw.fingerprint):
+            raise RuntimeError("B did not preserve map and fog while replacing only A's route provider")
+        no_slots(profile)
+        print("MIRA_FIELD_CHAIN authored=blank A=external B=grid_astar board=unchanged", flush=True)
+
+    inbox = work / "recipient-inbox"
+    inbox.mkdir()
+    received, c = (inbox / (name + SUFFIX) for name in ("B", "C"))
+    received.write_bytes(bw.payload())
+    with open_editor(creator, work / "recipient", at) as (editor, profile, temporary):
+        if tuple(inbox.iterdir()) != (received,):
+            raise RuntimeError("Cold recipient inbox must contain only B")
+        choose(creator, editor, at["open"], OPEN, received)
+        if window(PLAYER):
+            raise RuntimeError("Opening B implicitly started the Player")
+        click(editor, at["play"], "explicit paired play of received B")
+        handle = owned(PLAYER, player)
+        recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
+                          "live received-work recipe")
+        value = json.loads(recipe.read_bytes())
+        if value["routes"] != "grid_astar" or value["fog"] is not None:
+            raise RuntimeError("Cold recipient did not preserve B's exact route/fog")
+        foreground(handle, "received B renderer")
+        walls, empty = ((5, 5),), (7, 5)
+        wait_for(rendered_board(handle, walls, empty, (4, 4), (24, 4)), "B displays starts")
+        move_both(handle)
+        wait_for(rendered_board(handle, walls, empty, (12, 10), (12, 11)),
+                 "box-selected scouts both moved to the right-click destination", timeout=18)
+        close(handle, PLAYER)
+        wait_for(lambda: not recipe.parent.parent.exists(), "temporary play cleans up")
+        no_slots(profile)
+        click(editor, at["wall_c"], "recipient paints a second wall in B")
+        choose(creator, editor, at["save"], DERIVE, c, save_phase="save-C")
+        cw = data.read_work(c)
+        scene[5][6] = "#"
+        expected_c = ("\n".join("".join(row) for row in scene) + "\n").encode("ascii")
+        if (cw.board, cw.routes, cw.fog, cw.direct_parent_sha256) != (
+                expected_c, bw.routes, bw.fog, bw.fingerprint):
+            raise RuntimeError("C was not the exact intended derivative of the received B")
+        if any(path.read_bytes() != payload for path, payload in (
+                (a, aw.payload()), (b, bw.payload()), (received, bw.payload()))):
+            raise RuntimeError("Workflow modified an existing work")
+        print("MIRA_FIELD_CHAIN cold_inbox=B-only paired_player=exact RTS_moved=2 C=derived originals=unchanged",
+              flush=True)
+
+
+if __name__ == "__main__":
+    main()
