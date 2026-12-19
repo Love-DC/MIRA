@@ -377,9 +377,9 @@ def show_library(root, parent):
         messagebox.showinfo("已另存 MOD 清单", f"{path.name}\n{path.parent}\n\n"
                             "请按目标游戏的说明手动交接。未安装或启用任何 MOD。", parent=window)
 
-    manifest_button = ttk.Button(body, text="另存所选 MOD 清单…", name="stage_manifest",
+    manifest_button = ttk.Button(body, text="另存 MOD 清单…", name="stage_manifest",
                                  command=stage_selected_manifest, state="disabled")
-    manifest_button.grid(row=11, columnspan=2, sticky="w", pady=(6, 0))
+    manifest_button.grid(row=11, columnspan=2, sticky="e", pady=(6, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
