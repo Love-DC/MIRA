@@ -1,4 +1,5 @@
 """Optional local desktop operation: import preview data without enabling it."""
+from hashlib import sha256
 import os
 from pathlib import Path
 import stat
@@ -163,7 +164,10 @@ def show_library(root, parent):
                 text=f"已核对 {len(plan['ordered'])} 项的清单与依赖顺序。可以导出预设。"
                      "这不代表游戏一定支持；未保存预设，也未启用任何 MOD。")
 
+    last_exported = None
+
     def write_new_preset(preset):
+        nonlocal last_exported
         selected = filedialog.asksaveasfilename(
             parent=window, title="导出 MOD 预设（不启用）", defaultextension=".json",
             filetypes=[("MOD 预设 JSON", "*.json")], confirmoverwrite=False,
@@ -174,8 +178,11 @@ def show_library(root, parent):
             target = Path(selected)
             if target.suffix.lower() != ".json" or target.parent.resolve().is_relative_to(libdir.resolve()):
                 raise ValueError("expected a JSON file outside the library")
+            data = canonical(preset)
             with target.open("xb") as output:
-                output.write(canonical(preset))
+                output.write(data)
+            last_exported = (target, sha256(data).hexdigest())
+            preview_exported_button.grid()
         except FileExistsError:
             status.configure(text="文件已存在，未覆盖。请另选文件名。")
             return
@@ -276,6 +283,21 @@ def show_library(root, parent):
     reopen_received_button.grid(row=9, columnspan=2, sticky="w", pady=(6, 0))
     reopen_received_button.grid_remove()
 
+    def preview_exported():
+        nonlocal last_exported
+        if last_exported is None:
+            return
+        target, digest = last_exported
+        if show_preset_preview(window, parent, target, expected_digest=digest,
+                               on_import=lambda: refresh_library(keep_selection=True)) is None:
+            last_exported = None
+            preview_exported_button.grid_remove()
+
+    preview_exported_button = ttk.Button(body, text="查看刚导出的预设…", name="preview_exported_preset",
+                                         command=preview_exported)
+    preview_exported_button.grid(row=10, columnspan=2, sticky="w", pady=(6, 0))
+    preview_exported_button.grid_remove()
+
     ttk.Button(body, text="检查收到的交接文件夹…", name="review_handoff",
                command=lambda: choose_received_handoff(
                    window, parent, lambda: refresh_library(keep_selection=True), on_return=return_to_records,
@@ -370,7 +392,7 @@ def show_preset_preview(root, parent, selected, *, on_import=None, expected_dige
         )
         return
     except (OSError, ValueError, RecursionError):
-        detail = ("上次交接的预设或本地记录已变化。请用「打开 MOD 预设」重新核对。"
+        detail = ("上次核对的预设或本地记录已变化。请用「打开 MOD 预设」重新核对。"
                   if expected_digest is not None else "预设或本地记录未通过校验。请核对文件、版本和依赖。")
         messagebox.showerror("无法预览 MOD 预设", detail, parent=root)
         return
