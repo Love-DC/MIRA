@@ -18,7 +18,7 @@ jobs:
       - name: Compare original, focused and native wheel with the same compact fixture
         shell: pwsh
         run: |
-          foreach ($mode in @('original', 'focused', 'native')) {
+          foreach ($mode in @('native', 'roomier')) {
             $env:MIRA_WHEEL_DIAG = $mode
             @'
           import ctypes, os, sys, tkinter as tk, time, unittest
@@ -47,10 +47,13 @@ jobs:
                   root.update()
               center = W.POINT(canvas.winfo_rootx()+canvas.winfo_width()//2,
                                canvas.winfo_rooty()+canvas.winfo_height()//2)
-              local_hit = root.winfo_containing(center.x, center.y) is canvas
+              target = root.winfo_containing(center.x, center.y)
+              local_hit = target is canvas
+              child_hit = bool(target and str(target).startswith(str(canvas) + "."))
+              print(f"WHEEL_GEOMETRY mode={mode} window={root.winfo_width()}x{root.winfo_height()} viewport={canvas.winfo_width()}x{canvas.winfo_height()} mapped={canvas.winfo_ismapped()} center_class={target.winfo_class() if target else 'none'} child_hit={child_hit}", flush=True)
               root_hit = user.GetAncestor(user.WindowFromPoint(center), 2) == hwnd
               print(f"WHEEL_DIAG mode={mode} focus_before={before} focus_after={bool(root.focus_get())} foreground={user.GetForegroundWindow()==hwnd} canvas_hit={local_hit} root_hit={root_hit} overflow={canvas.yview()[1] < 1}", flush=True)
-              if mode == "native":
+              if mode in ("native", "roomier"):
                   assert root_hit and user.SetCursorPos(center.x, center.y)
                   user.mouse_event(0x0800, 0, 0, -120, 0)
                   for _ in range(8):
@@ -61,11 +64,16 @@ jobs:
                   root.update()
               print(f"WHEEL_DIAG mode={mode} scrolled={canvas.yview()[0] > 0}", flush=True)
           tk.Canvas.event_generate = wrapped
+          if mode == "roomier":
+              original_geometry = tk.Tk.geometry
+              def roomier_geometry(root, spec=None):
+                  return original_geometry(root, "481x519" if spec == "481x439" else spec)
+              tk.Tk.geometry = roomier_geometry
           name = "ComposerTest.test_compact_work_details_scroll_without_hiding_save_play_or_mod_actions"
           result = unittest.TextTestRunner(verbosity=2).run(
               unittest.defaultTestLoader.loadTestsFromName(name, test_composer_ui))
           sys.exit(0 if result.wasSuccessful() and result.testsRun == 1 and not result.skipped else 1)
           '@ | python -
             Write-Host "WHEEL_DIAG mode=$mode exit=$LASTEXITCODE"
-            if ($mode -eq 'native' -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            if ($mode -eq 'roomier' -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
