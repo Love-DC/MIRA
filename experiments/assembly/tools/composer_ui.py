@@ -697,10 +697,12 @@ class Composer(ttk.Frame):
             child.lift()
             child.focus_set()
             return
+        routes, fog = self.routes.get(), self.fog.get()
         try:
             self._field_editor = self._field_editor_factory(
                 self.winfo_toplevel(), admit_local_path=compose._local_manifest,
                 play_verified_board=self._play_editor_board,
+                initial_options=(routes, "none" if fog == NO_FOG else fog),
             )
         except (OSError, ValueError, RuntimeError, tk.TclError):
             self.status.set("未能打开配套地图编辑器。请检查安装，当前组合没有改动。")
