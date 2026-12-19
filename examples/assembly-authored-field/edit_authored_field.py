@@ -112,6 +112,10 @@ class FieldEditor(ttk.Frame):
         self.canvas.bind("<B1-Motion>", self._drag)
         self.canvas.bind("<ButtonRelease-1>", self._end_stroke)
         self.canvas.bind("<Leave>", self._end_stroke)
+        root.bind("<Control-KeyPress-z>", self._undo_key, add="+")
+        root.bind("<Control-KeyPress-y>", self._redo_key, add="+")
+        root.bind("<Control-Shift-KeyPress-Z>", self._redo_key, add="+")
+        root.bind("<Control-Shift-KeyPress-z>", self._redo_key, add="+")
         options = ttk.Frame(self)
         options.pack(fill="x")
         self.routes = tk.StringVar(master=root, value="grid_astar")
@@ -261,6 +265,7 @@ class FieldEditor(ttk.Frame):
         cell, mark = self._cell(event), self.tool.get()
         self._stroke = (cell, mark) if cell is not None and mark in ("#", ".") else None
         if cell is not None:
+            self.canvas.focus_set()
             self._paint_cells((cell,), mark)
 
     def _drag(self, event):
@@ -276,6 +281,20 @@ class FieldEditor(ttk.Frame):
         self._redo.clear()
         self._stroke = None
         self._stroke_recorded = False
+
+    def _history_key(self, event, action):
+        # The editor's Toplevel owns this binding, never the Composer window.
+        if (event.widget.winfo_toplevel() is not self.winfo_toplevel()
+                or event.widget.winfo_class() in {"Entry", "TEntry", "Text", "Spinbox", "TSpinbox", "TCombobox"}):
+            return None
+        action()
+        return "break"
+
+    def _undo_key(self, event):
+        return self._history_key(event, self.undo_stroke)
+
+    def _redo_key(self, event):
+        return self._history_key(event, self.redo_stroke)
 
     def undo_stroke(self):
         self._restore_stroke(self._undo, self._redo, "已撤销上一笔")

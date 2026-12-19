@@ -71,6 +71,10 @@ bytes: it is identical for the same ASCII board with different routing or
 fog. No component choices are written into the map or checkpoint.
 
 
+Map editor keyboard shortcuts: **Ctrl+Z** undoes a stroke; **Ctrl+Y** or
+**Ctrl+Shift+Z** redoes it. These apply only in the map editor, not to text
+fields or the main Creator window. Neither action edits a saved file.
+
 ## Experimental A → B → C: a single editable map work
 
 In the source editor started by `edit_authored_field.py`, **打开地图或场地作品…**
