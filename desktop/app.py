@@ -288,6 +288,14 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
     uninstall_shown = None
     pending_operation = None
     operation_notices = {}
+    operation_update_results = {}
+    # Support copies only these result codes; display notices and exceptions
+    # never flow into the clipboard.
+    update_support_lines = {
+        "updated": "本次更新：已切换到获批版本，未启动。",
+        "previous_verified": "本次更新：未确认完成；原版本已重新通过校验。",
+        "previous_unconfirmed": "本次更新：未确认完成；未确认原版本仍可用。",
+    }
     operation_responses = SimpleQueue() if local_windows_test_launch is not None else None
     if local_windows_test_launch is not None:
         storage_button = ttk.Button(detail, text="查看安装盘空间", state="disabled", name="approved_install_space")
@@ -401,7 +409,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         progress_changed = False
         while True:
             try:
-                target, updated, notice, complete = operation_responses.get_nowait()
+                target, updated, notice, complete, update_result = operation_responses.get_nowait()
             except Empty:
                 if progress_changed:
                     refresh(preserve_help=True)
@@ -415,6 +423,8 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 continue
             pending_operation = None
             operation_notices[target] = notice
+            if update_result in update_support_lines:
+                operation_update_results[target] = update_result
             if updated is not None:
                 local_windows_test_launch = updated
             refresh(preserve_help=True)
@@ -432,6 +442,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         target = row["app_id"], row["channel"]
         pending_operation = (target, progress)
         operation_notices.pop(target, None)
+        operation_update_results.pop(target, None)
 
         def worker():
             try:
@@ -439,16 +450,20 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             except failures as error:
                 notice = (failed_source_unavailable if failed_source_unavailable is not None
                           and isinstance(error, ReleaseSourceUnavailable) else failed)
+                update_result = None
                 if failed_update_check is not None:
                     try:
                         confirmed = failed_update_check()
                     except failures:
+                        update_result = "previous_unconfirmed"
                         notice += "\n未确认原版本仍可用；请先校验已安装文件。"
                     else:
+                        update_result = "previous_verified"
                         notice += f"\n原版本 {confirmed} 已重新通过校验，可继续手动启动。"
-                operation_responses.put((target, None, notice, True))
+                operation_responses.put((target, None, notice, True, update_result))
             else:
-                operation_responses.put((target, updated, result, True))
+                update_result = "updated" if failed_update_check is not None else None
+                operation_responses.put((target, updated, result, True, update_result))
 
         refresh()
         try:
@@ -483,7 +498,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
         def report_local_verification():
             target = row["app_id"], row["channel"]
             operation_responses.put((
-                target, None, "制品已下载。正在核验安装文件和发布者，尚未完成安装。", False,
+                target, None, "制品已下载。正在核验安装文件和发布者，尚未完成安装。", False, None,
             ))
 
         def install():
@@ -736,7 +751,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
                 if current is not None:
                     summary.append(f"当前版本：{current.version}（发行序号 {current.sequence}）")
                 summary.append(f"状态：{status}")
-                support_snapshot = ((row["app_id"], row["channel"]), "\n".join(summary))
+                key = (row["app_id"], row["channel"])
+                update_result = operation_update_results.get(key)
+                if update_result is not None:
+                    summary.append(update_support_lines[update_result])
+                support_snapshot = (key, "\n".join(summary))
             show_detail(f"ID：{row['app_id']}\n渠道：{channel}\n\n{info}\n\n{hint}")
         else:
             title.set("空应用库")

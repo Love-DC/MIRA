@@ -476,16 +476,20 @@ def check_lane(lane):
               f"{control.winfo_rooty() - root.winfo_rooty()}", flush=True)
     root.destroy()
 
-    editor_factory = None
-    if lane == "hosted":
-        sys.path.insert(0, str(repo / "examples/assembly-authored-field"))
-        from hosted_field_editor import open_hosted_field_editor
-        from edit_authored_field import CELL
-        editor_factory = open_hosted_field_editor
+    # The installed entry supplies the editor factory on every lane. Rehearse
+    # the same controls, even if this lane never opens the map editor.
+    sys.path.insert(0, str(repo / "examples/assembly-authored-field"))
+    from hosted_field_editor import open_hosted_field_editor
+    from edit_authored_field import CELL
     root = tk.Tk()
     layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True,
-                      field_editor_factory=editor_factory)
+                      field_editor_factory=open_hosted_field_editor)
     sample_offset = button_offset(root, layout.sample_button)
+    sample_bounds = root.winfo_width(), root.winfo_height()
+    source_pointer = root.winfo_containing(root.winfo_rootx() + sample_offset[0],
+                                          root.winfo_rooty() + sample_offset[1])
+    if lane == "sample" and source_pointer is not layout.sample_button:
+        raise RuntimeError("The calibrated pointer does not hit the sample button in the equivalent source layout")
     open_package_offset = button_offset(root, layout.open_button)
     new_offset = button_offset(root, layout.new_button)
     fog_x, fog_y = button_offset(root, layout.fog)
@@ -573,10 +577,29 @@ def check_lane(lane):
                 return window(player_title)
 
             sample_start_files = set(profile.rglob("*.json"))
-            click(composer_window, sample_offset, "Composer try-sample button")
+            stage = "installed Creator sample button"
+            foreground(composer_window, stage)
+            user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+            user.WindowFromPoint.argtypes = (W.POINT,)
+            user.WindowFromPoint.restype = W.HWND
+            user.GetAncestor.argtypes = (W.HWND, W.UINT)
+            user.GetAncestor.restype = W.HWND
+            area, pointer = W.RECT(), W.POINT(*sample_offset)
+            in_client = (user.GetClientRect(composer_window, ctypes.byref(area))
+                         and 0 <= pointer.x < area.right and 0 <= pointer.y < area.bottom)
+            hit = (in_client and user.ClientToScreen(composer_window, ctypes.byref(pointer))
+                   and user.GetAncestor(user.WindowFromPoint(pointer), 2) == composer_window)
+            print(f"MIRA_GUI sample_click source_client={sample_bounds[0]}x{sample_bounds[1]} "
+                  f"installed_client={area.right}x{area.bottom} "
+                  f"source_button_hit={int(source_pointer is layout.sample_button)} client_hit={int(bool(hit))}",
+                  flush=True)
+            if not hit:
+                raise RuntimeError("The calibrated sample pointer missed the installed Creator client")
+            click(composer_window, sample_offset, stage)
             sample = wait_for(sample_window, "installed sample window without a save dialog")
             if process_path(sample) != player or destination.exists():
                 raise RuntimeError("Unexpected sample identity or composition save")
+            print("MIRA_GUI sample_child=verified_installed_player", flush=True)
             if not user.PostMessageW(sample, 0x0010, 0, 0):  # WM_CLOSE
                 raise ctypes.WinError(ctypes.get_last_error())
             wait_for(lambda: not sample_window(), "sample window closes", timeout=8)

@@ -1,4 +1,5 @@
 """Optional local desktop operation: import preview data without enabling it."""
+from contextlib import nullcontext
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -9,7 +10,7 @@ from mods import profile
 from mods.import_package import import_package
 from mods.library_profiles import plan_library_selection, review_library_preset
 from mods.preset_handoff import (export_original_archive, export_original_packages,
-                                 import_received_handoff, inspect_received_handoff_snapshot)
+                                 import_received_handoff, inspect_received_handoff_snapshot, staged_received_archive)
 from tools.mod_creator import canonical, validate
 
 LIBRARY_NAME = "frontier-hub-mod-preview"
@@ -109,6 +110,7 @@ def show_library(root, parent):
         digest = selected_digest()
         digest_detail.configure(text=f"清单 SHA-256：{digest}" if digest else "")
         copy_button.configure(state="normal" if digest else "disabled")
+        manifest_button.configure(state="normal" if digest else "disabled")
         if remove_button is not None:
             remove_button.configure(state="normal" if digest else "disabled")
         chosen_state = "normal" if listing.curselection() else "disabled"
@@ -307,6 +309,12 @@ def show_library(root, parent):
     ttk.Button(body, text="导入单个 MOD ZIP…", name="import_single_zip",
                command=import_one_zip).grid(row=6, columnspan=2, sticky="e", pady=(8, 0))
 
+    ttk.Button(body, text="检查收到的交接 ZIP…", name="review_handoff_zip",
+               command=lambda: choose_received_handoff(
+                   window, parent, lambda: refresh_library(keep_selection=True), on_return=return_to_records,
+                   on_received_preset=remember_received, single_file=True,
+               )).grid(row=11, columnspan=2, sticky="w", pady=(6, 0))
+
     def inspect_one_zip():
         from desktop.mod_zip_inspect_ui import choose_local_mod_zip_preview
 
@@ -353,6 +361,61 @@ def show_library(root, parent):
 
     ttk.Button(body, text="按版本标识定位…", name="locate_exact_record",
                command=locate_exact_record).grid(row=7, columnspan=2, sticky="e", pady=(6, 0))
+    last_staged = None
+
+    def stage_selected_manifest():
+        from mods.manifest_handoff import stage_local_manifest
+
+        nonlocal last_staged
+        last_staged = None
+        if open_manifest_folder is not None:
+            open_manifest_folder.grid_remove()
+        selected = listing.curselection()
+        if len(selected) != 1:
+            return
+        record = records[selected[0]]
+        try:
+            path = stage_local_manifest(libdir, record)
+        except (OSError, ValueError, RecursionError):
+            messagebox.showerror("无法另存 MOD 清单", "所选本地版本已变化，或无法创建交接文件。没有改动游戏。",
+                                 parent=window)
+            return
+        last_staged = (path, record)
+        if open_manifest_folder is not None:
+            open_manifest_folder.grid()
+        status.configure(text="已另存原始清单。未启用 MOD，也未修改游戏。")
+        messagebox.showinfo("已另存 MOD 清单", f"{path.name}\n{path.parent}\n\n"
+                            "请按目标游戏的说明手动交接。未安装或启用任何 MOD。", parent=window)
+
+    def reveal_staged_manifest():
+        from mods.manifest_handoff import checked_staged_manifest_folder
+
+        nonlocal last_staged
+        if last_staged is None:
+            return
+        path, record = last_staged
+        try:
+            folder = checked_staged_manifest_folder(libdir, path, record)
+        except (OSError, ValueError, RecursionError):
+            last_staged = None
+            open_manifest_folder.grid_remove()
+            messagebox.showerror("无法打开清单文件夹", "刚另存的文件或源记录已变化。请重新另存。", parent=window)
+            return
+        try:
+            os.startfile(str(folder), "open")
+        except OSError:
+            messagebox.showerror("无法打开清单文件夹", "Windows 未能打开文件夹；清单仍在原处。", parent=window)
+
+    open_manifest_folder = None
+    if os.name == "nt":
+        open_manifest_folder = ttk.Button(body, text="打开刚另存的清单文件夹", name="open_staged_manifest_folder",
+                                          command=reveal_staged_manifest)
+        open_manifest_folder.grid(row=8, columnspan=2, sticky="w", pady=(6, 0))
+        open_manifest_folder.grid_remove()
+
+    manifest_button = ttk.Button(body, text="另存 MOD 清单…", name="stage_manifest",
+                                 command=stage_selected_manifest, state="disabled")
+    manifest_button.grid(row=11, columnspan=2, sticky="e", pady=(6, 0))
     listing.bind("<<ListboxSelect>>", refresh_selection)
 
 
@@ -536,31 +599,55 @@ def _read_only_preview(root, title, panel_name, heading, rows):
     return window, panel
 
 
-def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_received_preset=None):
+def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_received_preset=None,
+                            single_file=False):
     from tkinter import filedialog, messagebox, ttk
 
-    folder = filedialog.askdirectory(parent=root, title="选择收到的 MOD 交接文件夹", mustexist=True)
-    if not folder:
+    if single_file:
+        selected = filedialog.askopenfilename(parent=root, title="选择收到的 MOD 交接 ZIP",
+                                              filetypes=[("MIRA MOD 交接 ZIP", "*.mira-mod-handoff.zip")])
+    else:
+        selected = filedialog.askdirectory(parent=root, title="选择收到的 MOD 交接文件夹", mustexist=True)
+    if not selected:
         return
-    if on_received_preset is not None:
+
+    def open_source(expected_digest=None):
+        if not single_file:
+            return nullcontext((Path(selected), None))
+        from desktop.mod_preset_local_variant_ui import checked_local_file
+
+        source = checked_local_file(selected, existing=True, suffix=".mira-mod-handoff.zip")
+        return staged_received_archive(source, expected_digest=expected_digest)
+    # A single attachment is only a candidate until the receiver saves its preset.
+    if not single_file and on_received_preset is not None:
         on_received_preset(None, None)
     try:
         library = _private_parent(parent) / LIBRARY_NAME
-        report, reviewed_preset_digest = inspect_received_handoff_snapshot(folder, library)
+        with open_source() as (folder, archive_digest):
+            report, reviewed_preset_digest = inspect_received_handoff_snapshot(folder, library)
         try:
             library.lstat()
         except FileNotFoundError:
             new_library = True
         else:
             new_library = False
-    except (OSError, ValueError, RecursionError):
-        messagebox.showerror("无法检查交接文件夹",
-                             "请选择带有有效 preset.json 的交接文件夹；没有导入任何文件。", parent=root)
+    except (BadZipFile, OSError, ValueError, RuntimeError, RecursionError, NotImplementedError):
+        if single_file:
+            messagebox.showerror("无法检查交接 ZIP", "请选择 MIRA 导出的完整交接 ZIP；没有导入任何文件。", parent=root)
+        else:
+            messagebox.showerror("无法检查交接文件夹",
+                                 "请选择带有有效 preset.json 的交接文件夹；没有导入任何文件。", parent=root)
         return
     valid = not report["issues"] and all(len(items) == 1 for items in report["matches"].values())
     heading = "交接 ZIP 齐全。" if valid else "有交接文件需要核对。"
     local = report["local"]
-    if local is None:
+    local_complete = bool(local and not local["missing"] and local["plan"] is not None)
+    partial_local = (not valid and local_complete and not report["issues"]
+                     and any(report["matches"].values())
+                     and all(len(items) <= 1 for items in report["matches"].values()))
+    if partial_local:
+        heading = "部分原始 ZIP 未附，但本地库已有本预设要求的全部精确条目。可只另存预设。"
+    elif local is None:
         heading += "本地库或预设依赖未通过校验。"
     elif local["missing"]:
         heading += f"本地库仍缺 {len(local['missing'])} 个精确条目。"
@@ -577,16 +664,29 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
             result = "重复的精确 ZIP（请只保留一份）：" + "、".join(packages)
         rows.append(f"{name} · 版本 {pin['version']} · {result}\n清单 SHA-256：{pin['sha256']}")
     rows.extend(f"{kind}：{filename}" for kind, filename in report["issues"])
-    window, panel = _read_only_preview(root, "MOD 交接文件夹", "handoff_preview",
+    window, panel = _read_only_preview(root, "MOD 交接 ZIP" if single_file else "MOD 交接文件夹", "handoff_preview",
                                        heading + " 未导入、未启用。", rows)
     close = ttk.Button(panel, text="关闭", name="close_handoff", command=window.destroy)
     close.grid(row=2, columnspan=2, sticky="e")
+
+    def verify_partial_receipt():
+        with open_source(archive_digest) as (source_folder, _):
+            current, digest = inspect_received_handoff_snapshot(source_folder, library)
+        profile.need(current == report and digest == reviewed_preset_digest,
+                     "交接内容已变化，请重新核对")
 
     def offer_reviewed_preset():
         def save():
             from desktop.mod_handoff_preset_ui import save_received_preset
 
-            destination = save_received_preset(window, folder, library, report["pins"], reviewed_preset_digest)
+            try:
+                with open_source(archive_digest) as (source_folder, _):
+                    destination = save_received_preset(
+                        window, source_folder, library, report["pins"], reviewed_preset_digest,
+                        verify_source=verify_partial_receipt if partial_local else None)
+            except (BadZipFile, OSError, ValueError, RuntimeError, RecursionError, NotImplementedError):
+                messagebox.showerror("无法另存交接预设", "交接 ZIP 无法再次确认，请重新核对。", parent=window)
+                return
             if destination is not None:
                 if on_received_preset is not None:
                     on_received_preset(destination, reviewed_preset_digest)
@@ -596,7 +696,7 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
         ttk.Button(panel, name="save_received_preset", text="另存交接预设…",
                    command=save).grid(row=3, columnspan=2, sticky="w", pady=(6, 0))
 
-    if valid and local and not local["missing"]:
+    if (valid and local_complete) or partial_local:
         offer_reviewed_preset()
     if valid and local and local["missing"]:
         destination = "新建本地 MOD 库并导入" if new_library else "导入当前本地 MOD 库"
@@ -607,12 +707,13 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
                 return
             created = None
             try:
-                if new_library:
-                    _private_parent(parent)
-                    library.mkdir(mode=0o700)
-                    created = library.lstat()
-                imported = import_received_handoff(folder, library, report, confirmed=True)
-            except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError):
+                with open_source(archive_digest) as (source_folder, _):
+                    if new_library:
+                        _private_parent(parent)
+                        library.mkdir(mode=0o700)
+                        created = library.lstat()
+                    imported = import_received_handoff(source_folder, library, report, confirmed=True)
+            except (BadZipFile, OSError, ValueError, RuntimeError, RecursionError, NotImplementedError):
                 if created is not None:
                     try:
                         # Do not remove a different folder or one that now contains records.
@@ -627,10 +728,11 @@ def choose_received_handoff(root, parent, on_import=None, *, on_return=None, on_
             panel.nametowidget("heading").configure(
                 text=f"已导入 {imported} 项到本地 MOD 库。未启用任何 MOD。\n"
                      f"已验证的记录存放在：{library}\n"
-                     "原 ZIP 仍在交接文件夹。可另存作者的精确版本与启停，无需回库重新选择。")
+                     + ("原交接 ZIP 未修改。" if single_file else "原 ZIP 仍在交接文件夹。")
+                     + "可另存作者的精确版本与启停，无需回库重新选择。")
             offer_reviewed_preset()
-            if on_received_preset is not None:
-                on_received_preset(Path(folder) / "preset.json", reviewed_preset_digest)
+            if not single_file and on_received_preset is not None:
+                on_received_preset(Path(selected) / "preset.json", reviewed_preset_digest)
             if on_import is not None:
                 on_import()
             if on_return is not None:
@@ -680,7 +782,7 @@ def choose_handoff(window, library, preset, *, single_file=False):
         messagebox.showerror("无法导出交接文件", "请检查原 ZIP 和空文件夹；没有覆盖现有文件。", parent=window)
         return
     location = "保存文件" if single_file else "保存目录"
-    receive = "接收者可解压到新文件夹，再用「检查收到的交接文件夹」。\n" if single_file else ""
+    receive = "接收者可直接使用「检查收到的交接 ZIP」，不用解压。\n" if single_file else ""
     messagebox.showinfo("已导出本地交接文件",
                         f"已复制预设和 {count} 个原始 ZIP。\n{location}：{destination}\n{receive}"
                         "未上传、未启用，也未修改游戏。", parent=window)

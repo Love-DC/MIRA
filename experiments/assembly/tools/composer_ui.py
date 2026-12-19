@@ -717,6 +717,10 @@ class Composer(ttk.Frame):
         self.copy_changes_button = ttk.Button(
             body, name="copy_work_changes", text="复制草稿改动摘要", command=self._copy_work_changes,
         )
+        self.reveal_work_output_button = ttk.Button(
+            body, name="reveal_work_output", text="打开作品所在文件夹",
+            command=self._reveal_shared_folder,
+        )
         detail_labels = (self.origin_label, self.status_label, self.preview_label, help_label)
 
         def wrap_text(event):
@@ -747,9 +751,12 @@ class Composer(ttk.Frame):
             label.grid(row=row, column=0, sticky="ew", pady=(0, 3 if row < 3 else 0))
         self.copy_lineage_button.grid(row=3, column=0, sticky="w", pady=(0, 4))
         self.copy_lineage_button.grid_remove()
+        self.reveal_work_output_button.grid(row=3, column=0, sticky="e", pady=(0, 4))
+        self.reveal_work_output_button.grid_remove()
         self.copy_changes_button.grid(row=4, column=0, sticky="w", pady=(0, 4))
         self.copy_changes_button.grid_remove()
-        for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button, *detail_labels):
+        for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button,
+                       self.reveal_work_output_button, *detail_labels):
             widget.bind("<MouseWheel>", wheel)
             widget.bind("<Button-4>", wheel)
             widget.bind("<Button-5>", wheel)
@@ -767,7 +774,7 @@ class Composer(ttk.Frame):
         self._forget_mod_trial()
         self._forget_mod_export()
         self._clear_play_selection()
-        self._shared_result = None
+        self._forget_work_output()
         self._last_saved_recipe = None
         try:
             selection = inspect_selection(compose.new_selection())
@@ -951,7 +958,7 @@ class Composer(ttk.Frame):
 
     def _show_selection(self, selection, path, label, *, names=()):
         # Switch save format only after a new selection has been validated.
-        self._shared_result = None
+        self._forget_work_output()
         self._forget_mod_trial()
         self._forget_mod_export()
         self.active_package = self.import_origin = None
@@ -1396,7 +1403,8 @@ class Composer(ttk.Frame):
             return
         self._forget_mod_trial()
         if self._open_package(destination):
-            self.status.set(f"你的作品包已另存：{destination.name}。未启动试玩。")
+            hint = self._remember_work_output(destination)
+            self.status.set(f"你的作品包已另存：{destination.name}。只需分享这一个文件。{hint}未启动试玩。")
         else:
             self.status.set(f"作品包已另存：{destination.name}。请重新打开它。")
 
@@ -1574,16 +1582,23 @@ class Composer(ttk.Frame):
         except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
             self.status.set(f"未生成作品包：{exc}")
         else:
-            self._shared_result = None
-            hint = ""
-            if os.name == "nt":
-                try:
-                    self._shared_result = (package, package.lstat())
-                except OSError:
-                    pass
-                else:
-                    hint = "按 Ctrl+Shift+E 可打开所在文件夹。"
+            hint = self._remember_work_output(package)
             self.status.set(f"已生成作品包：{package.name}。只需分享这一个文件。{hint}")
+
+    def _forget_work_output(self):
+        self._shared_result = None
+        self.reveal_work_output_button.grid_remove()
+
+    def _remember_work_output(self, package):
+        self._forget_work_output()
+        if os.name != "nt":
+            return ""
+        try:
+            self._shared_result = (package, package.lstat())
+        except OSError:
+            return ""
+        self.reveal_work_output_button.grid()
+        return "点击「打开作品所在文件夹」或按 Ctrl+Shift+E 可找到它。"
 
     def _reveal_shared_folder(self, _event=None):
         if self._shared_result is None:

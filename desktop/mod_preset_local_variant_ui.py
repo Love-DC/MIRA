@@ -19,6 +19,10 @@ def _local_windows_volume(anchor):
 
 
 def checked_local_json(value, *, existing):
+    return checked_local_file(value, existing=existing, suffix=".json")
+
+
+def checked_local_file(value, *, existing, suffix):
     """Reject UNC/device aliases before filesystem I/O, then avoid redirected paths."""
     raw = os.fspath(value)
     windows_path = PureWindowsPath(raw)
@@ -31,8 +35,9 @@ def checked_local_json(value, *, existing):
             profile.need(":" not in part and not PureWindowsPath(part).is_reserved(),
                          "不接受备用数据流或设备名称")
     path = Path(raw)
-    profile.need(path.is_absolute() and path.suffix.lower() == ".json" and ".." not in path.parts,
-                 "需要本机 JSON 文件的完整路径")
+    matches_suffix = path.suffix.lower() == suffix if suffix == ".json" else path.name.lower().endswith(suffix)
+    profile.need(path.is_absolute() and matches_suffix and ".." not in path.parts,
+                 "需要本机 JSON 文件的完整路径" if suffix == ".json" else "需要本机交接 ZIP 的完整路径")
     if os.name == "nt":
         profile.need(_local_windows_volume(path.anchor), "不接受网络或不可用的驱动器")
     for directory in reversed(path.parents):

@@ -195,10 +195,13 @@ func _ready() -> void:
 	if not _checkpoints_disabled():
 		_snapshot_path = SNAPSHOT_NAMESPACE + JSON.stringify(selections).sha256_text().left(32) + ".json"
 	_orders.call("reset", _terrain.get("spawns"))
+	if _sample:
+		# Keep the live queue above the relay task instead of drawing over it.
+		_queue_feedback.position.y = 355
 	_update_queue_feedback()
 	_relay_active = _manifest["terrain"] == "canal_crossings"
 	if _relay_active:
-		_relay_chinese_font = CANAL_RELAY.simplified_chinese_font(TranslationServer.get_locale(), _relay_zones.size() > 1)
+		_relay_chinese_font = CANAL_RELAY.simplified_chinese_font(TranslationServer.get_locale(), _relay_zones.size() > 1, _sample)
 	# Assemble terrain from identified chunks; providers own blocked cells.
 	var bounds: Vector2i = _terrain.get("bounds")
 	var last_chunk: Vector2i = _terrain.call("chunk_of", bounds - Vector2i.ONE)
@@ -641,7 +644,7 @@ func _draw_relay(font: Font, cells: Array[Vector2i]) -> void:
 		draw_rect(outline, marker_color, false, 2.0)
 		draw_arc(tile_center(zone.get_center()), 10.0, 0.0, TAU, 24, marker_color, 2.0, true)
 	var panel_font := _relay_chinese_font if _relay_chinese_font != null else font
-	for line in CANAL_RELAY.panel_lines(count, _relay_chinese_font != null, split):
+	for line in CANAL_RELAY.panel_lines(count, _relay_chinese_font != null, split, _sample):
 		draw_string(panel_font, Vector2(CANAL_RELAY.PANEL.position.x, float(line["y"])),
 			str(line["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, int(line["size"]),
 			color if line["accent"] else Color.WHITE)
@@ -694,11 +697,19 @@ func _draw() -> void:
 		draw_rect(drag, Color(0.6, 0.95, 1.0, 0.14))
 		draw_rect(drag, Color("#b1eff4"), false, 1.3)
 	var x := 810.0
-	draw_string(font, Vector2(x, 96), "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
-	var rows := ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
-		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "Tab: cycle scouts",
-		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "S: stop selected", "F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else ("Sample: no saves" if _sample else "F5: save / F9: load")),
-		"Shift: edit selection", "Selected: %d" % selected_count()]
+	draw_string(font, Vector2(x, 96), "FIRST TRY" if _sample else "COMPONENTS", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#aed8de"))
+	var rows := _sidebar_rows()
+	var step := 20 if _sample else 24
 	for i in range(rows.size()):
-		draw_string(font, Vector2(x, 125 + 24 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))
+		draw_string(font, Vector2(x, 125 + step * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color("#d3e7eb"))
 	draw_string(font, Vector2(24, 650), _status, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color("#fbd5a0"))
+
+func _sidebar_rows() -> Array[String]:
+	if _sample:
+		return ["CONTROLS", "Drag: select", "Right click: move", "Esc: cancel drag",
+			"Tab: cycle scouts", "S: stop selected", "Sample: no saves", "Selected: %d" % selected_count()]
+	return ["Chunk map: 8 x 8", "Unit orders: active", "Route: " + _route_id,
+		"Fog: " + ("enabled" if fog_enabled() else "not loaded"), "Snapshot: JSON", "Tab: cycle scouts",
+		"CONTROLS", "Drag: select", "Esc: cancel drag", "Right click: move", "S: stop selected",
+		"F: toggle fog", "P: swap routes", ("Draft: no saves" if _draft_preview else "F5: save / F9: load"),
+		"Shift: edit selection", "Selected: %d" % selected_count()]

@@ -59,10 +59,10 @@ func group_move(demo: Node2D, target: Vector2i) -> Array[Array]:
 	return visits
 
 
-func panel_fits(font: Font, chinese: bool, split := false) -> bool:
+func panel_fits(font: Font, chinese: bool, split := false, sample := false) -> bool:
 	for count in range(3):
 		var last_bottom: float = RELAY.PANEL.position.y
-		for line in RELAY.panel_lines(count, chinese, split):
+		for line in RELAY.panel_lines(count, chinese, split, sample):
 			var size := int(line["size"])
 			var baseline := float(line["y"])
 			var width := font.get_string_size(str(line["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
@@ -150,8 +150,40 @@ func run() -> void:
 		fail("two scouts did not spawn")
 		return
 	demo.set_process(false)
+	if "--sample" in OS.get_cmdline_user_args():
+		var queue := demo.get_node("ScoutQueue") as Label
+		var rows: Array[String] = demo.call("_sidebar_rows")
+		var sample_font: Font = RELAY.simplified_chinese_font("zh_CN", false, true)
+		var english := RELAY.panel_lines(0, false, false, true)
+		var chinese := RELAY.panel_lines(0, true, false, true)
+		if DisplayServer.get_name() != "Windows" or root.mode != Window.MODE_WINDOWED:
+			fail("first-try witness requires a native Windows window")
+			return
+		if (125 + 20 * (rows.size() - 1) + 14 >= queue.position.y
+				or queue.get_rect().end.y >= RELAY.PANEL.position.y
+				or not queue.is_visible_in_tree() or not panel_fits(ThemeDB.fallback_font, false, false, true)
+				or (sample_font != null and not panel_fits(sample_font, true, false, true))
+				or english[1]["text"] != "Drag around both." or english[2]["text"] != "Right-click gold."
+				or chinese[1]["text"] != "框选两名侦察员" or chinese[2]["text"] != "右键点金色区"):
+			fail("first-try instructions or remaining-moves region overlap")
+			return
+		var site: Vector2i = demo.call("relay_center")
+		await drag_select(demo)
+		if demo.call("selected_count") != 2:
+			fail("first-try drag did not select both scouts")
+			return
+		await group_move(demo, site)
+		if demo.call("relay_feedback") != "Relay complete: 2/2":
+			fail("first-try group order did not complete the visible objective")
+			return
+		print("MIRA_FIRST_TRY windows=1 regions_disjoint=1 selected=2 relay=2/2")
+		quit()
+		return
 	if not "--composition" in OS.get_cmdline_user_args():
-		if demo.call("relay_feedback") != "":
+		var ordinary_queue := demo.get_node("ScoutQueue") as Label
+		var ordinary_rows: Array[String] = demo.call("_sidebar_rows")
+		if (demo.call("relay_feedback") != "" or ordinary_queue.position.y != 510.0
+				or ordinary_rows.size() != 16 or ordinary_rows[0] != "Chunk map: 8 x 8"):
 			fail("default world unexpectedly has the training objective")
 			return
 		print("MIRA_CANAL_RELAY default_goal=absent")
