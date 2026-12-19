@@ -6,6 +6,8 @@ import tkinter as tk
 
 from authored_board import FOGS, ROUTES, read_board
 from edit_authored_field import FieldEditor
+from field_work_data import FieldWorkIO
+from compose_demo import _ordinary_local_path
 
 
 def read_bundled_field():
@@ -34,7 +36,8 @@ def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board, i
     try:
         editor = FieldEditor(child, initial_board=initial,
                              board_reader=lambda path: read_board(path, local_path=admit_local_path),
-                             play_verified_board=play_verified_board)
+                             play_verified_board=play_verified_board,
+                             work_io=FieldWorkIO(admit_local_path, admit_new_path=_admit_new_work))
         if initial_options is not None:
             editor.routes.set(routes)
             editor.fog.set(fog)
@@ -42,3 +45,7 @@ def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board, i
     except (OSError, ValueError, RuntimeError, tk.TclError):
         child.destroy()
         raise
+
+
+def _admit_new_work(path):
+    return _ordinary_local_path(path, new_file=True)
