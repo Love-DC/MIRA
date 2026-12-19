@@ -524,6 +524,7 @@ def check_lane(lane):
         raise RuntimeError("Source Tk could not calibrate the loaded fixture")
     before_status = layout.status.get()
     before_offset = button_offset(root, layout.save_button)
+    open_to_play = tab_hops(layout.open_button, layout.play_button)
     layout.fog.current(len(layout.fog["values"]) - 1)
     layout.fog.event_generate("<<ComboboxSelected>>")
     after_offset = button_offset(root, layout.save_button)
@@ -725,6 +726,17 @@ def check_lane(lane):
         if window(player_title):
             raise RuntimeError("Receiving the work unexpectedly launched the game")
         print("MIRA_GUI work_package=cold_installed_recipient_opened_exact_B", flush=True)
+        foreground(cold, "recipient foreground after opening B")
+        tab_through(cold, open_to_play)
+        space()
+        cold_player = wait_for(lambda: window(player_title), "recipient chooses Play on received B")
+        if (process_path(cold_player) != player or not recipient_loaded(handoff)
+                or sha256(handoff.package.read_bytes()).hexdigest() != handoff.fingerprint):
+            raise RuntimeError("Cold recipient did not open the paired Player for unchanged B")
+        if not user.PostMessageW(cold_player, 0x0010, 0, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        wait_for(lambda: not window(player_title), "cold recipient Player closes")
+        print("MIRA_GUI work_package=cold_installed_recipient_played_exact_B", flush=True)
     finally:
         # This is an isolated disposable runner and the PID is only ours.
         for owned in (recipient_process, process):
