@@ -1,4 +1,6 @@
 """Inspect or copy original MOD packages for one local preset; never activate them."""
+from contextlib import contextmanager
+from hashlib import sha256
 from io import BytesIO
 from itertools import islice
 import os
@@ -123,6 +125,40 @@ def export_original_archive(library, preset, archives, destination, *, redistrib
                 pass
         raise
     return len(copies)
+
+
+MAX_HANDOFF_ZIP = profile.MAX + 32 * MAX_ZIP + 8192
+
+
+@contextmanager
+def staged_received_archive(path, *, expected_digest=None):
+    """Temporarily stage MIRA's bounded, flat outer container; never extract paths."""
+    data = _small_file(Path(path), MAX_HANDOFF_ZIP)
+    digest = sha256(data).hexdigest()
+    profile.need(expected_digest is None or digest == expected_digest,
+                 "交接文件已经变化，请重新核对")
+    with ZipFile(BytesIO(data)) as bundle:
+        entries = bundle.infolist()
+        count = len(entries)
+        profile.need(2 <= count <= 33, "交接文件需要预设和 1–32 个原始 ZIP")
+        limits = {"preset.json": profile.MAX}
+        limits.update({f"mod-{index:02d}.zip": MAX_ZIP for index in range(1, count)})
+        profile.need({entry.filename for entry in entries} == limits.keys(),
+                     "交接 ZIP 的条目不符合 MIRA 格式")
+        with TemporaryDirectory(prefix="mira-single-mod-handoff-") as temp:
+            folder = Path(temp)
+            for entry in entries:
+                mode = entry.external_attr >> 16
+                profile.need(entry.orig_filename == entry.filename and entry.compress_type == ZIP_STORED
+                             and entry.flag_bits & 1 == 0 and not entry.is_dir()
+                             and stat.S_IFMT(mode) in (0, stat.S_IFREG)
+                             and entry.file_size == entry.compress_size <= limits[entry.filename],
+                             "交接 ZIP 含有不支持的条目")
+                with bundle.open(entry) as stream:
+                    content = stream.read(limits[entry.filename] + 1)
+                profile.need(len(content) == entry.file_size, "交接 ZIP 条目尺寸不符")
+                (folder / entry.filename).write_bytes(content)
+            yield folder, digest
 
 
 def inspect_received_handoff(folder, library):

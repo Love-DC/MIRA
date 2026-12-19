@@ -1071,6 +1071,80 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual({path.name: path.read_bytes() for path in sender.iterdir()}, sender_bytes)
         self.assertEqual(preset.read_bytes(), original_preset)
 
+        recipient_parent = parent / "direct-receiver"
+        recipient_parent.mkdir(mode=0o700)
+        recipient_lib = recipient_parent / LIBRARY_NAME
+        recipient_lib.mkdir(mode=0o700)
+        show_library(root, recipient_parent)
+        root.update()
+        recipient_dialog = [child for child in root.winfo_children() if isinstance(child, tk.Toplevel)][-1]
+        direct_open = recipient_dialog.nametowidget("library.review_handoff_zip")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(bundle)), \
+             patch("tkinter.messagebox.askyesno", return_value=True), \
+             patch("tkinter.messagebox.showerror") as rejected:
+            click(direct_open)
+            direct = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+            panel = direct.nametowidget("handoff_preview")
+            self.assertIn("未导入、未启用", panel.nametowidget("heading").cget("text"))
+            self.assertEqual(list(recipient_lib.iterdir()), [])
+            with ZipFile(bundle, "a") as changed:
+                changed.comment = b"source changed since review"
+            click(panel.nametowidget("import_matches"))
+            rejected.assert_called_once()
+            self.assertEqual(list(recipient_lib.iterdir()), [])
+            direct.destroy()
+            bundle.write_bytes(bundle_bytes)
+            click(direct_open)
+            direct = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+            panel = direct.nametowidget("handoff_preview")
+            click(panel.nametowidget("import_matches"))
+            self.assertEqual(sorted(path.stem for path in recipient_lib.iterdir()),
+                             sorted(pin["sha256"] for pin in pins.values()))
+            saved_by_receiver = parent / "direct-receiver-preset.json"
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(saved_by_receiver)):
+                click(panel.nametowidget("save_received_preset"))
+            self.assertEqual(saved_by_receiver.read_bytes(), original_preset)
+            rejected.assert_called_once()
+            self.assertEqual(bundle.read_bytes(), bundle_bytes)
+
+        # Reviewing another candidate must not discard the last preset the user actually saved.
+        saved_preview = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+        saved_preview.destroy()
+        reopen_saved = recipient_dialog.nametowidget("library.reopen_received_preset")
+        self.assertTrue(reopen_saved.winfo_viewable())
+        broken = parent / "broken.mira-mod-handoff.zip"
+        broken.write_bytes(b"not a handoff container")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(broken)), \
+             patch("tkinter.messagebox.showerror") as rejected:
+            click(direct_open)
+            rejected.assert_called_once()
+        self.assertTrue(reopen_saved.winfo_viewable())
+
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(bundle)):
+            click(direct_open)
+        candidate = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+        click(candidate.nametowidget("handoff_preview.close_handoff"))
+        self.assertTrue(reopen_saved.winfo_viewable())
+        click(reopen_saved)
+        reopened = next(child for child in recipient_dialog.winfo_children() if isinstance(child, tk.Toplevel))
+        self.assertTrue(reopened.nametowidget("preset_preview.actions.handoff").winfo_viewable())
+        self.assertEqual(saved_by_receiver.read_bytes(), original_preset)
+        self.assertEqual(bundle.read_bytes(), bundle_bytes)
+
+    def test_single_handoff_container_rejects_unrecognized_or_nonstored_members(self):
+        from zipfile import ZIP_DEFLATED, ZipFile
+        from mods.preset_handoff import staged_received_archive
+
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        for name, method in (("unrelated.zip", 0), ("mod-01.zip", ZIP_DEFLATED)):
+            path = folder / "incoming.mira-mod-handoff.zip"
+            with ZipFile(path, "w", compression=method) as bundle:
+                bundle.writestr("preset.json", b"{}")
+                bundle.writestr(name, b"ordinary uninterpreted test bytes")
+            with self.assertRaises(ValueError), staged_received_archive(path):
+                self.fail("invalid container should not be staged")
+            path.unlink()
+
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_checks_received_handoff_folder_without_importing(self):
         import json
