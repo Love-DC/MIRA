@@ -12,6 +12,7 @@ from zipfile import BadZipFile, ZIP_STORED, ZipFile
 from mods import profile
 from mods.import_package import MAX_ZIP, import_package, verify_package
 from mods.library_profiles import _validated_pins, plan_library_selection, private_library, review_library_preset
+from tools.mod_creator import canonical
 
 
 def _small_file(path, limit):
@@ -185,6 +186,7 @@ def inspect_received_handoff_snapshot(folder, library):
         pins = _validated_pins(selection)
         profile.need(0 < len(pins) <= 32, "交接预设需要 1–32 个精确条目")
         matches = {name: [] for name in pins}
+        descriptors = []
         issues = []
         staged = scratch / "verify.zip"
         for item in sorted(items, key=lambda path: (path.name.casefold(), path.name)):
@@ -192,7 +194,8 @@ def inspect_received_handoff_snapshot(folder, library):
                 continue
             try:
                 staged.write_bytes(_small_file(item, MAX_ZIP))
-                manifest = verify_package(staged)
+                verified_content = []
+                manifest = verify_package(staged, require_content=verified_content.append)
             except (BadZipFile, OSError, ValueError, RecursionError, NotImplementedError):
                 issues.append(("无法验证", item.name))
                 continue
@@ -204,6 +207,24 @@ def inspect_received_handoff_snapshot(folder, library):
                 issues.append(("版本或 SHA-256 不匹配", item.name))
             else:
                 matches[name].append(item.name)
+                descriptors.append(manifest)
+                (scratch / (name + ".json")).write_bytes(canonical(verified_content[0]))
+        if not issues and all(len(files) == 1 for files in matches.values()):
+            states = {name: pin["enabled"] for name, pin in pins.items()}
+            (scratch / "catalog.json").write_bytes(canonical({"schema": 1, "modules": descriptors}))
+            (scratch / "profile.json").write_bytes(canonical({"schema": 1, "states": states}))
+            try:
+                profile.plan(scratch)
+            except profile.DependencyNotSelected as error:
+                reason = "在预设中已停用" if error.dependency_id in pins else "不在交接预设中"
+                issues.append(("缺少启用的依赖", f"{error.dependency_id} 需要版本 {error.version}，{reason}。"
+                               "请向分享者索取修正后的完整交接。"))
+            except profile.DependencyVersionMismatch as error:
+                issues.append(("依赖版本不匹配", f"{error.module_id} 需要 {error.dependency_id} 版本 "
+                               f"{error.required_version}，预设选的是版本 {error.selected_version}。"
+                               "请向分享者索取修正后的完整交接。"))
+            except profile.Invalid:
+                issues.append(("预设无法组合", "所选条目未通过依赖或冲突检查。请向分享者索取修正后的交接。"))
         try:
             local = review_library_preset(library, preset)
         except (OSError, ValueError, RecursionError):

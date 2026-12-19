@@ -1513,6 +1513,73 @@ class ModImportUITests(unittest.TestCase):
         (folder / "preset.json").write_text(json.dumps({"schema": 1, "pins": pins}))
         return parent, library, folder, pins
 
+    def _received_dependency_fixture(self, *, required=2, selected=True, remove_member=False):
+        from zipfile import ZipFile
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        folder = parent / "received"
+        folder.mkdir()
+        library = parent / LIBRARY_NAME
+        pins = {}
+        for index, (name, deps, enabled) in enumerate(
+                (("studio.loom", {"studio.flax": required}, True), ("studio.flax", {}, selected)), 1):
+            source = parent / "source.json"
+            source.write_text(json.dumps({"schema": 1, "id": name, "version": 1, "default_enabled": False,
+                                          "provider": "content", "requires": deps}), encoding="utf-8")
+            raw, descriptor = validate(source)
+            if not (index == 2 and remove_member):
+                (folder / f"mod-{index:02d}.zip").write_bytes(archive(raw, descriptor))
+            pins[name] = {"version": 1, "sha256": descriptor["sha256"], "enabled": enabled}
+        (folder / "preset.json").write_text(json.dumps({"schema": 1, "pins": pins}), encoding="utf-8")
+        single = parent / "received.mira-mod-handoff.zip"
+        with ZipFile(single, "w") as outer:
+            for member in folder.iterdir():
+                outer.writestr(member.name, member.read_bytes())
+        return parent, library, folder, single
+
+    def test_complete_handoff_reviews_dependencies_before_importing_without_a_library(self):
+        for required, selected, removal, issue in (
+                (2, True, False, "依赖版本不匹配"),
+                (1, False, False, "缺少启用的依赖"),
+                (1, True, True, None)):
+            with self.subTest(issue=issue):
+                _, library, folder, _ = self._received_dependency_fixture(
+                    required=required, selected=selected, remove_member=removal)
+                reviewed = inspect_received_handoff(folder, library)
+                self.assertFalse(library.exists())
+                if issue is None:
+                    self.assertEqual(reviewed["issues"], [])
+                    self.assertEqual(reviewed["matches"]["studio.flax"], [])
+                else:
+                    ((kind, detail),) = reviewed["issues"]
+                    self.assertEqual(kind, issue)
+                    self.assertIn("studio.flax", detail)
+                    self.assertIn(f"版本 {required}", detail)
+
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_complete_received_zip_shows_exact_dependency_problem_before_offering_import(self):
+        import tkinter as tk
+
+        parent, library, _, single = self._received_dependency_fixture()
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        library_window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        receive = library_window.nametowidget("library.review_handoff_zip")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(single)):
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                receive.event_generate(event, x=8, y=8)
+                root.update()
+        window = next(child for child in library_window.winfo_children() if isinstance(child, tk.Toplevel))
+        panel = window.nametowidget("handoff_preview")
+        self.assertNotIn("import_matches", panel.children)
+        self.assertNotIn("交接 ZIP 齐全", panel.nametowidget("heading").cget("text"))
+        detail = panel.nametowidget("result").get("1.0", "end")
+        self.assertIn("studio.loom 需要 studio.flax 版本 2，预设选的是版本 1", detail)
+        self.assertIn("索取修正后的完整交接", detail)
+        self.assertFalse(library.exists())
+
     def test_received_handoff_rechecks_preview_before_any_write(self):
         _, library, folder, pins = self._received_pair()
         reviewed = inspect_received_handoff(folder, library)
