@@ -185,7 +185,8 @@ class FieldEditor(ttk.Frame):
             self._draw_connectivity()
         dirty = self._has_unsaved_work()
         ready = "normal" if self.saved is not None and not dirty else "disabled"
-        hosted_draft = self.play_verified_board is not None and ready == "disabled"
+        hosted_draft = (self.play_verified_board is not None and ready == "disabled"
+                        and self._work_source is None)
         self.undo_button.configure(state="normal" if self._undo else "disabled")
         self.redo_button.configure(state="normal" if self._redo else "disabled")
         self.play_button.configure(
@@ -515,19 +516,30 @@ class FieldEditor(ttk.Frame):
             self.player_status.set("上一次试玩进程仍在运行。若试玩窗口已打开，请先关闭它。")
             return
         source, digest = self._work_source
+        try:
+            work = self.work_io.read_work(source, expected=digest)
+        except (OSError, ValueError, RecursionError):
+            self.player_status.set("场地作品已更改或无法读取。请重新打开原件或另存；未启动试玩。")
+            return
+        if self.play_verified_board is not None:
+            try:
+                # Pass the already verified bytes/options, never the original path.
+                self.play_verified_board(work.board, work.routes, work.fog)
+            except (OSError, ValueError, RuntimeError):
+                self.player_status.set("未能启动配套试玩。场地作品未改动。")
+            else:
+                self.player_status.set("已请求试玩此场地作品；不读写游戏进度。")
+            return
         executable = filedialog.askopenfilename(parent=self, title="选择可信的本地 Godot 4 可执行文件",
                                                 filetypes=[("Godot 可执行文件", "*.exe"), ("所有文件", "*")])
         if not executable:
-            return
-        try:
-            self.work_io.read_work(source, expected=digest)
-        except (OSError, ValueError, RecursionError):
-            self.player_status.set("场地作品已更改或无法读取。请重新打开原件或另存；未启动试玩。")
             return
         self._start_source_player([sys.executable, str(EXAMPLE / "field_work.py"), "play",
                                    str(source), "--expect-sha256", digest, "--godot", executable])
 
     def play_board(self):
+        if self._work_source is not None:
+            return
         current = self.field.bytes()
         if self.saved is None or current != self.baseline:
             if self.play_verified_board is None:

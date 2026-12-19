@@ -37,6 +37,9 @@ class FieldEditorTest(unittest.TestCase):
             root.update()
             self.assertIsNot(child, root)
             self.assertEqual(tool.field.bytes(), initial)
+            self.assertIsNone(tool.work_io)  # Standalone hosted callers are TXT-only by default.
+            self.assertFalse(hasattr(tool, "save_work_button"))
+            self.assertFalse(hasattr(tool, "play_work_button"))
             self.assertEqual(root.protocol("WM_DELETE_WINDOW"), parent_close)
             self.assertTrue(tool.field.paint(0, 0, "." if initial[0] == ord("#") else "#"))
             with patch.object(editor.messagebox, "askokcancel", side_effect=[False, True]) as ask:

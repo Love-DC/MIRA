@@ -2132,6 +2132,60 @@ class ComposerTest(unittest.TestCase):
                 destroy.assert_called_once()
             self.assertEqual(ask.call_count, 5)
 
+    def test_hosted_field_work_saves_and_plays_only_exact_derivative(self):
+        editor_path = Path(__file__).resolve().parents[3] / "examples" / "assembly-authored-field"
+        with patch.object(sys, "path", [str(editor_path), *sys.path]):
+            from hosted_field_editor import open_hosted_field_editor
+
+        bundle, _player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle, field_editor_factory=open_hosted_field_editor)
+        root.update()
+        ui.routes.set("external")
+        ui.fog.set(NO_FOG)
+        ui.edit_map_button.invoke()
+        editor = ui._field_editor
+        root.update()
+        self.assertIsNotNone(editor)
+        self.assertTrue(editor.save_work_button.winfo_viewable())
+        a = self.parent.with_name("a.mira-field.json")
+        b = self.parent.with_name("b.mira-field.json")
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(a)):
+            editor.save_work_button.invoke()
+        original = editor.work_io.read_work(a)
+        before = a.read_bytes()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(a)) as picker:
+            editor.open_button.invoke()
+            picker.assert_called_once()
+        self.assertEqual(editor.work_parent_text.get(), "无直接父件（原始作品）")
+        self.assertTrue(editor.play_button.instate(["disabled"]))  # No TXT/draft bypass.
+        editor.fog.set("shadow_fog")
+        self.assertTrue(editor.play_work_button.instate(["disabled"]))
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(a)):
+            editor.save_work_button.invoke()
+        self.assertEqual(a.read_bytes(), before)
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(b)):
+            editor.save_work_button.invoke()
+        child = editor.work_io.read_work(b)
+        child_before = b.read_bytes()
+        self.assertEqual(editor.work_parent_text.get(), f"直接父件 SHA-256：{original.fingerprint}")
+        self.assertEqual(child.direct_parent_sha256, original.fingerprint)
+        with (patch("tkinter.filedialog.askopenfilename") as picker,
+              patch.object(ui, "_start_volatile_preview") as player):
+            editor.play_work_button.invoke()
+            picker.assert_not_called()  # No external Python or Godot selection.
+            player.assert_called_once()
+            self.assertEqual(player.call_args.args[0]["routes"], "external")
+            self.assertEqual(player.call_args.args[0]["fog"], "shadow_fog")
+            self.assertEqual(player.call_args.kwargs, {"board": child.board.decode("ascii").replace("\n", "")})
+            self.assertNotIn(str(b), repr(player.call_args))
+            self.assertEqual(a.read_bytes(), before)
+            self.assertEqual(b.read_bytes(), child_before)
+            player.reset_mock()
+            b.write_bytes(before)
+            editor.play_work_button.invoke()
+            player.assert_not_called()
+            self.assertIn("未启动试玩", editor.player_status.get())
+
     def test_fixed_sample_starts_without_dialog_or_editing_the_current_work(self):
         bundle, engine = self.make_paired_player()
         root, ui = self.make_window(paired_root=bundle)

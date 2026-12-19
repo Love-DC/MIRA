@@ -38,9 +38,10 @@ class ComponentIncompatible(ValueError):
         self.slot = slot
 
 
-def _local_manifest(path):
-    """Require an ordinary local file before validating a received manifest."""
+def _ordinary_local_path(path, *, new_file=False):
     candidate = path.absolute()
+    if new_file and (".." in candidate.parts or candidate.is_reserved()):
+        raise ValueError("choose a new ordinary local file")
     if candidate.as_posix().startswith("//"):
         raise ValueError("choose a local manifest file, not a network path")
     if os.name == "nt":
@@ -53,13 +54,22 @@ def _local_manifest(path):
         if any(":" in part for part in candidate.parts[1:]):
             raise ValueError("choose an ordinary local manifest file")
     # Do not look inside a redirected parent or symlink.
-    for part in (*reversed(candidate.parents), candidate):
+    checked = (*reversed(candidate.parents),) if new_file else (*reversed(candidate.parents), candidate)
+    for part in checked:
         info = part.lstat()
         if part.is_symlink() or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError("choose a manifest that is not redirected")
-    if not candidate.is_file():
+    if new_file:
+        if not candidate.parent.is_dir():
+            raise ValueError("choose an existing local directory")
+    elif not candidate.is_file():
         raise ValueError("choose an ordinary local manifest file")
     return candidate
+
+
+def _local_manifest(path):
+    """Require an ordinary local file before validating a received manifest."""
+    return _ordinary_local_path(path)
 
 
 def _read_with_schemas(path, allowed):

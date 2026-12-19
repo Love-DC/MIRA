@@ -77,17 +77,18 @@ In the source editor started by `edit_authored_field.py`, **打开地图或场�
 reads a local `.mira-field.json` and fills the map, route and fog controls together.
 Change the map or components, then click **另存场地作品…** to create a separate
 child. The plain-text **另存地图…** button still exports only the map and does
-not save the project's components. Source editor acceptance does not imply the
-installed Creator can import this format.
+not save the project's components. The optional Windows Creator edition uses the same data-only editor when
+opened via **编辑地图**. The standard launcher remains unchanged.
 
 The source editor shows the currently opened work's full direct-parent SHA-256
 (or no parent for an original). **试玩已保存场地作品…** opens that exact saved
-work in the configured local Godot chosen at the prompt. Unsaved changes to
+work. The source editor asks for a trusted local Godot; the Windows Creator
+edition uses only its bundled Player and does not ask for an executable. Unsaved changes to
 the map or either provider disable the button, and a replaced file is refused.
 The digest names the claimed exact parent, not a located or licensed copy.
 The CLI remains available below.
 
-This local experiment is separate from the Creator UI and existing
+This local experiment is separate from the existing
 `.mira-assembly.zip` format. A `.mira-field.json` keeps the canonical 24×32
 board, two bundled provider IDs and (for derivatives) the SHA-256 of the
 direct parent file read by the tool. Send just that one file. The fingerprint

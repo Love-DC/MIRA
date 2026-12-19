@@ -6,6 +6,7 @@ import tkinter as tk
 
 from authored_board import FOGS, ROUTES, read_board
 from edit_authored_field import FieldEditor
+from field_work_data import FieldWorkIO
 
 
 def read_bundled_field():
@@ -23,7 +24,8 @@ def read_bundled_field():
     return read_board(fixture, local_path=admit_bundle_file)
 
 
-def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board, initial_options=None):
+def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board, initial_options=None,
+                             admit_new_path=None):
     """Return the editor in its own Toplevel with a one-time options snapshot."""
     if initial_options is not None:
         routes, fog = initial_options
@@ -32,9 +34,12 @@ def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board, i
     initial = read_bundled_field()
     child = tk.Toplevel(parent)
     try:
+        work_io = (FieldWorkIO(admit_local_path, admit_new_path=admit_new_path)
+                   if admit_new_path is not None else None)
         editor = FieldEditor(child, initial_board=initial,
                              board_reader=lambda path: read_board(path, local_path=admit_local_path),
-                             play_verified_board=play_verified_board)
+                             play_verified_board=play_verified_board,
+                             work_io=work_io)
         if initial_options is not None:
             editor.routes.set(routes)
             editor.fog.set(fog)
@@ -42,3 +47,4 @@ def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board, i
     except (OSError, ValueError, RuntimeError, tk.TclError):
         child.destroy()
         raise
+
