@@ -127,7 +127,15 @@ def main():
     game_title = "MIRA Assembly Field"
     root = tk.Tk()
     layout = Composer(root, paired_root=creator.parent / "_internal", allow_library_choice=True)
-    choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
+    chooser_widget = layout.nametowidget("local_mod_actions.choose_local_library")
+
+    def chooser_anchor():
+        x, y = button_offset(root, chooser_widget)
+        if root.winfo_containing(root.winfo_rootx() + x, root.winfo_rooty() + y) is not chooser_widget:
+            raise RuntimeError("Source Tk chooser center does not hit the chooser")
+        return x, root.winfo_height() - y
+
+    choose_offset = chooser_anchor()
     canceled_apply_offset = button_offset(root, layout.apply_mod_button)
     layout.status.set(f"已选本地 MOD 库：{library.name}。仅本次会话使用，不会启用 MOD。")
     root.update()
@@ -138,23 +146,23 @@ def main():
     imported_save_offset = button_offset(root, layout.save_button)
     layout.status.set("新组合已保存：before-apply.json。可试玩；要分享请点「分享作品…」。")
     root.update()
-    import_saved_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
+    import_saved_choose_offset = chooser_anchor()
     layout.status.set("未应用本地 MOD：library pin SHA or identity mismatch")
     root.update()
     rejected_save_offset = button_offset(root, layout.save_button)
     layout.status.set("新组合已保存：unchanged.json。可试玩；要分享请点「分享作品…」。")
     root.update()
-    saved_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
-    layout.status.set("已应用到草稿。要试玩请先另存；尚未保存或启用 MOD。")
+    saved_choose_offset = chooser_anchor()
+    layout.status.set("已应用到草稿，尚未保存或启用 MOD。" + layout._mod_draft_preview_hint())
     root.update()
     applied_save_offset = button_offset(root, layout.save_button)
     layout.status.set("新组合已保存：my-edit.json。可试玩；要分享请点「分享作品…」。")
     root.update()
-    post_apply_choose_offset = button_offset(root, layout.nametowidget("local_mod_actions.choose_local_library"))
+    post_apply_choose_offset = chooser_anchor()
     layout.status.set(f"已导出数据 MOD：{exported.name}。未保存组合、未启用或发布。")
     root.update()
     play_offset = button_offset(root, layout.play_button)
-    print(f"MIRA_GUI source_mod_layout choice={choose_offset} initial={canceled_apply_offset} "
+    print(f"MIRA_GUI source_mod_layout chooser_bottom_anchor={choose_offset} initial={canceled_apply_offset} "
           f"selected={chosen_apply_offset} rejected={rejected_save_offset} saved_chooser={saved_choose_offset} "
           f"applied={applied_save_offset} play={play_offset}", flush=True)
     root.destroy()
@@ -167,9 +175,55 @@ def main():
         if process_path(app) != creator or window(mod_title) or window(game_title):
             raise RuntimeError("Unexpected installed Creator process or implicit action")
 
-        def open_library(offset=choose_offset):
+        user.GetClientRect.argtypes = (W.HWND, ctypes.POINTER(W.RECT))
+        user.WindowFromPoint.argtypes = (W.POINT,)
+        user.WindowFromPoint.restype = W.HWND
+        user.GetAncestor.argtypes = (W.HWND, W.UINT)
+        user.GetAncestor.restype = W.HWND
+
+        def open_library(anchor=choose_offset):
+            def owned_picker():
+                picker = window(choose_title)
+                if picker and process_path(picker) != creator:
+                    raise RuntimeError("Wrong process opened the local MOD library picker")
+                return picker
+
+            client = W.RECT()
+            if not user.GetClientRect(app, ctypes.byref(client)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            x, from_bottom = anchor
+            offset = (x, client.bottom - from_bottom)
+            if not (0 <= offset[0] < client.right and 0 <= offset[1] < client.bottom):
+                raise RuntimeError("Calibrated chooser is outside the installed Creator client")
             click(app, offset, "choose a local MOD library")
-            return wait_for(lambda: window(choose_title), "native library picker")
+            try:
+                return wait_for(owned_picker, "library picker after pointer", timeout=1.5)
+            except RuntimeError as exc:
+                if str(exc) != "Windows GUI proof stopped at library picker after pointer":
+                    raise
+            if (picker := owned_picker()) is not None:
+                return picker
+            point = W.POINT(*offset)
+            if not user.ClientToScreen(app, ctypes.byref(point)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            under_pointer = user.WindowFromPoint(point)
+            if (user.GetForegroundWindow() != app or not under_pointer
+                    or user.GetAncestor(under_pointer, 2) != app):  # GA_ROOT
+                raise RuntimeError("Calibrated chooser target no longer belongs to the foreground Creator")
+            # The first real click can focus a newly activated Tk button
+            # without invoking it. Retry the same target, never Space on an
+            # unverified logical focus, and still require the actual dialog.
+            click(app, offset, "choose a local MOD library after first pointer focus")
+            try:
+                picker = wait_for(owned_picker, "native library picker after pointer retry")
+            except RuntimeError:
+                picker_count = int(bool(window(choose_title)))
+                print(f"MIRA_GUI installed_mod_chooser bounds={client.right}x{client.bottom} "
+                      f"target={offset[0]},{offset[1]} foreground_creator={int(user.GetForegroundWindow() == app)} "
+                      f"native_picker_count={picker_count}", flush=True)
+                raise
+            print("MIRA_GUI installed_mod_library=owned_picker_after_pointer_retry", flush=True)
+            return picker
 
         send_to(open_library(), 0x1B)
         wait_for(lambda: not window(choose_title), "cancel native library picker")

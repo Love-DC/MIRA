@@ -779,6 +779,43 @@ class ComposerTest(unittest.TestCase):
         player.chmod(0o700)
         return bundle, player
 
+    def test_paired_authored_map_uses_fixed_player_and_never_changes_draft(self):
+        bundle, player = self.make_paired_player()
+        root, ui = self.make_window(paired_root=bundle)
+        ui.routes.set("external")
+        ui.fog.set(NO_FOG)
+        before = ui._draft_state()
+        board = "A...##" + "." * 761 + "B"
+        raw = ("\r\n".join(board[i:i + 32] for i in range(0, len(board), 32)) + "\r\n").encode("ascii")
+        field = bundle.parent / "authored map.txt"
+        field.write_bytes(raw)
+        bad = bundle.parent / "invalid map.txt"
+        bad.write_bytes(raw.replace(b"B", b"A"))
+        self.assertTrue(ui.authored_map_button.winfo_viewable())
+        with patch("composer_ui.filedialog.askopenfilename", side_effect=["", str(bad), str(field)]), \
+                patch("composer_ui.subprocess.Popen") as launch:
+            ui.authored_map_button.invoke()
+            ui.authored_map_button.invoke()
+            launch.assert_not_called()
+            self.assertIn("未试玩", ui.status.get())
+            ui.authored_map_button.invoke()
+            launch.assert_called_once()
+            args = launch.call_args.args[0]
+            self.assertEqual(args[:3], [str(player), "--", "--composition"])
+            self.assertEqual(args[4:], ["--draft-preview", "--authored-board", board])
+            self.assertNotIn(str(field), args)
+            selection = Path(args[3])
+            self.assertEqual(json.loads(selection.read_bytes())["routes"], "external")
+            self.assertIsNone(json.loads(selection.read_bytes())["fog"])
+            self.assertFalse(launch.call_args.kwargs["shell"])
+            self.assertEqual(ui._draft_state(), before)
+            self.assertEqual(field.read_bytes(), raw)
+            self.assertEqual(self.parent.read_bytes(), self.original)
+            launch.return_value.poll.return_value = 0
+            ui._collect_draft_session(*ui._draft_session)
+            self.assertFalse(selection.parent.parent.exists())
+        root.update()
+
     def test_paired_preview_uses_fixed_player_without_editor_or_path_search(self):
         bundle, player = self.make_paired_player()
         self.child.write_bytes(self.original)
@@ -1976,7 +2013,7 @@ class ComposerTest(unittest.TestCase):
         def controls_visible():
             root.update()
             for widget in (ui.save_button, ui.play_button, ui.apply_mod_button, ui.import_mod_button,
-                           ui.export_mod_button, ui.preset_trial_button):
+                           ui.export_mod_button, ui.preset_trial_button, ui.authored_map_button):
                 self.assertTrue(widget.winfo_viewable())
                 x = widget.winfo_rootx() - root.winfo_rootx()
                 y = widget.winfo_rooty() - root.winfo_rooty()
@@ -1987,6 +2024,12 @@ class ComposerTest(unittest.TestCase):
 
         self.assertEqual(ui._terrain_id(), "chunk_map")
         controls_visible()
+        preset, authored = ui.preset_trial_button, ui.authored_map_button
+        self.assertLess(preset.winfo_rootx() + preset.winfo_width(), authored.winfo_rootx())
+        for button in (preset, authored):
+            x = button.winfo_rootx() + button.winfo_width() // 2
+            y = button.winfo_rooty() + button.winfo_height() // 2
+            self.assertIs(root.winfo_containing(x, y), button)
         with patch("composer_ui.filedialog.askopenfilename", return_value=str(incoming)):
             ui.open_button.invoke()
         controls_visible()

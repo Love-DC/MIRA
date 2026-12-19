@@ -202,6 +202,26 @@ def preview_args(engine, selection, expected, *, paired_root=None):
     return [str(engine), *project, "--", "--composition", str(selection)]
 
 
+def read_paired_authored_board(path):
+    """Read only bounded local map text; the fixed Player rechecks the resulting cells."""
+    if path.suffix.lower() != ".txt":
+        raise ValueError("请选择普通 .txt 地图。")
+    local = compose._local_manifest(path)
+    with local.open("rb") as stream:
+        payload = stream.read(1025)
+    if len(payload) > 1024:
+        raise ValueError("地图文本不应超过 1 KiB。")
+    try:
+        rows = payload.decode("ascii").replace("\r\n", "\n").removesuffix("\n").split("\n")
+    except UnicodeError:
+        raise ValueError("地图仅接受 ASCII 字符 . # A B。") from None
+    board = "".join(rows)
+    if (len(rows) != 24 or any(len(row) != 32 for row in rows) or set(board) - set(".#AB")
+            or board.count("A") != 1 or board.count("B") != 1):
+        raise ValueError("需要 24 行、每行 32 格，只能用 . # A B，且 A、B 各一个。")
+    return board
+
+
 def load_display_names(path):
     try:
         return scout_names.read_optional(path), False
@@ -596,12 +616,18 @@ class Composer(ttk.Frame):
             self.preset_trial_button.grid(row=14, columnspan=2, sticky="w", pady=(6, 0))
             if self.mod_library is None:
                 self.preset_trial_button.state(["disabled"])
-        if _authored_source_runner(self.godot, self.paired_root) is not None:
+        if self.paired_root is not None or _authored_source_runner(self.godot, self.paired_root) is not None:
             self.authored_map_button = ttk.Button(
                 self, text="用当前寻路/迷雾试玩自绘地图…",
                 command=self._play_authored_map, name="play_authored_map",
             )
-            self.authored_map_button.grid(row=15, columnspan=2, sticky="w", pady=(6, 0))
+            if self.paired_root is not None:
+                # Keep the details viewport usable in the compact window.
+                align = "e" if hasattr(self, "preset_trial_button") else "w"
+                self.authored_map_button.grid(row=14, columnspan=2, sticky=align, pady=(6, 0))
+            else:
+                self.authored_map_button.grid(row=15, columnspan=2, sticky="w", pady=(6, 0))
+        if self.paired_root is None and hasattr(self, "authored_map_button"):
             self.copy_authored_args_button = ttk.Button(
                 self, text="复制上次自绘试玩参数", command=self._copy_authored_args,
                 state="disabled", name="copy_authored_args",
@@ -1583,28 +1609,38 @@ class Composer(ttk.Frame):
     def _play_draft(self):
         if not self.preview_configured or self.parent_value is None or self._preview_running():
             return
+        try:
+            self._start_volatile_preview(self._draft_selection(), self.scout_names)
+        except (OSError, ValueError) as error:
+            self.status.set(f"未启动草稿试玩：{error}")
+        else:
+            self.status.set("已启动临时试玩。不读写原进度，不会保存或修改草稿。")
+
+    def _start_volatile_preview(self, value, names=(), *, board=None):
         if self._draft_session is not None:
             self._collect_draft_session(*self._draft_session)
         folder = selection = None
         try:
-            value = self._draft_selection()
             folder = Path(tempfile.mkdtemp(prefix="mira-assembly-draft-")).resolve()
             work = folder / "work"
             work.mkdir()
             selection = work / "draft.json"
-            error = save_new_selection(selection, value, names=self.scout_names)
+            error = save_new_selection(selection, value, names=names)
             if error:
                 raise ValueError(error)
             owned = {selection: selection.lstat()}
-            names = scout_names.attachment_for(selection)
-            if names.is_file():
-                owned[names] = names.lstat()
+            attachment = scout_names.attachment_for(selection)
+            if attachment.is_file():
+                owned[attachment] = attachment.lstat()
             self._imports[selection] = (folder, owned)
             args = preview_args(self.godot, selection, value, paired_root=self.paired_root)
-            self._start_preview([*args, "--draft-preview"], selection)
+            args.append("--draft-preview")
+            if board is not None:
+                args.extend(("--authored-board", board))
+            self._start_preview(args, selection)
             self._draft_session = self.preview_process, selection
             self._draft_timer = self.after(120, self._on_draft_timer, *self._draft_session)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError):
             if selection in self._imports:
                 self._discard_import(selection)
             elif folder is not None:
@@ -1613,17 +1649,30 @@ class Composer(ttk.Frame):
                         directory.rmdir()
                     except OSError:
                         pass
-            self.status.set(f"未启动草稿试玩：{error}")
-        else:
-            self.status.set("已启动临时试玩。不读写原进度，不会保存或修改草稿。")
+            raise
 
     def _play_authored_map(self):
         runner = _authored_source_runner(self.godot, self.paired_root)
-        if runner is None or self._preview_running():
+        if (self.paired_root is None and runner is None) or self._preview_running():
             return
         path = filedialog.askopenfilename(parent=self, title="选择本机自绘地图",
                                           filetypes=[("ASCII 自绘地图", "*.txt")])
         if not path:
+            return
+        if self.paired_root is not None:
+            try:
+                board = read_paired_authored_board(Path(path))
+                routes, fog = self.routes.get(), self.fog.get()
+                fog = None if fog == NO_FOG else fog
+                if routes not in ROUTE_COMPONENT_DETAILS or (fog is not None and fog not in FOG_COMPONENT_DETAILS):
+                    raise ValueError("请先选择内置寻路与迷雾。")
+                value = dict(schema=1, terrain="chunk_map", orders="rts_units",
+                             routes=routes, fog=fog, snapshot="local_json")
+                self._start_volatile_preview(value, board=board)
+            except (OSError, ValueError, RuntimeError):
+                self.status.set("未试玩。请选择本机普通 .txt 地图（24×32，A/B 各一），并确认配套播放器完整。")
+            else:
+                self.status.set("已请求用当前寻路和迷雾试玩自绘地图；不修改草稿或读写进度。")
             return
         try:
             engine = _preview_engine(self.godot, None)
