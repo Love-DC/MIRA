@@ -38,7 +38,17 @@ class FieldEditorTest(unittest.TestCase):
             self.assertIsNot(child, root)
             self.assertEqual(tool.field.bytes(), initial)
             self.assertEqual(root.protocol("WM_DELETE_WINDOW"), parent_close)
-            tool._close_window()
+            self.assertTrue(tool.field.paint(0, 0, "." if initial[0] == ord("#") else "#"))
+            with patch.object(editor.messagebox, "askokcancel", side_effect=[False, True]) as ask:
+                self.assertFalse(tool.confirm_close())
+                self.assertTrue(root.winfo_exists())
+                self.assertTrue(child.winfo_exists())
+                self.assertTrue(tool.confirm_close())
+                self.assertTrue(child.winfo_exists())
+                self.assertEqual(ask.call_count, 2)
+                self.assertEqual(ask.call_args.kwargs["default"], editor.messagebox.CANCEL)
+            with patch.object(editor.messagebox, "askokcancel", return_value=True):
+                tool._close_window()
             self.assertTrue(root.winfo_exists())
             self.assertFalse(child.winfo_exists())
             launch.assert_not_called()

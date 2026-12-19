@@ -233,11 +233,14 @@ class FieldEditor(ttk.Frame):
             self.status.set("已撤销上一笔；没有写入文件。")
         self._draw()
 
+    def confirm_close(self):
+        """Ask about unsaved work without destroying the child or its host."""
+        return self.field.bytes() == self.baseline or messagebox.askokcancel(
+            "丢弃草稿？", "地图还有未保存的改动。", parent=self, default=messagebox.CANCEL)
+
     def _close_window(self):
-        if self.field.bytes() != self.baseline and not messagebox.askokcancel(
-                "丢弃草稿？", "地图还有未保存的改动。", parent=self, default=messagebox.CANCEL):
-            return
-        self.winfo_toplevel().destroy()
+        if self.confirm_close():
+            self.winfo_toplevel().destroy()
 
     def new_blank_board(self):
         if self.field.bytes() != self.baseline and not messagebox.askokcancel(
