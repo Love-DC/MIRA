@@ -2836,6 +2836,51 @@ class ComposerTest(unittest.TestCase):
             self.assertIn("未打开文件夹", ui.status.get())
             launch.assert_called_once()
 
+    @unittest.skipUnless(os.name == "nt", "requires Windows Explorer action")
+    def test_can_find_just_saved_remix_without_making_another_package(self):
+        from share_assembly import SUFFIX, pack
+
+        source = pack(self.parent, self.parent.with_name("friend" + SUFFIX))
+        remix = self.parent.with_name("my remix" + SUFFIX)
+        original = source.read_bytes()
+        root, ui = self.make_window()
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(source)):
+            ui.open_button.invoke()
+        root.update()
+        self.assertFalse(ui.reveal_work_output_button.winfo_ismapped())
+        choice = NO_FOG if ui.fog.get() != NO_FOG else "simple_fog"
+        ui.fog.set(choice)
+        ui.fog.event_generate("<<ComboboxSelected>>")
+        with patch("os.startfile") as launch, patch("composer_ui.subprocess.Popen") as player:
+            with patch("tkinter.filedialog.asksaveasfilename", return_value=str(remix)):
+                ui.save_button.invoke()
+            launch.assert_not_called()
+            player.assert_not_called()
+            root.update()
+            self.assertTrue(ui.reveal_work_output_button.winfo_ismapped())
+            self.assertIn("只需分享这一个文件", ui.status.get())
+            saved = remix.read_bytes()
+            self.assertEqual(ui._shared_result[0], remix)
+            ui.reveal_work_output_button.invoke()
+            launch.assert_called_once_with(str(remix.parent), "open")
+            for rejected in ("", str(source)):
+                with patch("tkinter.filedialog.asksaveasfilename", return_value=rejected):
+                    ui.save_button.invoke()
+                self.assertEqual(ui._shared_result[0], remix)
+            self.assertEqual(source.read_bytes(), original)
+            self.assertEqual(remix.read_bytes(), saved)
+            self.assertEqual(set(remix.parent.glob("*" + SUFFIX)), {source, remix})
+            replacement = remix.with_name("changed.tmp")
+            replacement.write_bytes(b"not the output that was saved")
+            os.replace(replacement, remix)
+            ui.reveal_work_output_button.invoke()
+            launch.assert_called_once()
+            self.assertIn("未打开文件夹", ui.status.get())
+            ui.new_button.invoke()
+            root.update()
+            self.assertFalse(ui.reveal_work_output_button.winfo_ismapped())
+            self.assertIsNone(ui._shared_result)
+
     def test_bad_package_preserves_old_local_play_and_share_targets(self):
         bundle, _ = self.make_paired_player()
         _root, ui = self.make_window(paired_root=bundle)
