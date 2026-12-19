@@ -361,21 +361,57 @@ def show_library(root, parent):
 
     ttk.Button(body, text="按版本标识定位…", name="locate_exact_record",
                command=locate_exact_record).grid(row=7, columnspan=2, sticky="e", pady=(6, 0))
+    last_staged = None
+
     def stage_selected_manifest():
         from mods.manifest_handoff import stage_local_manifest
 
+        nonlocal last_staged
+        last_staged = None
+        if open_manifest_folder is not None:
+            open_manifest_folder.grid_remove()
         selected = listing.curselection()
         if len(selected) != 1:
             return
+        record = records[selected[0]]
         try:
-            path = stage_local_manifest(libdir, records[selected[0]])
+            path = stage_local_manifest(libdir, record)
         except (OSError, ValueError, RecursionError):
             messagebox.showerror("无法另存 MOD 清单", "所选本地版本已变化，或无法创建交接文件。没有改动游戏。",
                                  parent=window)
             return
+        last_staged = (path, record)
+        if open_manifest_folder is not None:
+            open_manifest_folder.grid()
         status.configure(text="已另存原始清单。未启用 MOD，也未修改游戏。")
         messagebox.showinfo("已另存 MOD 清单", f"{path.name}\n{path.parent}\n\n"
                             "请按目标游戏的说明手动交接。未安装或启用任何 MOD。", parent=window)
+
+    def reveal_staged_manifest():
+        from mods.manifest_handoff import checked_staged_manifest_folder
+
+        nonlocal last_staged
+        if last_staged is None:
+            return
+        path, record = last_staged
+        try:
+            folder = checked_staged_manifest_folder(libdir, path, record)
+        except (OSError, ValueError, RecursionError):
+            last_staged = None
+            open_manifest_folder.grid_remove()
+            messagebox.showerror("无法打开清单文件夹", "刚另存的文件或源记录已变化。请重新另存。", parent=window)
+            return
+        try:
+            os.startfile(str(folder), "open")
+        except OSError:
+            messagebox.showerror("无法打开清单文件夹", "Windows 未能打开文件夹；清单仍在原处。", parent=window)
+
+    open_manifest_folder = None
+    if os.name == "nt":
+        open_manifest_folder = ttk.Button(body, text="打开刚另存的清单文件夹", name="open_staged_manifest_folder",
+                                          command=reveal_staged_manifest)
+        open_manifest_folder.grid(row=8, columnspan=2, sticky="w", pady=(6, 0))
+        open_manifest_folder.grid_remove()
 
     manifest_button = ttk.Button(body, text="另存 MOD 清单…", name="stage_manifest",
                                  command=stage_selected_manifest, state="disabled")

@@ -49,3 +49,21 @@ def stage_local_manifest(library: Path, record: tuple[str, int, str]) -> Path:
             pass
         raise
     return target
+
+
+def checked_staged_manifest_folder(library: Path, path: Path, record: tuple[str, int, str]) -> Path:
+    """Use only the recent, unchanged handoff and its exact originating record."""
+    mod_id, version, digest = record
+    profile.need(profile.identity(mod_id) and profile.version(version)
+                 and isinstance(digest, str) and profile.DIGEST.fullmatch(digest),
+                 "无效的本地 MOD 记录")
+    library = private_library(library)
+    parent = private_library(library.parent)
+    folder = path.parent
+    profile.need(folder.parent == parent and folder.name.startswith("mira-mod-export-")
+                 and path.name == mod_id + ".json", "不是刚刚另存的清单")
+    private_library(folder)
+    source = _small_file(library / (digest + ".json"), profile.MAX)
+    staged = _small_file(path, profile.MAX)
+    profile.need(staged == source and sha256(source).hexdigest() == digest, "源清单或交接文件已变化")
+    return folder
