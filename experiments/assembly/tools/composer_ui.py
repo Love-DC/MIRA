@@ -337,6 +337,36 @@ class ModExportIDDialog(simpledialog.Dialog):
         self.result = self.valid_id
 
 
+class PresetActionDialog(simpledialog.Dialog):
+    """The same verified preset can be applied or played once; neither is implicit."""
+
+    def __init__(self, parent, description, *, can_apply=True):
+        self.description = description
+        self.can_apply = can_apply
+        super().__init__(parent, title="选择如何使用此预设")
+
+    def body(self, master):
+        ttk.Label(master, text=self.description, wraplength=430, justify="left",
+                  padding=(10, 8)).pack(anchor="w")
+
+    def buttonbox(self):
+        box = ttk.Frame(self)
+        box.pack(padx=8, pady=(0, 8))
+        for name, text, action in (("apply_draft", "只应用到草稿", "apply"),
+                                   ("play_temporary", "临时试玩", "play")):
+            button = ttk.Button(box, name=name, text=text, command=lambda action=action: self._choose(action))
+            button.pack(side="left", padx=(0, 6))
+            if action == "apply" and not self.can_apply:
+                button.state(["disabled"])
+        self.initial_focus = ttk.Button(box, name="cancel_preset", text="取消", command=self.cancel)
+        self.initial_focus.pack(side="left")
+        self.bind("<Escape>", self.cancel)
+
+    def _choose(self, action):
+        self.result = action
+        self.cancel()
+
+
 class LocalModDialog(simpledialog.Dialog):
     def __init__(self, parent, choices, preview_effect, *, choose_dependency=False, receive_support=None):
         self.choices = choices
@@ -1276,21 +1306,44 @@ class Composer(ttk.Frame):
         try:
             adapter = self._mod_adapter()
             draft = self._draft_selection()
-            updated, choices = adapter.prepare_preset_trial(self.mod_library, preset, draft)
+            names = self.scout_names
+            paired = self.paired_root is not None and self.preview_configured
+            reviewed = adapter.snapshot_preset_trial(self.mod_library, preset, draft, names)
+            updated, choices = json.loads(reviewed.trial_bytes), reviewed.choices
             route = updated["routes"]
             fog = NO_FOG if updated["fog"] is None else updated["fog"]
             if route not in self.routes["values"] or fog not in self.fog["values"]:
                 raise ValueError("这个版本的组装实验不支持该组件。")
-            if route == self.routes.get() and fog == self.fog.get():
-                self.status.set("这个预设与当前草稿的选项相同。")
+            same = route == self.routes.get() and fog == self.fog.get()
+            if paired:
+                pins = "\n".join(f"{choice.mod_id} · 版本 {choice.version}\nSHA-256：{choice.sha256}"
+                                 for choice in choices)
+                action = PresetActionDialog(self.winfo_toplevel(),
+                    f"寻路：{ROUTE_COMPONENT_DETAILS[route]}\n战争迷雾：{FOG_EFFECTS[updated['fog']]}\n\n"
+                    f"{pins}\n\n"
+                    "只应用到草稿不会启动游戏。临时试玩只开配套播放器，不改草稿或读写进度。"
+                    "\n两个选项都不会启用 MOD 或改原预设。",
+                    can_apply=not same).result
+                if action not in ("apply", "play"):
+                    return
+            else:
+                if same:
+                    self.status.set("这个预设与当前草稿的选项相同。")
+                    return
+                if not messagebox.askokcancel("只改当前草稿？",
+                                              mod_player_changes(draft, updated) + "\n不启用 MOD、不保存、不启动试玩。",
+                                              parent=self.winfo_toplevel(), default=messagebox.CANCEL):
+                    return
+                action = "apply"
+            if action == "play" and self._preview_running():
+                self.status.set("请先关闭当前试玩，再临时试玩这份预设。")
                 return
-            if not messagebox.askokcancel("只改当前草稿？",
-                                          mod_player_changes(draft, updated) + "\n不启用 MOD、不保存、不启动试玩。",
-                                          parent=self.winfo_toplevel(), default=messagebox.CANCEL):
+            verified = adapter.confirm_preset_trial(
+                self.mod_library, preset, self._draft_selection(), self.scout_names, reviewed)
+            if action == "play":
+                self._start_volatile_preview(verified, reviewed.scout_names)
+                self.status.set("已启动预设的临时试玩。不读写原进度，不会保存或修改草稿。")
                 return
-            if (self._draft_selection() != draft
-                    or adapter.prepare_preset_trial(self.mod_library, preset, draft) != (updated, choices)):
-                raise ValueError("草稿或预设在确认前已变化，请重新选择。")
         except FileNotFoundError as exc:
             # Reuse the desktop's exact-pin review only on the failure path.
             try:
