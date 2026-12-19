@@ -42,11 +42,43 @@ FOG_COMPONENT_DETAILS = {
     "shadow_fog": "阻挡物遮住视野（Albert Ford · CC0 1.0）",
     NO_FOG: "不加载迷雾组件",
 }
+# Only these explicit, shipped notices are eligible, never anything read from a work package.
+_COMPONENT_SOURCE_NOTICES = {
+    "external": ("GridSearch.md", "GridSearch-LICENSE.txt"),
+    "shadow_fog": ("SymmetricShadowcasting.md", "SymmetricShadowcasting-CC0.txt"),
+}
 SITE_TITLES = ("东侧中继站", "下游中继站", "分站值守")
 RELAY_EFFECTS = {"east_relay": "东侧单站", "lower_relay": "下游单站", "split_relay": "双站各一人"}
 FOG_EFFECTS = {None: "关闭", "simple_fog": "基础", "shadow_fog": "遮挡"}
 CATALOG = compose.DEMO / "components.json"
 DEFAULT_PARENT = compose.DEMO / "composition.json"
+
+
+def _component_source_text(routes, fog):
+    sections = ["以下仅为当前选项中随 MIRA 提供的组件公告。"
+                "组件许可不代表整张地图或收到的作品可再发布；请另向作品权利人核对。"]
+    for slot, selected in (("寻路", routes), ("迷雾", fog)):
+        title = f"{slot} · {selected}"
+        names = _COMPONENT_SOURCE_NOTICES.get(selected, ())
+        if not names:
+            text = "未加载迷雾组件。" if selected == NO_FOG else "没有可在此核对的独立来源公告；不推断许可。"
+            sections.append(f"{title}\n{text}")
+            continue
+        try:
+            contents = []
+            for name in names:
+                path = compose.DEMO / "upstream" / name
+                if path.resolve(strict=True) != path or not path.is_file():
+                    raise ValueError("not the bundled file")
+                with path.open("rb") as stream:
+                    content = stream.read(16_385)
+                if len(content) > 16_384:
+                    raise ValueError("oversized notice")
+                contents.append(content.decode("utf-8").strip())
+        except (OSError, ValueError, RuntimeError):
+            contents = ["本机缺少或无法读取随附的来源公告。不要将该组件视为已核对许可。"]
+        sections.append(f"{title}\n" + "\n\n".join(contents))
+    return "\n\n".join(sections)
 
 
 def player_changes(original, terrain, fog, relay):
@@ -685,6 +717,9 @@ class Composer(ttk.Frame):
         self.copy_changes_button = ttk.Button(
             body, name="copy_work_changes", text="复制草稿改动摘要", command=self._copy_work_changes,
         )
+        component_sources = ttk.Button(
+            body, name="component_sources", text="查看当前组件来源与许可…", command=self._show_component_sources,
+        )
         detail_labels = (self.origin_label, self.status_label, self.preview_label, help_label)
 
         def wrap_text(event):
@@ -711,13 +746,15 @@ class Composer(ttk.Frame):
             canvas.yview_scroll(direction, "pages")
             return "break"
 
-        for row, label in zip((0, 1, 2, 5), detail_labels):
+        for row, label in zip((0, 1, 2, 6), detail_labels):
             label.grid(row=row, column=0, sticky="ew", pady=(0, 3 if row < 3 else 0))
         self.copy_lineage_button.grid(row=3, column=0, sticky="w", pady=(0, 4))
         self.copy_lineage_button.grid_remove()
         self.copy_changes_button.grid(row=4, column=0, sticky="w", pady=(0, 4))
         self.copy_changes_button.grid_remove()
-        for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button, *detail_labels):
+        component_sources.grid(row=5, column=0, sticky="w", pady=(0, 4))
+        for widget in (canvas, body, self.copy_lineage_button, self.copy_changes_button,
+                       component_sources, *detail_labels):
             widget.bind("<MouseWheel>", wheel)
             widget.bind("<Button-4>", wheel)
             widget.bind("<Button-5>", wheel)
@@ -726,6 +763,19 @@ class Composer(ttk.Frame):
         canvas.bind("<Configure>", wrap_text)
         body.bind("<Configure>", resize_view)
         self.status.trace_add("write", lambda *_args: canvas.yview_moveto(0))
+
+    def _show_component_sources(self):
+        from tkinter.scrolledtext import ScrolledText
+
+        parent = self.winfo_toplevel()
+        window = tk.Toplevel(parent)
+        window.title("当前组件来源与许可")
+        window.transient(parent)
+        details = ScrolledText(window, width=70, height=17, wrap="word", name="component_source_text")
+        details.insert("1.0", _component_source_text(self.routes.get(), self.fog.get()))
+        details.configure(state="disabled")
+        details.pack(fill="both", expand=True, padx=12, pady=12)
+        ttk.Button(window, text="关闭", command=window.destroy).pack(anchor="e", padx=12, pady=(0, 12))
 
     def _new(self):
         if self.parent_value is not None and self._draft_state() != self._clean_draft:
