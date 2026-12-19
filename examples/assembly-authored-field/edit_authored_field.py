@@ -58,6 +58,8 @@ class FieldGrid:
         if old in "AB":
             raise ValueError("先移动占用这一格的侦察员。两名侦察员不能共用一格。")
         if mark in "AB":
+            if old == "#":
+                raise ValueError("出生点不能放在墙上。请先用空地工具擦掉墙，再移动侦察员。")
             for row in self.rows:
                 if mark in row:
                     row[row.index(mark)] = "."

@@ -204,6 +204,84 @@ class ModImportUITests(unittest.TestCase):
             self.assertFalse(reveal.winfo_viewable())
             self.assertEqual(list(parent.glob("mira-mod-export-*/maker.test.json")), [staged])
 
+    @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
+    def test_library_single_zip_import_reveals_exact_row_without_replacing_selection_or_keyboard_anchor(self):
+        import tkinter as tk
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        library = parent / LIBRARY_NAME
+        library.mkdir(mode=0o700)
+
+        def make(name, factor):
+            source = parent / "source.json"
+            source.write_text(json.dumps({"schema": 1, "id": name, "version": 1, "default_enabled": False,
+                                          "provider": "content", "work_time_factor": factor}), encoding="utf-8")
+            raw, descriptor = validate(source)
+            output = parent / "selection.zip"
+            output.write_bytes(archive(raw, descriptor))
+            return output, descriptor["sha256"]
+
+        for index in range(24):
+            existing, _ = make(f"maker.mod{index:02d}", 1)
+            import_package(existing, library)
+        original, original_digest = make("studio.finale", 1)
+        import_package(original, library)
+        candidate, candidate_digest = make("studio.finale", 2)
+        self.assertNotEqual(original_digest, candidate_digest)
+        offered = parent / "offered.zip"
+        candidate.rename(offered)
+
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        show_library(root, parent)
+        root.update()
+        window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
+        body = window.nametowidget("library")
+        listing = body.nametowidget("records")
+        add = body.nametowidget("import_single_zip")
+        listing.selection_set(1)
+        listing.selection_set(3)
+        listing.activate(3)
+        listing.selection_anchor(1)
+        listing.event_generate("<<ListboxSelect>>")
+        root.update()
+        prior = tuple(listing.get(index) for index in listing.curselection())
+        active = listing.get(listing.index("active"))
+        anchor = listing.get(listing.index("anchor"))
+        self.assertIsNone(listing.bbox(listing.size() - 1))
+
+        def click():
+            for event in ("<Enter>", "<ButtonPress-1>", "<ButtonRelease-1>"):
+                add.event_generate(event, x=8, y=8)
+                root.update()
+
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(offered)), \
+             patch("tkinter.messagebox.showinfo") as receipt:
+            click()
+            receipt.assert_called_once()
+        matched = next(index for index, row in enumerate(listing.get(0, "end"))
+                       if row.startswith(candidate_digest[:12]))
+        self.assertIsNotNone(listing.bbox(matched))
+        self.assertNotIn(matched, listing.curselection())
+        self.assertEqual(tuple(listing.get(index) for index in listing.curselection()), prior)
+        self.assertEqual(listing.get(listing.index("active")), active)
+        self.assertEqual(listing.get(listing.index("anchor")), anchor)
+        self.assertEqual(listing.size(), 26)
+
+        listing.yview_moveto(0)
+        root.update()
+        viewport = listing.yview()
+        with patch("tkinter.filedialog.askopenfilename", return_value=""):
+            click()
+        bad = parent / "not-a-mod.zip"
+        bad.write_bytes(b"invalid package")
+        with patch("tkinter.filedialog.askopenfilename", return_value=str(bad)), \
+             patch("tkinter.messagebox.showerror") as warning:
+            click()
+            warning.assert_called_once()
+        self.assertEqual(listing.yview(), viewport)
+        self.assertEqual(tuple(listing.get(index) for index in listing.curselection()), prior)
+
     def test_dialog_selection_reaches_real_import(self):
         with TemporaryDirectory() as tmp:
             parent = Path(tmp)
@@ -1710,7 +1788,7 @@ class ModImportUITests(unittest.TestCase):
         self.assertEqual(list(library.iterdir()), [])
 
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
-    def test_received_zip_wrong_version_uses_explicit_local_fingerprint_and_saves_derivative(self):
+    def test_library_received_zip_wrong_version_uses_explicit_local_fingerprint_and_saves_derivative(self):
         import tkinter as tk
 
         parent, library, folder, single = self._received_dependency_fixture()

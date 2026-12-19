@@ -246,8 +246,25 @@ def show_library(root, parent):
         refresh_selection()
 
     def import_one_zip():
-        choose_and_import(window, parent)
+        imported = choose_and_import(window, parent)
+        if imported is None:
+            return
+        # Remember the existing keyboard cursor and range anchor by identity,
+        # because refreshing the sorted list may move those rows.
+        position = {}
+        if records:
+            position = {mark: records[listing.index(mark)] for mark in ("active", "anchor")}
         refresh_library(keep_selection=True)
+        for mark, record in position.items():
+            if record in records:
+                index = records.index(record)
+                if mark == "active":
+                    listing.activate(index)
+                else:
+                    listing.selection_anchor(index)
+        exact = (imported["id"], imported["version"], imported["sha256"])
+        if exact in records:
+            listing.see(records.index(exact))
 
     def return_to_records():
         window.lift()
@@ -838,6 +855,7 @@ def choose_and_import(root, parent):
         return
     messagebox.showinfo("MOD 已导入预览库",
                         f"{result['id']} · 版本 {result['version']}\n未启用，未写入游戏。", parent=root)
+    return result
 
 
 def add_mod_import_button(parent_widget, root, private_parent):
