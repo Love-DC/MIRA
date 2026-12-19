@@ -8,8 +8,8 @@ from authored_board import read_board
 from edit_authored_field import FieldEditor
 
 
-def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board):
-    """Return the editor in its own Toplevel; the host keeps its close protocol."""
+def read_bundled_field():
+    """Read the exact fixed resource that the hosted canvas opens."""
     if getattr(sys, "frozen", False):
         fixture = Path(sys._MEIPASS) / "authored-field" / "field.txt"
     else:
@@ -20,7 +20,12 @@ def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board):
             raise ValueError("The bundled map must be an ordinary file.")
         return path
 
-    initial = read_board(fixture, local_path=admit_bundle_file)
+    return read_board(fixture, local_path=admit_bundle_file)
+
+
+def open_hosted_field_editor(parent, *, admit_local_path, play_verified_board):
+    """Return the editor in its own Toplevel; the host keeps its close protocol."""
+    initial = read_bundled_field()
     child = tk.Toplevel(parent)
     try:
         return FieldEditor(child, initial_board=initial,
