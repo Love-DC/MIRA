@@ -87,6 +87,7 @@ class FieldEditor(ttk.Frame):
         self._stroke = None
         self._stroke_recorded = False
         self._undo = deque(maxlen=20)
+        self._redo = deque(maxlen=20)
         self.show_connections = tk.BooleanVar(master=root, value=False)
         root.title("Assembly · 自制地图")
         root.protocol("WM_DELETE_WINDOW", self._close_window)
@@ -97,6 +98,8 @@ class FieldEditor(ttk.Frame):
             ttk.Radiobutton(bar, text=label, variable=self.tool, value=mark).pack(side="left", padx=(0, 8))
         self.undo_button = ttk.Button(bar, text="撤销上一笔", command=self.undo_stroke)
         self.undo_button.pack(side="left", padx=(8, 0))
+        self.redo_button = ttk.Button(bar, text="重做上一笔", command=self.redo_stroke)
+        self.redo_button.pack(side="left", padx=(6, 0))
         self.canvas = tk.Canvas(self, width=32 * CELL, height=24 * CELL, highlightthickness=0, borderwidth=0)
         self.canvas.pack(pady=8)
         self.canvas.bind("<ButtonPress-1>", self._paint)
@@ -157,6 +160,7 @@ class FieldEditor(ttk.Frame):
             self._draw_connectivity()
         ready = "normal" if self.saved is not None and self.field.bytes() == self.baseline else "disabled"
         self.undo_button.configure(state="normal" if self._undo else "disabled")
+        self.redo_button.configure(state="normal" if self._redo else "disabled")
         self.play_button.configure(state=ready)
         self.copy_play_button.configure(state=ready)
         self.paste_play_button.configure(state=ready)
@@ -195,6 +199,7 @@ class FieldEditor(ttk.Frame):
         if changed:
             if previous is not None:
                 self._undo.append(previous)
+                self._redo.clear()
                 self._stroke_recorded = True
             self.status.set("地图已修改；先另存再试玩。")
             self._draw()
@@ -218,19 +223,27 @@ class FieldEditor(ttk.Frame):
 
     def _forget_strokes(self):
         self._undo.clear()
+        self._redo.clear()
         self._stroke = None
         self._stroke_recorded = False
 
     def undo_stroke(self):
-        if not self._undo:
+        self._restore_stroke(self._undo, self._redo, "已撤销上一笔")
+
+    def redo_stroke(self):
+        self._restore_stroke(self._redo, self._undo, "已重做上一笔")
+
+    def _restore_stroke(self, source, destination, message):
+        if not source:
             return
-        self.field = FieldGrid(self._undo.pop())
+        destination.append(self.field.bytes())
+        self.field = FieldGrid(source.pop())
         self._stroke = None
         self._stroke_recorded = False
         if self.saved is not None and self.field.bytes() == self.baseline:
-            self.status.set("已撤销上一笔，当前地图与已保存文件一致。")
+            self.status.set(f"{message}，已回到上次打开或另存时的地图。")
         else:
-            self.status.set("已撤销上一笔；没有写入文件。")
+            self.status.set(f"{message}；没有写入文件。")
         self._draw()
 
     def confirm_close(self):
