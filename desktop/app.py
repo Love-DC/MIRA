@@ -705,7 +705,7 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
             f"回退目标：{target.version}（发行序号 {target.sequence}）\n\n"
             "通过验证后才会切换版本，不会自动启动应用。",
             parent=root, default="no",
-        ):
+        ) or listing.curselection() != picked or pending_operation is not None:
             return
 
         def rollback():
