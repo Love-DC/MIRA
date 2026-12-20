@@ -33,6 +33,14 @@ class ImportedWork:
     declared_upstream: str | None
 
 
+@dataclass(frozen=True)
+class RecoveryOffer:
+    source_sha256: str
+    slot: str
+    missing_id: str
+    replacements: tuple[str, ...]
+
+
 def _fingerprint(value):
     if not isinstance(value, str) or len(value) != 64 or any(c not in "0123456789abcdef" for c in value):
         raise ValueError("lineage must be one lowercase SHA-256 fingerprint")
@@ -178,23 +186,45 @@ def _read_work_members(package):
     return members, sha256(raw).hexdigest(), declared_upstream
 
 
-def derive_missing_component(package, destination, *, slot, replacement):
-    """Write a new offline derivative for one explicitly replaced missing component."""
-    if slot not in ("terrain", "routes", "fog") or not isinstance(replacement, str):
-        raise ValueError("choose one replacement for terrain, routes or fog")
-    target = _package_path(destination)
-    members, source_fingerprint, _ = _read_work_members(package)
+def _recovery_offer(members, source_fingerprint):
     recipe, _ = _validate(members, check_components=False)
     root = compose_demo.DEMO
     providers = compose_demo._providers(root / "components.json")
     try:
         compose_demo._check(root, providers, recipe)
     except compose_demo.ComponentUnavailable as error:
-        if error.slot != slot:
+        slot = error.slot
+        if slot not in ("terrain", "routes", "fog"):
             raise
     else:
-        raise ValueError("the selected component is already available")
-    child = compose_demo.validated_derivative(root, providers, recipe, **{slot: replacement})
+        raise ValueError("the package has no unavailable recoverable component")
+    choices = []
+    for provider_id in sorted(providers):
+        try:
+            compose_demo.validated_derivative(root, providers, recipe, **{slot: provider_id})
+        except ValueError:
+            continue
+        choices.append(provider_id)
+    return RecoveryOffer(source_fingerprint, slot, recipe[slot], tuple(choices)), recipe, providers
+
+
+def inspect_missing_component(package):
+    """List complete local replacements without extracting or modifying any file."""
+    members, source_fingerprint, _ = _read_work_members(package)
+    offer, _, _ = _recovery_offer(members, source_fingerprint)
+    return offer
+
+
+def derive_missing_component(package, destination, *, slot, replacement, expected_source_sha256):
+    """Write a new offline derivative from a still-current explicit recovery offer."""
+    target = _package_path(destination)
+    members, source_fingerprint, _ = _read_work_members(package)
+    if source_fingerprint != _fingerprint(expected_source_sha256):
+        raise ValueError("received package changed; re-open its recovery choices")
+    offer, recipe, providers = _recovery_offer(members, source_fingerprint)
+    if slot != offer.slot or replacement not in offer.replacements:
+        raise ValueError("choose a verified local replacement for the unavailable component")
+    child = compose_demo.validated_derivative(compose_demo.DEMO, providers, recipe, **{slot: replacement})
     members[RECIPE] = json.dumps(child, ensure_ascii=True).encode("ascii")
     members[LINEAGE] = json.dumps(
         {"upstream_sha256": source_fingerprint}, separators=(",", ":"),
