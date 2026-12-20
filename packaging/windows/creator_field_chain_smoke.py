@@ -235,12 +235,15 @@ def main():
         choose(creator, editor, at["open"], OPEN, received)
         if window(PLAYER):
             raise RuntimeError("Opening B implicitly started the Player")
-        witness_stage("launch-paired-player")
+        witness_stage("play-click")
         click(editor, at["play"], "explicit paired play of received B")
+        witness_stage("player-window")
         handle = owned(PLAYER, player)
+        witness_stage("recipe-readable")
         recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
                           "live received-work recipe")
         value = json.loads(recipe.read_bytes())
+        witness_stage("recipe-route-fog-match")
         if value["routes"] != "grid_astar" or value["fog"] is not None:
             raise RuntimeError("Cold recipient did not preserve B's exact route/fog")
         witness_stage("verify-B-render")
