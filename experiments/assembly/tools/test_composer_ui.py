@@ -343,6 +343,49 @@ class ComposerTest(unittest.TestCase):
                     self.assertIsNone(ui.saved_preview)
                     self.assertEqual(support.read_bytes(), before[support.name])
 
+    def test_explicit_package_derivation_keeps_source_and_binds_original_fingerprint(self):
+        from hashlib import sha256
+        import share_assembly
+
+        original_recipe = json.loads(self.original)
+        package = self.child.with_name("source" + share_assembly.SUFFIX)
+        output = self.child.with_name("derived" + share_assembly.SUFFIX)
+        recipe = {**original_recipe, "routes": "creator.missing_routes"}
+        raw = share_assembly._archive({share_assembly.RECIPE: json.dumps(recipe).encode()})
+        package.write_bytes(raw)
+        with self.assertRaises(ValueError):
+            share_assembly.open_work(package, self.child.parent / "refused")
+        with self.assertRaises(ValueError):
+            share_assembly.derive_missing_component(package, output, slot="fog", replacement="none")
+        self.assertFalse(output.exists())
+        share_assembly.derive_missing_component(
+            package, output, slot="routes", replacement=original_recipe["routes"])
+        received = share_assembly.open_work(output, self.child.parent / "derived")
+        self.assertEqual(json.loads(received.composition.read_bytes()), original_recipe)
+        self.assertEqual(received.declared_upstream, sha256(raw).hexdigest())
+        previous = output.read_bytes()
+        with self.assertRaises(FileExistsError):
+            share_assembly.derive_missing_component(
+                package, output, slot="routes", replacement=original_recipe["routes"])
+        self.assertEqual(output.read_bytes(), previous)
+        self.assertEqual(package.read_bytes(), raw)
+
+    def test_explicit_package_derivation_rejects_archive_path_before_output(self):
+        from zipfile import ZipFile
+        import share_assembly
+
+        original = json.loads(self.original)
+        package = self.child.with_name("unsafe" + share_assembly.SUFFIX)
+        output = self.child.with_name("blocked" + share_assembly.SUFFIX)
+        with ZipFile(package, "w") as archive:
+            archive.writestr(share_assembly.RECIPE,
+                             json.dumps({**original, "routes": "creator.missing_routes"}))
+            archive.writestr("../lineage.json", b"{}")
+        with self.assertRaises(ValueError):
+            share_assembly.derive_missing_component(
+                package, output, slot="routes", replacement=original["routes"])
+        self.assertFalse(output.exists())
+
     def test_cold_open_unavailable_component_offers_next_steps_and_keeps_draft(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

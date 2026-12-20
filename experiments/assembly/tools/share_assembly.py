@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import stat
+from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZIP_STORED, ZipFile, ZipInfo
 
 if __package__:
@@ -61,11 +62,12 @@ def _json(payload):
     return json.loads(payload.decode("utf-8"), object_pairs_hook=unique)
 
 
-def _validate(members):
+def _validate(members, *, check_components=True):
     recipe = _json(members[RECIPE])
     if not isinstance(recipe, dict) or type(recipe.get("schema")) is not int or recipe["schema"] not in (1, 2):
         raise ValueError("expected a schema-1 or schema-2 Assembly composition")
-    compose_demo._check(compose_demo.DEMO, compose_demo._providers(compose_demo.DEMO / "components.json"), recipe)
+    if check_components:
+        compose_demo._check(compose_demo.DEMO, compose_demo._providers(compose_demo.DEMO / "components.json"), recipe)
     display_names = ()
     if NAMES in members:
         names = _json(members[NAMES])
@@ -147,8 +149,8 @@ def copy_work(package, destination, *, fingerprint):
     return destination
 
 
-def open_work(package, destination):
-    """Read one package and bind its fingerprint to the exact validated bytes."""
+def _read_work_members(package):
+    """Check canonical archive bytes and lineage without extracting anything."""
     raw = _read_regular(_package_path(package), PACKAGE_LIMIT)
     members = {}
     with ZipFile(io.BytesIO(raw)) as archive:
@@ -167,13 +169,55 @@ def open_work(package, destination):
                 raise ValueError("Assembly package size mismatch")
     if RECIPE not in members or raw != _archive(members):
         raise ValueError("not a canonical Assembly work package")
-    _validate(members)
     declared_upstream = None
     if LINEAGE in members:
         record = _json(members.pop(LINEAGE))
         if not isinstance(record, dict) or set(record) != {"upstream_sha256"}:
             raise ValueError("lineage must contain only upstream_sha256")
         declared_upstream = _fingerprint(record["upstream_sha256"])
+    return members, sha256(raw).hexdigest(), declared_upstream
+
+
+def derive_missing_component(package, destination, *, slot, replacement):
+    """Write a new offline derivative for one explicitly replaced missing component."""
+    if slot not in ("terrain", "routes", "fog") or not isinstance(replacement, str):
+        raise ValueError("choose one replacement for terrain, routes or fog")
+    target = _package_path(destination)
+    members, source_fingerprint, _ = _read_work_members(package)
+    recipe, _ = _validate(members, check_components=False)
+    root = compose_demo.DEMO
+    providers = compose_demo._providers(root / "components.json")
+    try:
+        compose_demo._check(root, providers, recipe)
+    except compose_demo.ComponentUnavailable as error:
+        if error.slot != slot:
+            raise
+    else:
+        raise ValueError("the selected component is already available")
+    child = compose_demo.validated_derivative(root, providers, recipe, **{slot: replacement})
+    members[RECIPE] = json.dumps(child, ensure_ascii=True).encode("ascii")
+    members[LINEAGE] = json.dumps(
+        {"upstream_sha256": source_fingerprint}, separators=(",", ":"),
+    ).encode("ascii")
+    _validate(members)
+    if any(len(payload) > LIMITS[name] for name, payload in members.items()):
+        raise ValueError("derivative entry exceeds its package limit")
+    archive = _archive(members)
+    if len(archive) > PACKAGE_LIMIT:
+        raise ValueError("derivative exceeds the package limit")
+    # Publish a complete file atomically, never replacing an existing name.
+    # A filesystem without hard links fails closed.
+    with TemporaryDirectory(prefix=".mira-derive-", dir=target.parent) as folder:
+        candidate = Path(folder) / "work.zip"
+        candidate.write_bytes(archive)
+        os.link(candidate, target)
+    return target
+
+
+def open_work(package, destination):
+    """Read one package and bind its fingerprint to the exact validated bytes."""
+    members, fingerprint, declared_upstream = _read_work_members(package)
+    _validate(members)
     destination = Path(destination)
     destination.mkdir()
     try:
@@ -184,7 +228,7 @@ def open_work(package, destination):
         except OSError:
             pass
         raise
-    return ImportedWork(destination / RECIPE, sha256(raw).hexdigest(), declared_upstream)
+    return ImportedWork(destination / RECIPE, fingerprint, declared_upstream)
 
 
 def unpack(package, destination):
