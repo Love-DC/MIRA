@@ -76,6 +76,37 @@ def recipient_derive_dialog(creator, editor):
     return handle
 
 
+def received_board_ready(editor, samples):
+    """Read fixed public fixture colors; a dismissed picker is not load evidence."""
+    user.GetDC.argtypes, user.GetDC.restype = (W.HWND,), W.HDC
+    user.ReleaseDC.argtypes = (W.HWND, W.HDC)
+    gdi = ctypes.WinDLL("gdi32", use_last_error=True)
+    gdi.GetPixel.argtypes = (W.HDC, ctypes.c_int, ctypes.c_int)
+    gdi.GetPixel.restype = W.DWORD
+
+    def ready():
+        if user.GetForegroundWindow() != editor:
+            return False
+        desktop = user.GetDC(None)
+        if not desktop:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            for x, y, expected in samples:
+                point = W.POINT(x, y)
+                if not user.ClientToScreen(editor, ctypes.byref(point)):
+                    return False
+                color = gdi.GetPixel(desktop, point.x, point.y)
+                if color == 0xFFFFFFFF or any(
+                        abs(((color >> shift) & 255) - ((expected >> shift) & 255)) > 5
+                        for shift in (0, 8, 16)):
+                    return False
+            return True
+        finally:
+            user.ReleaseDC(None, desktop)
+
+    return ready
+
+
 def close(handle, title):
     if not user.PostMessageW(handle, 0x0010, 0, 0):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -221,8 +252,8 @@ def calibrate(creator):
     import tkinter as tk
     from tkinter import ttk
     from composer_ui import Composer
-    from hosted_field_editor import open_hosted_field_editor
-    from edit_authored_field import CELL
+    from hosted_field_editor import open_hosted_field_editor, read_bundled_field
+    from edit_authored_field import CELL, COLORS
 
     root = tk.Tk()
     try:
@@ -235,6 +266,11 @@ def calibrate(creator):
         values = {name: button_offset(child, getattr(tool, widget)) for name, widget in (
             ("blank", "new_blank_button"), ("open", "open_button"), ("save", "save_work_button"),
             ("play", "play_work_button"))}
+        for name, widget in (("open", tool.open_button), ("save", tool.save_work_button),
+                             ("play", tool.play_work_button)):
+            x, y = values[name]
+            if child.winfo_containing(child.winfo_rootx() + x, child.winfo_rooty() + y) is not widget:
+                raise RuntimeError("Cold Creator source calibration missed " + name)
         for name in ("routes", "fog"):
             var = getattr(tool, name)
             widget = next(w for w in tool.copy_play_button.master.winfo_children()
@@ -245,6 +281,14 @@ def calibrate(creator):
         cy = tool.canvas.winfo_rooty() - child.winfo_rooty()
         values.update(edit=edit, wall_a=(cx + 5 * CELL + CELL // 2, cy + 5 * CELL + CELL // 2),
                       wall_c=(cx + 6 * CELL + CELL // 2, cy + 5 * CELL + CELL // 2))
+        fixture_cells = ((5, 5, "#"), (12, 5, "."), (6, 5, "."))
+        stock = read_bundled_field().decode("ascii").splitlines()
+        if sum(stock[y][x] != mark for x, y, mark in fixture_cells) < 2:
+            raise RuntimeError("Cold fixture needs two canvas samples distinct from the bundled map")
+        # Tk RGB byte order becomes a Windows COLORREF (low byte red).
+        values["recipient_board"] = tuple(
+            (cx + x * CELL + 3, cy + y * CELL + 3, int.from_bytes(bytes.fromhex(COLORS[mark][1:]), "little"))
+            for x, y, mark in fixture_cells)
         return values
     finally:
         root.destroy()
@@ -358,6 +402,15 @@ def main():
             raise RuntimeError("Cold recipient inbox must contain only B")
         witness_stage("receive-B")
         choose(creator, editor, at["open"], OPEN, received)
+        if window(PLAYER):
+            raise RuntimeError("Opening B implicitly started the Player")
+        foreground(editor, "cold editor after native Open")
+        try:
+            wait_for(received_board_ready(editor, at["recipient_board"]), "cold B board rendered in Creator")
+        except RuntimeError:
+            print("MIRA_FIELD_CHAIN cold_board=not_observed", flush=True)
+            raise
+        print("MIRA_FIELD_CHAIN cold_board=received", flush=True)
         if window(PLAYER):
             raise RuntimeError("Opening B implicitly started the Player")
         witness_stage("receive-B-derive-dialog")
