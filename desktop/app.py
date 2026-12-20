@@ -227,7 +227,11 @@ def make_window(rows, *, trusted=False, mod_import_root=None, platform_check_dir
 
     body.bind("<Tab>", move_detail_focus)
     body.bind("<Shift-Tab>", lambda event: move_detail_focus(event, backward=True))
-    empty_detail = "未加载应用目录。Windows 用户可从开始菜单打开「MIRA Preview」，查看随预览版提供的应用目录。"
+    empty_detail = ("已验证的签名目录没有应用。" if trusted else "当前本地目录没有应用。")
+    if not trusted:
+        empty_detail += "\nWindows 用户可从开始菜单打开「MIRA Preview」，查看随预览版提供的应用目录。"
+    if windows_library:
+        empty_detail += "\n如果你已有 Steam 游戏，可以用左下方的「Steam 快捷方式」手动添加入口。"
     show_detail(empty_detail)
     preview_toolbar = None
     if prepare_private_mod_parent is not None and mod_import_root is None:
