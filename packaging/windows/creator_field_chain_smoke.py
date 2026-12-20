@@ -23,12 +23,56 @@ PLAYER = "MIRA Assembly Field"
 OPEN = "打开地图或场地作品"
 NEW = "保存新场地作品"
 DERIVE = "另存派生场地作品"
+DISCARD = "丢弃草稿？"
 
 
 def owned(title, exe):
     handle = wait_for(lambda: window(title), title)
     if process_path(handle) != exe:
         raise RuntimeError("Unexpected installed window owner: " + title)
+    return handle
+
+
+def checked_click(handle, offset, stage):
+    foreground(handle, stage)
+    user.WindowFromPoint.argtypes = (W.POINT,)
+    user.WindowFromPoint.restype = W.HWND
+    user.GetAncestor.argtypes = (W.HWND, W.UINT)
+    user.GetAncestor.restype = W.HWND
+    point = W.POINT(*offset)
+    if not user.ClientToScreen(handle, ctypes.byref(point)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if user.GetAncestor(user.WindowFromPoint(point), 2) != handle:
+        print("MIRA_FIELD_CHAIN cold_target=window_miss", flush=True)
+        raise RuntimeError("Cold recipient input point is outside the editor")
+    click(handle, offset, stage)
+
+
+def recipient_derive_dialog(creator, editor):
+    # Classify only known application-owned dialogs, never print a native title.
+    # A closed picker alone does not establish that the editor bound the work.
+    def observed():
+        for kind, title in (("derived", DERIVE), ("new_work", NEW), ("discard_prompt", DISCARD)):
+            handle = window(title)
+            if handle and process_path(handle) == creator:
+                return kind, handle
+        return None
+
+    try:
+        kind, handle = wait_for(observed, "cold editor native Save As state")
+    except RuntimeError:
+        active = user.GetForegroundWindow()
+        editor_active = active == editor
+        try:
+            creator_active = bool(active) and process_path(active) == creator
+        except OSError:
+            creator_active = False
+        focus = "editor" if editor_active else "creator_other" if creator_active else "other"
+        print("MIRA_FIELD_CHAIN cold_dialog=none cold_focus=" + focus, flush=True)
+        raise
+    print("MIRA_FIELD_CHAIN cold_dialog=" + kind, flush=True)
+    if kind != "derived":
+        raise RuntimeError("Cold editor did not bind the received work: " + kind)
     return handle
 
 
@@ -236,8 +280,8 @@ def main():
         if window(PLAYER):
             raise RuntimeError("Opening B implicitly started the Player")
         witness_stage("receive-B-derive-dialog")
-        click(editor, at["save"], "verify that B is accepted through the native derived Save As title")
-        dialog = owned(DERIVE, creator)
+        checked_click(editor, at["save"], "verify that B is accepted through the native derived Save As title")
+        dialog = recipient_derive_dialog(creator, editor)
         foreground(dialog, "cancel exact recipient derived Save As")
         keypress(0x1B)
         witness_stage("receive-B-cancel-no-write")
