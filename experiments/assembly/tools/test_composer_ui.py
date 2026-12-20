@@ -353,20 +353,27 @@ class ComposerTest(unittest.TestCase):
         recipe = {**original_recipe, "routes": "creator.missing_routes"}
         raw = share_assembly._archive({share_assembly.RECIPE: json.dumps(recipe).encode()})
         package.write_bytes(raw)
+        offer = share_assembly.inspect_missing_component(package)
+        self.assertEqual((offer.slot, offer.missing_id), ("routes", "creator.missing_routes"))
+        self.assertIn(original_recipe["routes"], offer.replacements)
+        self.assertEqual(offer.source_sha256, sha256(raw).hexdigest())
         with self.assertRaises(ValueError):
             share_assembly.open_work(package, self.child.parent / "refused")
         with self.assertRaises(ValueError):
-            share_assembly.derive_missing_component(package, output, slot="fog", replacement="none")
+            share_assembly.derive_missing_component(
+                package, output, slot="fog", replacement="none", expected_source_sha256=offer.source_sha256)
         self.assertFalse(output.exists())
         share_assembly.derive_missing_component(
-            package, output, slot="routes", replacement=original_recipe["routes"])
+            package, output, slot="routes", replacement=original_recipe["routes"],
+                expected_source_sha256=offer.source_sha256)
         received = share_assembly.open_work(output, self.child.parent / "derived")
         self.assertEqual(json.loads(received.composition.read_bytes()), original_recipe)
         self.assertEqual(received.declared_upstream, sha256(raw).hexdigest())
         previous = output.read_bytes()
         with self.assertRaises(FileExistsError):
             share_assembly.derive_missing_component(
-                package, output, slot="routes", replacement=original_recipe["routes"])
+                package, output, slot="routes", replacement=original_recipe["routes"],
+                expected_source_sha256=offer.source_sha256)
         self.assertEqual(output.read_bytes(), previous)
         self.assertEqual(package.read_bytes(), raw)
 
@@ -383,7 +390,34 @@ class ComposerTest(unittest.TestCase):
             archive.writestr("../lineage.json", b"{}")
         with self.assertRaises(ValueError):
             share_assembly.derive_missing_component(
-                package, output, slot="routes", replacement=original["routes"])
+                package, output, slot="routes", replacement=original["routes"], expected_source_sha256="0" * 64)
+        self.assertFalse(output.exists())
+
+    def test_package_recovery_offer_rejects_changed_source_and_offers_no_partial_fix(self):
+        import share_assembly
+        recipe = {**json.loads(self.original), "routes": "creator.first_missing"}
+        package = self.child.with_name("source" + share_assembly.SUFFIX)
+        output = self.child.with_name("blocked" + share_assembly.SUFFIX)
+
+        def write(recipe):
+            package.write_bytes(share_assembly._archive({share_assembly.RECIPE: json.dumps(recipe).encode()}))
+
+        write(recipe)
+        offer = share_assembly.inspect_missing_component(package)
+        self.assertTrue(offer.replacements)
+        write({**recipe, "routes": "creator.changed_missing"})
+        with self.assertRaisesRegex(ValueError, "package changed"):
+            share_assembly.derive_missing_component(
+                package, output, slot=offer.slot, replacement=offer.replacements[0],
+                expected_source_sha256=offer.source_sha256)
+        self.assertFalse(output.exists())
+        write({**recipe, "fog": "creator.second_missing"})
+        incomplete = share_assembly.inspect_missing_component(package)
+        self.assertEqual(incomplete.replacements, ())
+        with self.assertRaises(ValueError):
+            share_assembly.derive_missing_component(
+                package, output, slot=incomplete.slot, replacement=offer.replacements[0],
+                expected_source_sha256=incomplete.source_sha256)
         self.assertFalse(output.exists())
 
     def test_cold_open_unavailable_component_offers_next_steps_and_keeps_draft(self):
