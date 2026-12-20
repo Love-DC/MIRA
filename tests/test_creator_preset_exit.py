@@ -2,9 +2,10 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from experiments.assembly.tools.composer_ui import Composer
+from experiments.assembly.tools import composer_ui
 
 
 class CreatorPresetExitTests(unittest.TestCase):
@@ -41,3 +42,33 @@ class CreatorPresetExitTests(unittest.TestCase):
 
     def test_old_exit_does_not_replace_status_of_another_action(self):
         self.collect(7, "another action").set.assert_not_called()
+
+class CreatorPresetRetryTests(unittest.TestCase):
+    def test_failure_button_reopens_review_only_when_clicked(self):
+        expected = object()
+        retry = (Path("selected.json"), expected)
+        button, apply = Mock(), Mock()
+        status = Mock()
+        status.get.return_value = "started"
+        view = SimpleNamespace(retry_preset_button=button, status=status, _apply_local_mod_preset=apply)
+        Composer._report_preset_exit(view, "started", 7, retry=retry)
+        apply.assert_not_called()
+        button.configure.call_args.kwargs["command"]()
+        apply.assert_called_once_with(retry=retry)
+
+    def test_changed_review_does_not_show_confirmation_or_launch(self):
+        adapter = Mock()
+        adapter.snapshot_preset_trial.return_value = object()
+        view = SimpleNamespace(
+            mod_library=Path("local-mods"), parent_value={}, scout_names=(),
+            paired_root=Path("paired"), preview_configured=True, status=Mock(),
+            _mod_adapter=lambda: adapter, _draft_selection=lambda: {"routes": "current"},
+            _start_volatile_preview=Mock(),
+        )
+        with patch.object(composer_ui, "PresetActionDialog") as confirm, \
+             patch.object(composer_ui.filedialog, "askopenfilename") as picker:
+            Composer._apply_local_mod_preset(view, retry=(Path("selected.json"), object()))
+        picker.assert_not_called()
+        confirm.assert_not_called()
+        view._start_volatile_preview.assert_not_called()
+        self.assertIn("已变化", view.status.set.call_args.args[0])
