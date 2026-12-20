@@ -700,7 +700,9 @@ class PreviewDetailTkTests(unittest.TestCase):
         self.assertIn("Alt+F4", detail.get("1.0", "end"))
         self.assertEqual(help_button.cget("text"), "返回")
         help_button.invoke()
-        self.assertIn("未加载应用目录", detail.get("1.0", "end"))
+        description = detail.get("1.0", "end")
+        self.assertIn("当前本地目录没有应用。", description)
+        self.assertNotIn("未加载应用目录", description)
 
     @unittest.skipUnless(os.name == "nt", "requires the Windows folder-open action")
     def test_missing_bundle_installed_fixture_folder_opens_only_explicitly_after_recheck(self):
