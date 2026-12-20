@@ -1360,7 +1360,9 @@ class Composer(ttk.Frame):
                 self.mod_library, preset, self._draft_selection(), self.scout_names, reviewed)
             if action == "play":
                 self._start_volatile_preview(verified, reviewed.scout_names)
-                self.status.set("已启动预设的临时试玩。不读写原进度，不会保存或修改草稿。")
+                started = "已启动预设的临时试玩。不读写原进度，不会保存或修改草稿。"
+                self.status.set(started)
+                self._field_failure = self._draft_session, lambda code: self._report_preset_exit(started, code)
                 return
         except FileNotFoundError as exc:
             # Reuse the desktop's exact-pin review only on the failure path.
@@ -1392,6 +1394,10 @@ class Composer(ttk.Frame):
                 self.status.set(f"未试用本地预设：{exc}。请先导入预设所指定的确切 MOD。")
             return
         self._apply_mod_trial_options(route, fog)
+
+    def _report_preset_exit(self, started, exit_code):
+        if self.status.get() == started:
+            self.status.set(f"预设的临时试玩异常退出（{exit_code}）。原草稿和进度未改，可重新选择预设重试。")
 
     def _offer_missing_preset_pin(self, missing):
         pin = missing[0]
