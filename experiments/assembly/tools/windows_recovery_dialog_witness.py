@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import subprocess
 import sys
 import tempfile
 import threading
@@ -125,4 +126,18 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--witness-child"]:
+        main()
+    else:
+        if sys.argv[1:]:
+            raise SystemExit("Usage: windows_recovery_dialog_witness.py")
+        # A native dialog can block the Tk event loop even when the keyboard
+        # helper has reported a failure. Reap only the child we started;
+        # subprocess.run kills and waits for it on timeout.
+        try:
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()), "--witness-child"], timeout=35,
+            )
+        except subprocess.TimeoutExpired:
+            raise SystemExit("Recovery witness timed out; its test process was stopped") from None
+        raise SystemExit(result.returncode)
