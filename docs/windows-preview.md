@@ -6,19 +6,19 @@ Python、Go、Godot 或游戏。
 
 ## 下载一份预览包
 
-- [下载 MIRA Windows 预览 ZIP](https://github.com/Love-DC/MIRA/actions/runs/50441810163/artifacts/17291111585)。
+- [下载 MIRA Windows 预览 ZIP](https://github.com/Love-DC/MIRA/actions/runs/50568225016/artifacts/17341768148)。
   下载页的 ZIP 和解压后的安装器仍沿用 **FrontierHub** 旧名；安装完请在 Windows
   开始菜单搜索 **MIRA Preview**。不需要另外下载测试应用 ZIP。
-- 如 GitHub 要求登录，登录后从上述链接下载，或到[同一构建页面](https://github.com/Love-DC/MIRA/actions/runs/50441810163)
+- 如 GitHub 要求登录，登录后从上述链接下载，或到[同一构建页面](https://github.com/Love-DC/MIRA/actions/runs/50568225016)
   的 Artifacts 选择 `frontier-hub-windows-preview-test-only`。
-  此未签名测试包来自成功的主线提交 [`1b41be68`](https://github.com/Love-DC/MIRA/commit/1b41be68865c836dfe5f15a2c7ce39fb0498b914)，
-  GitHub 标记到期时间为 2027-03-19 04:11 UTC。过期时去
+  此未签名测试包来自成功的主线提交 [`75bf0fdb`](https://github.com/Love-DC/MIRA/commit/75bf0fdb94198914e2eddad56d6ce35022629ef2)，
+  GitHub 标记到期时间为 2027-03-20 02:03 UTC。过期时去
   [Windows 预览构建页](https://github.com/Love-DC/MIRA/actions/workflows/preview.yml)
   选最近一次 **main 成功构建**中的同名产物；不要从镜像下载未知文件。
 - 如要核对这个 ZIP，右键所在文件夹选择「在终端中打开」，执行
   `Get-FileHash -Algorithm SHA256 -LiteralPath '你下载的 ZIP 文件名.zip'`。
   此批 ZIP 的 SHA-256 是
-  `a81dd9f94ae51ea493c529d2e22623499e6f57ec93a3e5fd0274bfb9855c4b75`。
+  `324a822ebd810282c21cc066a8076e455ca29d319e19df4a1f2511f56de4af0d`。
   这不是解压后 EXE 的摘要，也不能替代 Windows 的安全判断。
 - 历史留档：[旧版 ZIP](https://github.com/Love-DC/MIRA/actions/runs/49959915403/artifacts/17073262216)
   （提交 `a8c08bb0`，2027-03-17 02:30 UTC 到期）。
@@ -40,6 +40,10 @@ Python、Go、Godot 或游戏。
    如果看不到面板，选中 Platform Check 并读详情里的制品校验提示；保留这条提示再反馈。
 
 ## 哪些已验证
+
+[本批 Windows runner](https://github.com/Love-DC/MIRA/actions/runs/50568225016/job/156034062822)
+通过了隔离状态下的 Platform Check A/B/A 测试，以及另行运行的打包启动器安装、启动和卸载检查。
+这两项不是普通玩家在同一安装器里完整走完第 1–4 步的证明。
 
 [原生 Windows runner](https://github.com/Love-DC/MIRA/actions/runs/49959915403/job/153992613061)
 实际安装、启动和重装 MIRA，验过内置 A/B，并核对重装前后测试标记的 SHA-256 不变。
