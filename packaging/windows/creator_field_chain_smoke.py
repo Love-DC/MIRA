@@ -92,49 +92,6 @@ def move_both(handle):
     user.mouse_event(0x0010, 0, 0, 0, 0)
 
 
-def clipboard_unicode():
-    if not user.OpenClipboard(None):
-        return None
-    lock = ctypes.windll.kernel32.GlobalLock
-    unlock = ctypes.windll.kernel32.GlobalUnlock
-    lock.argtypes = unlock.argtypes = (W.HGLOBAL,)
-    lock.restype = W.LPVOID
-    user.GetClipboardData.argtypes = (W.UINT,)
-    user.GetClipboardData.restype = W.HGLOBAL
-    try:
-        handle = user.GetClipboardData(13)  # CF_UNICODETEXT
-        address = lock(handle) if handle else None
-        if not address:
-            return None
-        try:
-            return ctypes.wstring_at(address)
-        finally:
-            unlock(handle)
-    finally:
-        user.CloseClipboard()
-
-
-def native_parent_value(editor, offset):
-    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
-        raise RuntimeError("The clipboard witness requires the isolated hosted runner")
-    click(editor, offset, "read-only parent entry")
-    keypress(0x24)  # Home
-    key(0x10)  # Shift
-    try:
-        keypress(0x23)  # End
-    finally:
-        key(0x10, True)
-    user.GetClipboardSequenceNumber.restype = W.DWORD
-    previous = user.GetClipboardSequenceNumber()
-    key(0x11)  # Ctrl
-    try:
-        keypress(0x43)  # C
-    finally:
-        key(0x11, True)
-    return wait_for(lambda: clipboard_unicode() if user.GetClipboardSequenceNumber() != previous else None,
-                    "fresh Unicode text copied from readonly entry", timeout=4)
-
-
 def calibrate(creator):
     import tkinter as tk
     from tkinter import ttk
@@ -153,17 +110,6 @@ def calibrate(creator):
         values = {name: button_offset(child, getattr(tool, widget)) for name, widget in (
             ("blank", "new_blank_button"), ("open", "open_button"), ("save", "save_work_button"),
             ("play", "play_work_button"))}
-        pending = list(child.winfo_children())
-        entries = []
-        while pending:
-            candidate = pending.pop()
-            if (isinstance(candidate, ttk.Entry)
-                    and str(candidate["textvariable"]) == str(tool.work_parent_text)):
-                entries.append(candidate)
-            pending.extend(candidate.winfo_children())
-        if len(entries) != 1 or not entries[0].instate(["readonly"]):
-            raise RuntimeError("Expected one source-calibrated readonly parent entry")
-        values["parent"] = button_offset(child, entries[0])
         for name in ("routes", "fog"):
             var = getattr(tool, name)
             widget = next(w for w in tool.copy_play_button.master.winfo_children()
@@ -289,11 +235,16 @@ def main():
         choose(creator, editor, at["open"], OPEN, received)
         if window(PLAYER):
             raise RuntimeError("Opening B implicitly started the Player")
-        witness_stage("receive-B-entry-read")
-        parent_value = native_parent_value(editor, at["parent"])
-        witness_stage("receive-B-parent-match")
-        if parent_value != "直接父件 SHA-256：" + aw.fingerprint:
-            raise RuntimeError("The visible parent entry did not show B's exact parent")
+        witness_stage("receive-B-derive-dialog")
+        click(editor, at["save"], "verify that B is accepted through the native derived Save As title")
+        dialog = owned(DERIVE, creator)
+        foreground(dialog, "cancel exact recipient derived Save As")
+        keypress(0x1B)
+        witness_stage("receive-B-cancel-no-write")
+        wait_for(lambda: not window(DERIVE), "recipient derived Save As cancels")
+        if (tuple(inbox.iterdir()) != (received,) or received.read_bytes() != bw.payload()
+                or window(PLAYER)):
+            raise RuntimeError("Cancelled Save As must not write or play the received field")
         witness_stage("play-click")
         click(editor, at["play"], "explicit paired play of received B")
         witness_stage("player-title-not-visible")

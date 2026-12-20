@@ -100,7 +100,7 @@ jobs:
             $result = 'failed'
             if (Test-Path -LiteralPath $phaseSummary) {
               $source = Get-Content -LiteralPath $phaseSummary -Raw
-              $fixed = 'startup|calibration|open-author|save-A|verify-A|save-B|verify-B|prepare-recipient|open-recipient|receive-B|receive-B-entry-read|receive-B-parent-match|play-click|player-title-not-visible|player-owner-unreadable|player-owner-mismatch|recipe-readable|recipe-route-fog-match|verify-B-render|move-selected-units|verify-play-cleanup|save-C|verify-C-and-originals|close-recipient|complete'
+              $fixed = 'startup|calibration|open-author|save-A|verify-A|save-B|verify-B|prepare-recipient|open-recipient|receive-B|receive-B-derive-dialog|receive-B-cancel-no-write|play-click|player-title-not-visible|player-owner-unreadable|player-owner-mismatch|recipe-readable|recipe-route-fog-match|verify-B-render|move-selected-units|verify-play-cleanup|save-C|verify-C-and-originals|close-recipient|complete'
               if ($source -cmatch ('(?s)\A### Installed Creator cold-chain witness\s+- Stage: `(' + $fixed + ')`\s+- Result: `(passed|timeout|failed)`\s*\z')) {
                 $stage = $Matches[1]
                 $result = $Matches[2]
