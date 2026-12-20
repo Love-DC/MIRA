@@ -180,6 +180,17 @@ def derive_child(parent, *, terrain=None, routes=None, fog=None, relay_site=None
     return child
 
 
+def validated_derivative(root, providers, parent, *, terrain=None, routes=None, fog=None, relay_site=None):
+    """Apply the existing CLI contract for exactly one explicitly replaced missing slot."""
+    changes = [slot for slot, value in (("terrain", terrain), ("routes", routes), ("fog", fog))
+               if value is not None]
+    replaceable = changes[0] if len(changes) == 1 and relay_site is None else None
+    _check(root, providers, parent, replace_unavailable=replaceable)
+    child = derive_child(parent, terrain=terrain, routes=routes, fog=fog, relay_site=relay_site)
+    _check(root, providers, child)
+    return child
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Inspect local demo providers or write a new composition; never loads game code.",
@@ -221,12 +232,8 @@ def main(argv=None):
             return 0
 
         parent = _read_composition(args.parent)
-        changes = [slot for slot in ("terrain", "routes", "fog") if getattr(args, slot) is not None]
-        replaceable = changes[0] if len(changes) == 1 and args.relay_site is None else None
-        _check(root, providers, parent, replace_unavailable=replaceable)
-        child = derive_child(parent, terrain=args.terrain, routes=args.routes, fog=args.fog,
-                             relay_site=args.relay_site)
-        _check(root, providers, child)
+        child = validated_derivative(root, providers, parent, terrain=args.terrain,
+                                     routes=args.routes, fog=args.fog, relay_site=args.relay_site)
         _write_selection(args.output, child)
         print(f"Wrote {args.output}. The parent is unchanged; no game was launched.")
         return 0
