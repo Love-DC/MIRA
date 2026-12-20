@@ -41,7 +41,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the exact existing Creator artifact; no fallback.' }
           $pin = '28c8e168aa9f170db9692926125f65142a86c767fabf85b97c5169dbec46ddc2'
           if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $pin) { throw 'Creator artifact digest mismatch.' }
-      - name: Install the existing build once and exercise the cold recipient flow
+      - name: Install the pinned Creator build
         shell: pwsh
         env:
           MIRA_WITNESS_RUNNER: ${{ runner.environment }}
@@ -54,7 +54,6 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP ('mira-field-cold-' + [guid]::NewGuid().ToString('N'))
           $extracted = Join-Path $root 'payload'
           $installed = Join-Path $root 'installed'
-          $work = Join-Path $root 'author-and-recipient'
           $group = 'MIRA Field Witness ' + [guid]::NewGuid().ToString('N')
           $expected = '3f9de04fef10ba39d51b4d5b4ab2c5d14981e580'
           if ((git -C packaged-source rev-parse HEAD) -ne $expected) { throw 'Wrong calibration checkout.' }
@@ -71,22 +70,43 @@ jobs:
             }
             if ($p.ExitCode -ne 0) { throw "$Phase returned $($p.ExitCode)." }
           }
-          $uninstall = Join-Path $installed 'unins000.exe'
+          "MIRA_COLD_ROOT=$root" >> $env:GITHUB_ENV
+          Exec-Checked $setup[0].FullName @('/VERYSILENT', '/NORESTART', '/SP-',
+            ('/DIR="' + $installed + '"'), ('/GROUP="' + $group + '"')) 'Creator installation'
+      - name: Verify exact installed Creator identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installed = Join-Path $env:MIRA_COLD_ROOT 'installed'
+          & ./packaged-source/packaging/windows/build_identity_smoke.ps1 -Preview $installed -ExpectedCommit '3f9de04fef10ba39d51b4d5b4ab2c5d14981e580'
+          if (-not $?) { throw 'Installed build identity did not match.' }
+      - name: Exercise the cold recipient A to B to C flow
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GH_TOKEN) { throw 'The witness requires a step without a download token.' }
+          $installed = Join-Path $env:MIRA_COLD_ROOT 'installed'
+          $work = Join-Path $env:MIRA_COLD_ROOT 'author-and-recipient'
+          Copy-Item -LiteralPath 'packaging/windows/creator_field_chain_smoke.py' -Destination 'packaged-source/packaging/windows/'
+          Push-Location packaged-source
           try {
-            Exec-Checked $setup[0].FullName @('/VERYSILENT', '/NORESTART', '/SP-',
-              ('/DIR="' + $installed + '"'), ('/GROUP="' + $group + '"')) 'Creator installation'
-            & ./packaged-source/packaging/windows/build_identity_smoke.ps1 -Preview $installed -ExpectedCommit $expected
-            if (-not $?) { throw 'Installed build identity did not match.' }
-            Copy-Item -LiteralPath 'packaging/windows/creator_field_chain_smoke.py' -Destination 'packaged-source/packaging/windows/'
-            Push-Location packaged-source
-            try {
-              python -B 'packaging/windows/creator_field_chain_smoke.py' $installed $work
-              if ($LASTEXITCODE -ne 0) { throw 'Cold field-work witness did not pass.' }
-            } finally {
-              Pop-Location
-            }
+            python -B 'packaging/windows/creator_field_chain_smoke.py' $installed $work
+            if ($LASTEXITCODE -ne 0) { throw 'Cold field-work witness did not pass.' }
           } finally {
-            if (Test-Path -LiteralPath $uninstall) {
-              Exec-Checked $uninstall @('/VERYSILENT', '/NORESTART') 'Creator removal'
+            Pop-Location
+          }
+      - name: Remove the isolated Creator installation
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:MIRA_COLD_ROOT) { exit 0 }
+          $uninstall = Join-Path $env:MIRA_COLD_ROOT 'installed/unins000.exe'
+          if (Test-Path -LiteralPath $uninstall) {
+            $p = Start-Process -FilePath $uninstall -ArgumentList @('/VERYSILENT', '/NORESTART') -PassThru
+            if (-not $p.WaitForExit(60000)) {
+              $p.Kill()
+              throw 'Creator removal timed out.'
             }
+            if ($p.ExitCode -ne 0) { throw "Creator removal returned $($p.ExitCode)." }
           }
