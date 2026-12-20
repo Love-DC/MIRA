@@ -15,7 +15,7 @@ import time
 from ctypes import wintypes as W
 
 from creator_visible_smoke import (button_offset, click, commit_no_fog, fill_save_dialog, foreground,
-                                   key, keypress, process_path, rendered_board, user, wait_for, window)
+                                   key, kernel, keypress, process_path, rendered_board, user, wait_for, window)
 
 CREATOR = "MIRA · 组装实验"
 EDITOR = "Assembly · 自制地图"
@@ -118,6 +118,87 @@ def pointer(handle, x, y):
     pos = point(handle, x, y)
     if not user.ClientToScreen(handle, ctypes.byref(pos)) or not user.SetCursorPos(pos.x, pos.y):
         raise ctypes.WinError(ctypes.get_last_error())
+
+
+class ProcessEntry(ctypes.Structure):
+    _fields_ = (("size", W.DWORD), ("usage", W.DWORD), ("pid", W.DWORD),
+                ("heap", ctypes.c_size_t), ("module", W.DWORD), ("threads", W.DWORD),
+                ("parent", W.DWORD), ("priority", W.LONG), ("flags", W.DWORD),
+                ("name", W.WCHAR * 260))
+
+
+def installed_player_pids(player):
+    snapshot = kernel.CreateToolhelp32Snapshot
+    snapshot.argtypes, snapshot.restype = (W.DWORD, W.DWORD), W.HANDLE
+    first, following = kernel.Process32FirstW, kernel.Process32NextW
+    first.argtypes = following.argtypes = (W.HANDLE, ctypes.POINTER(ProcessEntry))
+    first.restype = following.restype = W.BOOL
+    handle = snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    results = set()
+    entry = ProcessEntry(ctypes.sizeof(ProcessEntry))
+    try:
+        available = first(handle, ctypes.byref(entry))
+        while available:
+            if entry.name.casefold() == player.name.casefold():
+                process = kernel.OpenProcess(0x1000, False, entry.pid)
+                if process:
+                    try:
+                        length = W.DWORD(32768)
+                        buffer = ctypes.create_unicode_buffer(length.value)
+                        if (kernel.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(length))
+                                and Path(buffer.value) == player):
+                            results.add(entry.pid)
+                    finally:
+                        kernel.CloseHandle(process)
+            available = following(handle, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(handle)
+    return results
+
+
+def has_other_player_window(pids):
+    if not pids:
+        return False
+    found = False
+    callback_type = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+
+    @callback_type
+    def note(handle, _):
+        nonlocal found
+        pid = W.DWORD()
+        user.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+        if pid.value in pids and user.IsWindowVisible(handle):
+            found = True
+            return False
+        return True
+
+    user.EnumWindows.argtypes = (callback_type, W.LPARAM)
+    user.EnumWindows.restype = W.BOOL
+    user.EnumWindows(note, 0)
+    return found
+
+
+def observe_cold_player(player, temporary):
+    facts = dict(draft_seen=False, player_seen=False, player_alive=False, other_window_seen=False)
+    def check():
+        handle = window(PLAYER)
+        if handle:
+            return handle
+        facts["draft_seen"] |= any(temporary.glob("mira-assembly-draft-*/work/draft.json"))
+        pids = installed_player_pids(player)
+        facts["player_seen"] |= bool(pids)
+        facts["player_alive"] = bool(pids)
+        facts["other_window_seen"] |= has_other_player_window(pids)
+        return None
+
+    try:
+        return wait_for(check, PLAYER)
+    except RuntimeError:
+        print("MIRA_FIELD_CHAIN " + " ".join(f"{name}={int(flag)}" for name, flag in facts.items()),
+              flush=True)
+        raise
 
 
 def move_both(handle):
@@ -290,9 +371,9 @@ def main():
                 or window(PLAYER)):
             raise RuntimeError("Cancelled Save As must not write or play the received field")
         witness_stage("play-click")
-        click(editor, at["play"], "explicit paired play of received B")
+        checked_click(editor, at["play"], "explicit paired play of received B")
         witness_stage("player-title-not-visible")
-        handle = wait_for(lambda: window(PLAYER), PLAYER)
+        handle = observe_cold_player(player, temporary)
         witness_stage("player-owner-unreadable")
         actual_player = process_path(handle)
         if actual_player != player:
