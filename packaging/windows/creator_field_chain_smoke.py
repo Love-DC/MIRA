@@ -402,6 +402,8 @@ def main():
             raise RuntimeError("Cold recipient inbox must contain only B")
         witness_stage("receive-B")
         choose(creator, editor, at["open"], OPEN, received)
+        if window(PLAYER):
+            raise RuntimeError("Opening B implicitly started the Player")
         foreground(editor, "cold editor after native Open")
         try:
             wait_for(received_board_ready(editor, at["recipient_board"]), "cold B board rendered in Creator")
