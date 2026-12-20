@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 3f9de04fef10ba39d51b4d5b4ab2c5d14981e580
+          ref: 85db433208a0b3d80cf4e53a918d46150fcc3d2c
           path: packaged-source
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -36,10 +36,10 @@ jobs:
           if (Test-Path -LiteralPath $zip) { throw 'Unexpected existing archive.' }
           $args = @('--silent', '--show-error', '--fail', '--location', '--max-time', '90',
             '-H', "Authorization: Bearer $env:GH_TOKEN", '-H', 'Accept: application/vnd.github+json',
-            'https://api.github.com/repos/Love-DC/MIRA/actions/artifacts/17294977934/zip', '--output', $zip)
+            'https://api.github.com/repos/Love-DC/MIRA/actions/artifacts/17372332319/zip', '--output', $zip)
           curl.exe @args
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the exact existing Creator artifact; no fallback.' }
-          $pin = '28c8e168aa9f170db9692926125f65142a86c767fabf85b97c5169dbec46ddc2'
+          $pin = '8580d37922c5a31ac0cc2d65758a415b381609c76791216f23cd574cf2a480b0'
           if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ine $pin) { throw 'Creator artifact digest mismatch.' }
       - name: Install the pinned Creator build
         shell: pwsh
@@ -55,7 +55,7 @@ jobs:
           $extracted = Join-Path $root 'payload'
           $installed = Join-Path $root 'installed'
           $group = 'MIRA Field Witness ' + [guid]::NewGuid().ToString('N')
-          $expected = '3f9de04fef10ba39d51b4d5b4ab2c5d14981e580'
+          $expected = '85db433208a0b3d80cf4e53a918d46150fcc3d2c'
           if ((git -C packaged-source rev-parse HEAD) -ne $expected) { throw 'Wrong calibration checkout.' }
           Expand-Archive -LiteralPath $archive -DestinationPath $extracted
           $setup = @(Get-ChildItem -LiteralPath $extracted -File -Recurse -Filter '*.exe')
@@ -78,7 +78,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $installed = Join-Path $env:MIRA_COLD_ROOT 'installed'
-          & ./packaged-source/packaging/windows/build_identity_smoke.ps1 -Preview $installed -ExpectedCommit '3f9de04fef10ba39d51b4d5b4ab2c5d14981e580'
+          & ./packaged-source/packaging/windows/build_identity_smoke.ps1 -Preview $installed -ExpectedCommit '85db433208a0b3d80cf4e53a918d46150fcc3d2c'
           if (-not $?) { throw 'Installed build identity did not match.' }
       - name: Exercise the cold recipient A to B to C flow
         id: cold-flow
