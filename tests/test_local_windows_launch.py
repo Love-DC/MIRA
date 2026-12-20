@@ -848,6 +848,19 @@ class LocalWindowsLaunchTest(TestCase):
 
             select(1)
             self.assertFalse(rollback.instate(["disabled"]))
+
+            def change_selection_during_confirmation(*_args, **_kwargs):
+                select(0)
+                return True
+
+            with patch("tkinter.messagebox.askyesno", side_effect=change_selection_during_confirmation):
+                rollback.invoke()
+            self.assertFalse(started.is_set())
+            self.assertEqual(self.store.state()["current"], records[3])
+            self.assertNotIn("正在验证并回退", detail())
+            select(1)
+            self.assertFalse(rollback.instate(["disabled"]))
+
             with patch("tkinter.messagebox.askyesno", side_effect=[False, True]) as confirm:
                 rollback.invoke()
                 self.assertFalse(started.is_set())
