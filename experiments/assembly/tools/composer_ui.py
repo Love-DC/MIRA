@@ -534,6 +534,32 @@ class LocalModDialog(simpledialog.Dialog):
         self.result = self._visible_choices[self.selector.current()]
 
 
+class RecoverPackageDialog(simpledialog.Dialog):
+    """Select a locally verified replacement without a preselected option."""
+
+    def __init__(self, parent, offer):
+        self.offer = offer
+        super().__init__(parent, title="另存可用副本")
+
+    def body(self, master):
+        ttk.Label(master, text=f"缺失组件：{self.offer.missing_id}（{self.offer.slot}）",
+                  wraplength=350).pack(anchor="w", padx=8, pady=(8, 4))
+        ttk.Label(master, text="请选择本地已验证的替换项。原包和当前草稿不会改动。").pack(
+            anchor="w", padx=8, pady=4)
+        self.choice = ttk.Combobox(master, values=self.offer.replacements, state="readonly")
+        self.choice.pack(fill="x", padx=8, pady=(0, 8))
+        return self.choice
+
+    def validate(self):
+        if self.choice.get() in self.offer.replacements:
+            return True
+        messagebox.showwarning("请选择替换项", "未选择替换项，不会保存。", parent=self)
+        return False
+
+    def apply(self):
+        self.result = self.choice.get()
+
+
 class Composer(ttk.Frame):
     def __init__(self, master, parent=None, *, godot=None, preview_available=True, paired_root=None,
                  mod_library=None, allow_library_choice=False, field_editor_factory=None):
@@ -588,6 +614,10 @@ class Composer(ttk.Frame):
         open_label = "打开场地、组合或作品包…" if self._field_editor_factory is not None else "打开组合或作品包…"
         self.open_button = ttk.Button(entry, text=open_label, command=self._open)
         self.open_button.pack(side="left")
+        self._recoverable_package = None
+        self.recover_package_button = ttk.Button(
+            entry, text="另存可用副本…", command=self._derive_recovery_copy, name="recover_package",
+        )
         self.names_button = ttk.Button(entry, text="侦察员姓名…", command=self._edit_names)
         self.names_button.pack(side="left", padx=(5, 0))
         self.sample_draft_button = ttk.Button(
@@ -909,6 +939,9 @@ class Composer(ttk.Frame):
         if not path:
             return
         path = Path(path).absolute()
+        if hasattr(self, "recover_package_button"):
+            self._recoverable_package = None
+            self.recover_package_button.pack_forget()
         if path.name.lower().endswith(".mira-field.json"):
             if not field_supported:
                 self.status.set("打开场地作品需要带配套地图编辑器的 Creator。当前组合没有改动。")
@@ -941,12 +974,53 @@ class Composer(ttk.Frame):
                     folder.rmdir()
                 except OSError:
                     pass  # Never recursively remove files that were not ours to publish.
-            self.status.set(open_problem("作品包", exc))
+            message = open_problem("作品包", exc)
+            if (confirm_replace and hasattr(self, "recover_package_button")
+                    and isinstance(exc, compose.ComponentUnavailable)):
+                self._recoverable_package = package
+                self.recover_package_button.pack(side="left", padx=(5, 0))
+                message += "\n如有可用的本地替换项，可使用「另存可用副本」。"
+            self.status.set(message)
             return False
         if not self._load(selection, opened=True, package=package, receipt=receipt, confirm_replace=confirm_replace):
             self._discard_import(selection)
             return False
         return True
+
+    def _derive_recovery_copy(self):
+        package = self._recoverable_package
+        if package is None:
+            return
+        try:
+            offer = share_assembly.inspect_missing_component(package)
+        except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
+            self.status.set(f"无法生成替换选项：{exc}。原包和当前草稿未改动。")
+            return
+        if not offer.replacements:
+            self.status.set("没有能让作品完整运行的本地替换项。原包和当前草稿未改动。")
+            return
+        choice = RecoverPackageDialog(self, offer).result
+        if choice not in offer.replacements:
+            return
+        stem = package.name[:-len(share_assembly.SUFFIX)]
+        destination = filedialog.asksaveasfilename(
+            parent=self, title="另存可用副本", initialdir=package.parent,
+            initialfile=f"{stem}-本地副本{share_assembly.SUFFIX}",
+            defaultextension=share_assembly.SUFFIX, confirmoverwrite=False,
+            filetypes=[("MIRA 作品包", "*" + share_assembly.SUFFIX)],
+        )
+        if not destination:
+            return
+        try:
+            output = share_assembly.derive_missing_component(
+                package, destination, slot=offer.slot, replacement=choice,
+                expected_source_sha256=offer.source_sha256,
+            )
+        except (OSError, ValueError, BadZipFile, RuntimeError, RecursionError) as exc:
+            self.status.set(f"未另存副本：{exc}。原包和当前草稿未改动。")
+            return
+        # Opening this copy later goes through the existing dirty-draft guard.
+        self.status.set(f"已另存副本：{output.name}。当前草稿未改动，未启动试玩。")
 
     def _discard_import(self, selection):
         folder, owned = self._imports.pop(selection)

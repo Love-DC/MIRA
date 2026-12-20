@@ -420,6 +420,45 @@ class ComposerTest(unittest.TestCase):
                 expected_source_sha256=incomplete.source_sha256)
         self.assertFalse(output.exists())
 
+    def test_recovery_copy_cancel_and_save_leave_active_draft_untouched(self):
+        from hashlib import sha256
+        from types import SimpleNamespace
+        import share_assembly
+
+        original = json.loads(self.original)
+        recipe = {**original, "routes": "creator.missing_routes"}
+        package = self.child.with_name("received" + share_assembly.SUFFIX)
+        output = self.child.with_name("recovered" + share_assembly.SUFFIX)
+        raw = share_assembly._archive({share_assembly.RECIPE: json.dumps(recipe).encode()})
+        package.write_bytes(raw)
+        active = object()
+        draft = {"changed": True}
+        ui = SimpleNamespace(_recoverable_package=package, status=Mock(), parent_value=active,
+                             saved_preview=object(), _draft_state=lambda: draft,
+                             _clean_draft={}, _load=Mock(), _play=Mock())
+        preview = ui.saved_preview
+        with (patch("composer_ui.RecoverPackageDialog") as dialog,
+              patch("composer_ui.filedialog.asksaveasfilename") as picker):
+            dialog.return_value.result = None
+            Composer._derive_recovery_copy(ui)
+            picker.assert_not_called()
+            self.assertFalse(output.exists())
+            dialog.return_value.result = original["routes"]
+            picker.return_value = ""
+            Composer._derive_recovery_copy(ui)
+            self.assertFalse(output.exists())
+            picker.return_value = str(output)
+            Composer._derive_recovery_copy(ui)
+        self.assertIs(ui.parent_value, active)
+        self.assertIs(ui.saved_preview, preview)
+        self.assertEqual(draft, {"changed": True})
+        self.assertEqual(package.read_bytes(), raw)
+        ui._load.assert_not_called()
+        ui._play.assert_not_called()
+        received = share_assembly.open_work(output, self.child.parent / "reopened")
+        self.assertEqual(received.declared_upstream, sha256(raw).hexdigest())
+        self.assertEqual(json.loads(received.composition.read_bytes()), original)
+
     def test_cold_open_unavailable_component_offers_next_steps_and_keeps_draft(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
