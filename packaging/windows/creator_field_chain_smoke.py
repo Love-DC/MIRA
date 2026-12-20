@@ -154,7 +154,25 @@ def no_slots(profile):
         raise RuntimeError("Work preview wrote a save slot")
 
 
+_witness_stage = "startup"
+
+
+def witness_stage(stage):
+    global _witness_stage
+    _witness_stage = stage
+
+
+def write_witness_summary(result):
+    destination = os.environ.get("GITHUB_STEP_SUMMARY")
+    if destination:
+        with Path(destination).open("a", encoding="utf-8") as stream:
+            stream.write(f"### Installed Creator cold-chain witness\n\n"
+                         f"- Stage: `{_witness_stage}`\n"
+                         f"- Result: `{result}`\n")
+
+
 def main():
+    witness_stage("calibration")
     repo = Path(__file__).resolve().parents[2]
     sys.path[:0] = [str(repo / "experiments/assembly/tools"), str(repo / "examples/assembly-authored-field")]
     from compose_demo import _local_manifest
@@ -168,6 +186,7 @@ def main():
     at = calibrate(creator)
 
     a, b = (work / (name + SUFFIX) for name in ("A", "B"))
+    witness_stage("open-author")
     with open_editor(creator, work / "author", at) as (editor, profile, temporary):
         click(editor, at["blank"], "create a blank map in installed Creator")
         click(editor, at["wall_a"], "paint one wall")
@@ -175,7 +194,9 @@ def main():
         commit_no_fog(editor)  # Select the last item of the open combobox; here it is external.
         click(editor, at["fog"], "choose no fog")
         commit_no_fog(editor)
+        witness_stage("save-A")
         choose(creator, editor, at["save"], NEW, a, save_phase="save-A")
+        witness_stage("verify-A")
         aw = data.read_work(a)
         scene = [list("." * 32) for _ in range(24)]
         scene[4][4], scene[4][24], scene[5][5] = "A", "B", "#"
@@ -191,7 +212,9 @@ def main():
             key(0x11, True)
         keypress(0x0D)
         foreground(editor, "route choice applied to A draft")
+        witness_stage("save-B")
         choose(creator, editor, at["save"], DERIVE, b, save_phase="save-B")
+        witness_stage("verify-B")
         bw = data.read_work(b)
         if a.read_bytes() != aw.payload() or (bw.board, bw.routes, bw.fog, bw.direct_parent_sha256) != (
                 aw.board, "grid_astar", aw.fog, aw.fingerprint):
@@ -199,16 +222,20 @@ def main():
         no_slots(profile)
         print("MIRA_FIELD_CHAIN authored=blank A=external B=grid_astar board=unchanged", flush=True)
 
+    witness_stage("prepare-recipient")
     inbox = work / "recipient-inbox"
     inbox.mkdir()
     received, c = (inbox / (name + SUFFIX) for name in ("B", "C"))
     received.write_bytes(bw.payload())
+    witness_stage("open-recipient")
     with open_editor(creator, work / "recipient", at) as (editor, profile, temporary):
         if tuple(inbox.iterdir()) != (received,):
             raise RuntimeError("Cold recipient inbox must contain only B")
+        witness_stage("receive-B")
         choose(creator, editor, at["open"], OPEN, received)
         if window(PLAYER):
             raise RuntimeError("Opening B implicitly started the Player")
+        witness_stage("launch-paired-player")
         click(editor, at["play"], "explicit paired play of received B")
         handle = owned(PLAYER, player)
         recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
@@ -216,17 +243,22 @@ def main():
         value = json.loads(recipe.read_bytes())
         if value["routes"] != "grid_astar" or value["fog"] is not None:
             raise RuntimeError("Cold recipient did not preserve B's exact route/fog")
+        witness_stage("verify-B-render")
         foreground(handle, "received B renderer")
         walls, empty = ((5, 5),), (7, 5)
         wait_for(rendered_board(handle, walls, empty, (4, 4), (24, 4)), "B displays starts")
+        witness_stage("move-selected-units")
         move_both(handle)
         wait_for(rendered_board(handle, walls, empty, (12, 10), (12, 11)),
                  "box-selected scouts both moved to the right-click destination", timeout=18)
+        witness_stage("verify-play-cleanup")
         close(handle, PLAYER)
         wait_for(lambda: not recipe.parent.parent.exists(), "temporary play cleans up")
         no_slots(profile)
         click(editor, at["wall_c"], "recipient paints a second wall in B")
+        witness_stage("save-C")
         choose(creator, editor, at["save"], DERIVE, c, save_phase="save-C")
+        witness_stage("verify-C-and-originals")
         cw = data.read_work(c)
         scene[5][6] = "#"
         expected_c = ("\n".join("".join(row) for row in scene) + "\n").encode("ascii")
@@ -236,9 +268,20 @@ def main():
         if any(path.read_bytes() != payload for path, payload in (
                 (a, aw.payload()), (b, bw.payload()), (received, bw.payload()))):
             raise RuntimeError("Workflow modified an existing work")
+        witness_stage("close-recipient")
         print("MIRA_FIELD_CHAIN cold_inbox=B-only paired_player=exact RTS_moved=2 C=derived originals=unchanged",
               flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (TimeoutError, subprocess.TimeoutExpired):
+        write_witness_summary("timeout")
+        raise
+    except Exception:
+        write_witness_summary("failed")
+        raise
+    else:
+        witness_stage("complete")
+        write_witness_summary("passed")
