@@ -2,6 +2,7 @@ name: MIRA Composer Windows preview
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - 'experiments/assembly/**'
       - '.github/workflows/composer-preview.yml'
@@ -18,6 +19,7 @@ permissions:
 
 jobs:
   windows-composer:
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled'
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -75,3 +77,24 @@ jobs:
           path: dist/MIRA-Composer/
           if-no-files-found: error
           retention-days: 14
+  windows-recovery-dialog:
+    if: github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name == 'windows-recovery-dialog-proof' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Exercise the named source Tk recovery witness
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = @(& python experiments/assembly/tools/windows_recovery_dialog_witness.py)
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows recovery witness failed.' }
+          if (@($output | Where-Object { $_ -ceq 'MIRA_RECOVERY_DIALOG_NATIVE_PASSED' }).Count -ne 1) {
+            throw 'Native Windows recovery witness did not report its exact marker.'
+          }
+          Write-Host 'MIRA_RECOVERY_DIALOG_NATIVE_PASSED'
