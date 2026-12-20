@@ -859,6 +859,7 @@ class LocalWindowsLaunchTest(TestCase):
             self.assertEqual(self.store.state()["current"], records[3])
             self.assertNotIn("正在验证并回退", detail())
             select(1)
+            self.assertFalse(rollback.instate(["disabled"]))
 
             with patch("tkinter.messagebox.askyesno", side_effect=[False, True]) as confirm:
                 rollback.invoke()
