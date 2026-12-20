@@ -237,8 +237,13 @@ def main():
             raise RuntimeError("Opening B implicitly started the Player")
         witness_stage("play-click")
         click(editor, at["play"], "explicit paired play of received B")
-        witness_stage("player-window")
-        handle = owned(PLAYER, player)
+        witness_stage("player-title-not-visible")
+        handle = wait_for(lambda: window(PLAYER), PLAYER)
+        witness_stage("player-owner-unreadable")
+        actual_player = process_path(handle)
+        if actual_player != player:
+            witness_stage("player-owner-mismatch")
+            raise RuntimeError("Unexpected installed window owner: " + PLAYER)
         witness_stage("recipe-readable")
         recipe = wait_for(lambda: next(temporary.glob("mira-assembly-draft-*/work/draft.json"), None),
                           "live received-work recipe")
