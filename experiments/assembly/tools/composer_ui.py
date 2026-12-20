@@ -718,6 +718,10 @@ class Composer(ttk.Frame):
             self.preset_trial_button.grid(row=14, columnspan=2, sticky="w", pady=(6, 0))
             if self.mod_library is None:
                 self.preset_trial_button.state(["disabled"])
+            if self.paired_root is not None:
+                self.retry_preset_button = ttk.Button(
+                    self, text="重新核对上次预设…", name="retry_reviewed_preset",
+                )
         if self.paired_root is not None or _authored_source_runner(self.godot, self.paired_root) is not None:
             self.authored_map_button = ttk.Button(
                 self, text="用当前寻路/迷雾试玩自绘地图…",
@@ -1386,21 +1390,32 @@ class Composer(ttk.Frame):
             return
         self._apply_mod_trial_options(route, fog)
 
-    def _apply_local_mod_preset(self):
+    def _apply_local_mod_preset(self, *, retry=None):
+        button = getattr(self, "retry_preset_button", None)
+        if button is not None:
+            button.grid_remove()
+            button.configure(command="")
         if self.mod_library is None or self.parent_value is None:
             return
-        path = filedialog.askopenfilename(parent=self, title="试用本地 MOD 预设",
-                                          filetypes=[("MOD 预设 JSON", "*.json")])
-        if not path:
-            return
+        expected = None
+        if retry is None:
+            path = filedialog.askopenfilename(parent=self, title="试用本地 MOD 预设",
+                                              filetypes=[("MOD 预设 JSON", "*.json")])
+            if not path:
+                return
+            preset = Path(path)
+        else:
+            preset, expected = retry
         adapter = None
-        preset = Path(path)
         try:
             adapter = self._mod_adapter()
             draft = self._draft_selection()
             names = self.scout_names
             paired = self.paired_root is not None and self.preview_configured
             reviewed = adapter.snapshot_preset_trial(self.mod_library, preset, draft, names)
+            if expected is not None and reviewed != expected:
+                self.status.set("上次的预设、所选 MOD 或草稿已变化。请重新选择预设核对；未启动试玩。")
+                return
             updated, choices = json.loads(reviewed.trial_bytes), reviewed.choices
             route = updated["routes"]
             fog = NO_FOG if updated["fog"] is None else updated["fog"]
@@ -1436,7 +1451,10 @@ class Composer(ttk.Frame):
                 self._start_volatile_preview(verified, reviewed.scout_names)
                 started = "已启动预设的临时试玩。不读写原进度，不会保存或修改草稿。"
                 self.status.set(started)
-                self._field_failure = self._draft_session, lambda code: self._report_preset_exit(started, code)
+                self._field_failure = (
+                    self._draft_session,
+                    lambda code: self._report_preset_exit(started, code, retry=(preset, reviewed)),
+                )
                 return
         except FileNotFoundError as exc:
             # Reuse the desktop's exact-pin review only on the failure path.
@@ -1469,9 +1487,14 @@ class Composer(ttk.Frame):
             return
         self._apply_mod_trial_options(route, fog)
 
-    def _report_preset_exit(self, started, exit_code):
-        if self.status.get() == started:
-            self.status.set(f"预设的临时试玩异常退出（{exit_code}）。原草稿和进度未改，可重新选择预设重试。")
+    def _report_preset_exit(self, started, exit_code, *, retry=None):
+        if self.status.get() != started:
+            return
+        self.status.set(f"预设的临时试玩异常退出（{exit_code}）。原草稿和进度未改，可重试。")
+        button = getattr(self, "retry_preset_button", None)
+        if button is not None and retry is not None:
+            button.configure(command=lambda: self._apply_local_mod_preset(retry=retry))
+            button.grid(row=15, columnspan=2, sticky="w", pady=(6, 0))
 
     def _offer_missing_preset_pin(self, missing):
         pin = missing[0]
