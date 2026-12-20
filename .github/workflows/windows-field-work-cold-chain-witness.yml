@@ -81,6 +81,7 @@ jobs:
           & ./packaged-source/packaging/windows/build_identity_smoke.ps1 -Preview $installed -ExpectedCommit '3f9de04fef10ba39d51b4d5b4ab2c5d14981e580'
           if (-not $?) { throw 'Installed build identity did not match.' }
       - name: Exercise the cold recipient A to B to C flow
+        id: cold-flow
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -90,11 +91,37 @@ jobs:
           Copy-Item -LiteralPath 'packaging/windows/creator_field_chain_smoke.py' -Destination 'packaged-source/packaging/windows/'
           Push-Location packaged-source
           try {
+            $publicSummary = $env:GITHUB_STEP_SUMMARY
+            $phaseSummary = Join-Path $env:MIRA_COLD_ROOT 'phase-source.md'
+            $env:GITHUB_STEP_SUMMARY = $phaseSummary
             python -B 'packaging/windows/creator_field_chain_smoke.py' $installed $work
-            if ($LASTEXITCODE -ne 0) { throw 'Cold field-work witness did not pass.' }
+            $exitCode = $LASTEXITCODE
+            $stage = 'before-python-summary'
+            $result = 'failed'
+            if (Test-Path -LiteralPath $phaseSummary) {
+              $source = Get-Content -LiteralPath $phaseSummary -Raw
+              $fixed = 'startup|calibration|open-author|save-A|verify-A|save-B|verify-B|prepare-recipient|open-recipient|receive-B|launch-paired-player|verify-B-render|move-selected-units|verify-play-cleanup|save-C|verify-C-and-originals|close-recipient|complete'
+              if ($source -cmatch ('(?s)\A### Installed Creator cold-chain witness\s+- Stage: `(' + $fixed + ')`\s+- Result: `(passed|timeout|failed)`\s*\z')) {
+                $stage = $Matches[1]
+                $result = $Matches[2]
+              }
+            }
+            $classification = "stage=$stage; result=$result"
+            $classification | Set-Content -LiteralPath (Join-Path $env:MIRA_COLD_ROOT 'phase.txt') -Encoding ascii
+            "cold-phase=$stage-$result" >> $env:GITHUB_OUTPUT
+            $classification >> $publicSummary
+            if ($exitCode -ne 0) { throw "Cold field-work witness did not pass ($classification)." }
           } finally {
             Pop-Location
           }
+      - name: Upload only the fixed synthetic witness classification
+        if: ${{ always() && steps.cold-flow.outputs.cold-phase != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mira-cold-phase-${{ steps.cold-flow.outputs.cold-phase }}
+          path: ${{ env.MIRA_COLD_ROOT }}/phase.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Remove the isolated Creator installation
         if: ${{ always() }}
         shell: pwsh
