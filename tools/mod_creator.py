@@ -21,6 +21,12 @@ def canonical(data):
                        allow_nan=False) + "\n").encode("utf-8")
 
 
+def _catalog_bytes(entry):
+    catalog = canonical({"schema": 1, "modules": [entry]})
+    profile.need(len(catalog) <= profile.MAX, "catalog.json 超出大小限制，请缩减依赖声明")
+    return catalog
+
+
 def validate(path: Path):
     manifest, _ = profile.read(path)
     profile.need(not set(manifest) - _FIELDS, "模板预览不支持未知字段")
@@ -50,13 +56,14 @@ def validate(path: Path):
     profile.need(len(payload) <= profile.MAX, "规范化清单超出大小限制")
     entry = {"id": name, "version": manifest["version"], "requires": requires, "conflicts": [],
              "sha256": hashlib.sha256(payload).hexdigest()}
+    _catalog_bytes(entry)  # The importer limits each ZIP member independently.
     return payload, entry
 
 
 def archive(payload, entry):
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_STORED) as package:
-        for name, data in (("catalog.json", canonical({"schema": 1, "modules": [entry]})),
+        for name, data in (("catalog.json", _catalog_bytes(entry)),
                            (entry["id"] + ".json", payload)):
             metadata = zipfile.ZipInfo(name)
             metadata.create_system = 3

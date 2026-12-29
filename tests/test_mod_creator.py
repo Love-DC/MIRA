@@ -7,7 +7,9 @@ import tempfile
 import unittest
 import zipfile
 
-from mods.profile import plan
+from mods.import_package import verify_package
+from mods.profile import MAX, plan
+from tools.mod_creator import canonical, template_payload
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -172,6 +174,32 @@ class ModCreatorTests(unittest.TestCase):
         validated = self.invoke("validate", ROOT / "fixtures/mods/garden.mill.json")
         self.assertEqual(validated.returncode, 0, validated.stderr)
         self.assertEqual(json.loads(validated.stdout)["requires"], {"garden.flax": 1})
+
+    def test_generated_catalog_must_fit_the_import_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            draft = root / "draft.json"
+            package = root / "preview.zip"
+            data = json.loads(template_payload("test.dependency"))
+            # Fill the catalog to the last byte, then grow the MOD ID by one.
+            data["requires"] = {f"a.b{i}": 1 for i in range(5540)}
+            draft.write_bytes(canonical(data))
+            packed = self.invoke("pack", draft, package)
+            self.assertEqual(packed.returncode, 0, packed.stderr)
+            with zipfile.ZipFile(package) as bundle:
+                self.assertEqual(bundle.getinfo("catalog.json").file_size, MAX)
+            self.assertEqual(verify_package(package)["requires"], data["requires"])
+
+            data["id"] += "x"
+            draft.write_bytes(canonical(data))
+            self.assertLess(draft.stat().st_size, MAX)
+            target = root / "oversized.zip"
+            for args in (("validate", draft), ("pack", draft, target)):
+                with self.subTest(command=args[0]):
+                    failed = self.invoke(*args)
+                    self.assertEqual(failed.returncode, 1)
+                    self.assertIn(b"catalog.json", failed.stderr)
+            self.assertFalse(target.exists())
 
     def test_invalid_input_cannot_create_or_overwrite_package(self):
         with tempfile.TemporaryDirectory() as directory:
