@@ -239,6 +239,8 @@ def main(argv=None):
         return 0
     except FileExistsError:
         print(f"compose_demo: output already exists: {args.output}; choose a new file", file=sys.stderr)
+    except RecursionError:
+        print("compose_demo: JSON nesting is too deep; use a flat composition or check the catalog", file=sys.stderr)
     except (OSError, ValueError) as exc:
         print(f"compose_demo: {exc}", file=sys.stderr)
     return 1

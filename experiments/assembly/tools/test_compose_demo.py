@@ -189,6 +189,19 @@ class ComposeDemoTest(unittest.TestCase):
         self.assertIn("available routes.cardinal providers: grid_astar", run.stderr)
         self.assertFalse(self.output.exists())
 
+    def test_deep_json_reports_cli_error_without_writing(self):
+        nested = b'{"schema":1,"routes":' + b"[" * 3000 + b"0" + b"]" * 3000 + b"}"
+        self.parent.write_bytes(nested)
+        for result in (self.run_cli("validate", self.parent), self.derive("--fog", "none"),
+                       self.run_cli("--catalog", self.parent, "list")):
+            with self.subTest(command=result.args):
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(result.stderr.startswith("compose_demo: "), result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(self.parent.read_bytes(), nested)
+        self.assertFalse(self.output.exists())
+
     def test_refuses_overwriting_parent_or_other_output(self):
         self.output.write_bytes(b"do not overwrite")
         for output, before in ((self.output, b"do not overwrite"), (self.parent, self.source)):
