@@ -467,6 +467,14 @@ def show_preset_preview(root, parent, selected, *, on_import=None, expected_dige
             selected = checked_local_json(selected, existing=True)
         library = _private_parent(parent) / LIBRARY_NAME
         review = review_library_preset(library, selected, include_disabled_details=True, expected_digest=expected_digest)
+    except profile.TooManyEnabled:
+        messagebox.showerror(
+            "MOD 预设启用项过多",
+            f"预览顺序最多包含 {profile.MAX_ENABLED} 个 MOD，停用项不计入上限。"
+            "请分享者减少启用项后重新导出预设。无需为这份预设补齐文件。",
+            parent=root,
+        )
+        return
     except profile.DependencyNotSelected as error:
         messagebox.showerror(
             "MOD 预设未启用所需依赖",

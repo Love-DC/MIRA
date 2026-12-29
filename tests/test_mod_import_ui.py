@@ -13,6 +13,21 @@ from tools.mod_creator import archive, validate
 
 
 class ModImportUITests(unittest.TestCase):
+    def test_over_limit_preset_explains_why_collecting_packages_wont_help(self):
+        from desktop.mod_import_ui import show_preset_preview
+
+        parent = Path(self.enterContext(TemporaryDirectory()))
+        preset = parent / "preset.json"
+        pins = {f"studio.mod{i}": {"version": 1, "sha256": f"{i:064x}", "enabled": True}
+                for i in range(33)}
+        preset.write_text(json.dumps({"schema": 1, "pins": pins}))
+        with patch("tkinter.messagebox.showerror") as error:
+            show_preset_preview(None, parent, preset)
+        error.assert_called_once()
+        self.assertIn("32", error.call_args.args[1])
+        self.assertIn("停用项", error.call_args.args[1])
+        self.assertFalse((parent / LIBRARY_NAME).exists())
+
     @unittest.skipUnless(os.environ.get("MIRA_TEST_TK") == "1", "requires native Tk test display")
     def test_library_imports_consecutive_zips_into_fresh_window_and_preserves_live_marks(self):
         import tkinter as tk
