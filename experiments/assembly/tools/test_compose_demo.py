@@ -175,6 +175,26 @@ class ComposeDemoTest(unittest.TestCase):
                 self.assertIn("available routes.cardinal providers: external, grid_astar", run.stderr)
                 self.assertFalse(self.output.exists())
 
+    def test_duplicate_slot_cannot_be_validated_or_replaced(self):
+        source = b'{"rou\\u0074es":"external",' + self.source[1:]
+        self.parent.write_bytes(source)
+        for result in (self.run_cli("validate", self.parent), self.derive("--routes", "external")):
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("duplicate JSON field", result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.parent.read_bytes(), source)
+
+    def test_list_rejects_duplicate_provider_and_nested_contract(self):
+        catalog = self.work / "components.json"
+        source = (DEMO / "components.json").read_text(encoding="utf-8")
+        for key, first in (('"grid_astar"', '{}'), ('"contract"', '2')):
+            with self.subTest(key=key):
+                catalog.write_text(source.replace(key, f"{key}: {first}, {key}", 1), encoding="utf-8")
+                result = self.run_cli("--catalog", catalog, "list")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("duplicate JSON field", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_contract_mismatch_uses_real_catalog_with_altered_lock(self):
         src = json.loads((DEMO / "components.json").read_bytes())
         src["providers"]["external"]["contract"] = 2

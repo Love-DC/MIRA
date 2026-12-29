@@ -72,8 +72,17 @@ def _local_manifest(path):
     return _ordinary_local_path(path)
 
 
+def _unique_fields(pairs):
+    values = {}
+    for key, value in pairs:
+        if key in values:
+            raise ValueError("duplicate JSON field in Assembly data")
+        values[key] = value
+    return values
+
+
 def _read_with_schemas(path, allowed):
-    value = json.loads(path.read_text(encoding="utf-8"))
+    value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] not in allowed:
         choices = " or ".join(f"schema-{version}" for version in allowed)
         raise ValueError(f"{path}: expected an assembly {choices} object")
