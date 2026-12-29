@@ -43,6 +43,23 @@ class ComposeDemoTest(unittest.TestCase):
         self.assertEqual(list(self.work.iterdir()), [self.parent])
         self.assertEqual(self.parent.read_bytes(), self.source)
 
+    def test_player_size_limit_applies_to_recipes_only(self):
+        limit = 16 * 1024
+        catalog = self.work / "components.json"
+        catalog.write_bytes((DEMO / "components.json").read_bytes().ljust(limit + 1))
+        self.assertEqual(self.run_cli("--catalog", catalog, "list").returncode, 0)
+        exact = self.source.ljust(limit)
+        self.parent.write_bytes(exact)
+        self.assertEqual(self.run_cli("validate", self.parent).returncode, 0)
+
+        self.parent.write_bytes(exact + b" ")
+        for result in (self.run_cli("validate", self.parent), self.derive("--fog", "none")):
+            with self.subTest(command=result.args):
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("16 KiB", result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.parent.read_bytes(), exact + b" ")
+
     def test_validate_reports_bad_slot_without_editing_the_received_manifest(self):
         data = json.loads(self.source)
         data["routes"] = "not-a-local-provider"

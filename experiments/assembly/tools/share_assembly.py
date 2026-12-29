@@ -22,7 +22,7 @@ SUFFIX = ".mira-assembly.zip"
 RECIPE = "composition.json"
 NAMES = RECIPE + scout_names.SUFFIX
 LINEAGE = "lineage.json"
-LIMITS = {RECIPE: 16 * 1024, NAMES: scout_names.MAX_BYTES, LINEAGE: 128}
+LIMITS = {RECIPE: compose_demo.MAX_SELECTION_BYTES, NAMES: scout_names.MAX_BYTES, LINEAGE: 128}
 PACKAGE_LIMIT = 32 * 1024
 
 

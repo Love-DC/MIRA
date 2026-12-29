@@ -18,6 +18,7 @@ SLOTS = {
     "snapshot": "snapshot.unit_tiles",
 }
 CONTRACT = 1
+MAX_SELECTION_BYTES = 16 * 1024  # Same external recipe limit as Assembly Player.
 RELAY_TERRAIN = "canal_crossings"
 RELAY_SITES = ("east_relay", "lower_relay", "split_relay")
 
@@ -81,8 +82,12 @@ def _unique_fields(pairs):
     return values
 
 
-def _read_with_schemas(path, allowed):
-    value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+def _read_with_schemas(path, allowed, *, limit=None):
+    with path.open("rb") as stream:
+        payload = stream.read() if limit is None else stream.read(limit + 1)
+    if limit is not None and len(payload) > limit:
+        raise ValueError(f"{path}: composition exceeds {limit // 1024} KiB")
+    value = json.loads(payload.decode("utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(value, dict) or type(value.get("schema")) is not int or value["schema"] not in allowed:
         choices = " or ".join(f"schema-{version}" for version in allowed)
         raise ValueError(f"{path}: expected an assembly {choices} object")
@@ -94,7 +99,7 @@ def _read_schema_1(path):
 
 
 def _read_composition(path):
-    return _read_with_schemas(path, (1, 2))
+    return _read_with_schemas(path, (1, 2), limit=MAX_SELECTION_BYTES)
 
 
 def _providers(path):
