@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MIRA · 作品与素材实验</title>
+<style>
+*{box-sizing:border-box}
+:root{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#202124;background:#fcfcfb;--accent:#484bc4;--line:#e4e4e2}
+body{max-width:1120px;margin:auto;padding:0 5vw 40px}
+header,nav,.row,.actions,.item{display:flex;align-items:center;gap:12px}
+header{height:80px;border-bottom:1px solid var(--line);gap:42px}
+strong{letter-spacing:.12em;font-size:19px}
+button,input{font:inherit;color:inherit;border:0;background:none}
+button{cursor:pointer;padding:0 16px;min-height:44px;border-radius:9px;font-weight:500}
+button:hover,.item:hover{background:#f0f0ef}
+button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.primary{background:var(--accent);color:white}
+.primary:hover{background:#35389c}
+header .primary{margin-left:auto}
+nav button{color:#64646b}
+nav [aria-pressed=true]{background:#ebebf8;color:#373aa7}
+main{display:grid;grid-template-columns:36% minmax(0,1fr);gap:7%;margin-top:44px}
+h1,h2{font-size:23px;margin:0;letter-spacing:-.03em}
+h2{font-size:20px;overflow-wrap:anywhere}
+.row{justify-content:space-between;min-height:48px}
+.item{width:100%;padding:15px 8px;text-align:left;border-bottom:1px solid var(--line);border-radius:0}
+.item[aria-current=true]{color:var(--accent);background:#f0f0fa;border-radius:10px;border-color:transparent}
+small,p{display:block;color:#65666d;font-size:13px;font-weight:400}
+p{margin:8px 0 20px}
+svg{display:block;width:100%;height:auto}
+.item svg{width:54px;flex:none;border-radius:6px}
+.item span{overflow-wrap:anywhere}
+.item:after{content:"›";margin-left:auto;color:#75767b;font-size:21px}
+#preview{background:#f2f2ef;padding:28px;margin:15px 0 20px;border-radius:14px}
+#preview svg{width:min(100%,340px);margin:auto}
+#grid{display:grid;grid-template-columns:repeat(5,1fr);max-width:340px;margin:auto;gap:3px}
+#grid button{aspect-ratio:1;padding:0;border-radius:4px;background:#fff}
+#grid [aria-pressed=true]{background:var(--accent)}
+.actions{flex-wrap:wrap}
+.actions button:not(.primary),input{border:1px solid #d4d4d7;background:white;border-radius:9px}
+input{width:100%;padding:9px 12px}
+#back,[hidden]{display:none}
+@media(max-width:720px){
+ body{padding:0 16px 32px}
+ header{height:68px;gap:10px}
+ nav{gap:0}
+ button{padding:0 11px}
+ main{display:block;margin-top:22px}
+ #detail,.open #library{display:none}
+ .open #detail,.open #back{display:block}
+ #back{padding:0;color:var(--accent)}
+ #preview{padding:12px}
+}
+</style>
+<header>
+ <strong>MIRA</strong>
+ <nav aria-label="内容"><button id="works">作品</button><button id="assets">素材</button></nav>
+ <button class="primary" id="create">＋ 新建</button>
+</header>
+<main>
+ <section id="library">
+  <div class="row"><h1 id="heading"></h1><small id="count"></small></div>
+  <p id="summary"></p>
+  <div id="items"></div>
+ </section>
+ <section id="detail" aria-label="详情">
+  <button id="back">‹ 返回列表</button>
+  <div class="row"><h2 id="title" tabindex="-1"></h2></div>
+  <input id="name" maxlength="24" aria-label="作品名称" hidden>
+  <p id="note"></p>
+  <div id="preview"></div>
+  <div class="actions">
+   <button class="primary" id="derive">用它创作</button>
+   <button id="download">导出 SVG</button>
+   <button id="cancel" hidden>取消</button>
+  </div>
+  <p id="status" role="status"></p>
+ </section>
+</main>
+<script>
+"use strict";
+const get = id => document.getElementById(id);
+const samples = [
+  {name:"折光", bits:"0010001110111110111000100"},
+  {name:"交织", bits:"1000101010001000101010001"},
+  {name:"阶梯", bits:"0000100011001110111111111"}
+];
+const storageKey = "mira.pattern-experiment.v1";
+let works = [], mode = "assets", selected = 0, draft = null;
+try {
+  const saved = JSON.parse(localStorage.getItem(storageKey));
+  if (Array.isArray(saved) && saved.every(x => x && typeof x.name === "string" &&
+      x.name.length <= 24 && typeof x.bits === "string" && /^[01]{25}$/.test(x.bits))) {
+    works = saved;
+    if (works.length) mode = "works";
+  }
+} catch { /* Storage may be unavailable for offline files. */ }
+
+function art(bits) {
+  let cells = "";
+  for (let i=0; i<25; i++) {
+    if (bits[i] === "1") cells += '<rect x="'+(i%5)+'" y="'+Math.floor(i/5)+'" width="1" height="1"/>';
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" aria-hidden="true">' +
+    '<defs><pattern id="tile" width="5" height="5" patternUnits="userSpaceOnUse">'+
+    '<rect width="5" height="5" fill="#e5e6fb"/><g fill="#484bc4">'+cells+
+    '</g></pattern></defs><rect width="20" height="20" fill="url(#tile)"/></svg>';
+}
+
+function showArt(node, bits, id) {
+  node.innerHTML = art(bits).replace('id="tile"', 'id="'+id+'"').replace('#tile)', '#'+id+')');
+}
+
+function render() {
+  const library = mode === "assets";
+  const list = library ? samples : works;
+  const current = list[selected];
+  get("works").setAttribute("aria-pressed", !library);
+  get("assets").setAttribute("aria-pressed", library);
+  get("heading").textContent = library ? "图案素材" : "我的作品";
+  get("count").textContent = list.length+" 项";
+  get("summary").textContent = library ? "选一个图案，改成自己的版本。" :
+    works.length ? "按创建时间排列 · 仅限本机" : "从素材开始，或新建一个空白图案。";
+  get("items").replaceChildren();
+  list.forEach((item,index) => {
+    const button = document.createElement("button");
+    button.className = "item";
+    button.setAttribute("aria-current", index === selected && !draft);
+    showArt(button,item.bits,"thumb"+index);
+    const label = document.createElement("span");
+    label.textContent = item.name;
+    button.append(label);
+    button.onclick = () => navigate(mode,index,true);
+    get("items").append(button);
+  });
+  get("detail").hidden = !current && !draft;
+  get("status").textContent = "";
+  if (get("detail").hidden) return;
+  get("title").textContent = draft ? "编辑图案" : current.name;
+  get("note").textContent = draft ? "点按方格改变图案，保存为新作品。" : "5 × 5 基础图案 · 平铺预览";
+  get("name").hidden = get("cancel").hidden = !draft;
+  get("download").hidden = !!draft;
+  get("derive").textContent = draft ? "保存作品" : library ? "用它创作" : "创建副本";
+  if (!draft) return showArt(get("preview"),current.bits,"large");
+  get("name").value = draft.name;
+  const grid = document.createElement("div");
+  grid.id = "grid";
+  draft.bits.forEach((bit,i) => {
+    const cell = document.createElement("button");
+    cell.setAttribute("aria-label","第"+(Math.floor(i/5)+1)+"行第"+(i%5+1)+"列");
+    cell.setAttribute("aria-pressed",bit === "1");
+    cell.onclick = () => {
+      draft.bits[i] = draft.bits[i] === "1" ? "0" : "1";
+      cell.setAttribute("aria-pressed",draft.bits[i] === "1");
+    };
+    grid.append(cell);
+  });
+  get("preview").replaceChildren(grid);
+}
+
+function leave() {
+  if (draft && !confirm("放弃未保存的图案？")) return false;
+  draft = null;
+  return true;
+}
+function navigate(tab,index,open) {
+  if (!leave()) return;
+  mode = tab;
+  selected = index;
+  document.body.classList.toggle("open",open);
+  render();
+  if (open) get("title").focus();
+  else get("items").children[index]?.focus();
+}
+function edit(source) {
+  if (!leave()) return;
+  draft = {name:source ? source.name.slice(0,20)+" · 副本" : "未命名", bits:[...(source?.bits || "0".repeat(25))]};
+  document.body.classList.add("open");
+  render();
+  get("name").select();
+}
+get("works").onclick = () => navigate("works",0,false);
+get("assets").onclick = () => navigate("assets",0,false);
+get("back").onclick = () => navigate(mode,selected,false);
+get("create").onclick = () => edit(null);
+get("cancel").onclick = () => navigate(mode,selected,false);
+get("derive").onclick = () => {
+  if (!draft) return edit((mode === "assets" ? samples : works)[selected]);
+  const name = get("name").value.trim();
+  if (!name) return get("name").focus();
+  works.unshift({name,bits:draft.bits.join("")});
+  draft = null;
+  navigate("works",0,true);
+  try {
+    localStorage.setItem(storageKey,JSON.stringify(works));
+    get("status").textContent = "已保存到此浏览器。";
+  } catch {
+    get("status").textContent = "仅在本次打开期间保留，请导出 SVG。";
+  }
+};
+get("download").onclick = () => {
+  const item = (mode === "assets" ? samples : works)[selected];
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([art(item.bits)],{type:"image/svg+xml"}));
+  link.download = "mira-pattern.svg";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),30000);
+};
+render();
+</script>
+</html>
