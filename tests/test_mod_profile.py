@@ -46,7 +46,14 @@ class ProfileTests(unittest.TestCase):
 
     def test_cycle(self):
         self.change("catalog.json", lambda v: v["modules"][0].update(requires={"garden.mill": 1}))
-        with self.assertRaisesRegex(Invalid, "dependency cycle"):
+        with self.assertRaisesRegex(Invalid, r"^dependency cycle: garden\.flax -> garden\.mill -> garden\.flax$"):
+            plan(self.root)
+
+    def test_cycle_excludes_dependent_that_sorts_first(self):
+        # Flax depends on mill, but only mill participates in the self-cycle.
+        self.change("catalog.json", lambda v: v["modules"][0].update(requires={"garden.mill": 1}))
+        self.change("catalog.json", lambda v: v["modules"][1].update(requires={"garden.mill": 1}))
+        with self.assertRaisesRegex(Invalid, r"^dependency cycle: garden\.mill -> garden\.mill$"):
             plan(self.root)
 
     def test_byte_pin_catches_same_version_edit(self):

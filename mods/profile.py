@@ -123,7 +123,15 @@ def plan(root):
     ordered = []
     while edges:
         ready = min((k for k, deps in edges.items() if not deps), default=None)
-        need(ready is not None, "dependency cycle: " + ", ".join(sorted(edges)))
+        if ready is None:
+            # Every remaining module has a dependency. Drop the prefix leading into the cycle.
+            path = []
+            node = min(edges)
+            while node not in path:
+                path.append(node)
+                node = min(edges[node])
+            cycle = path[path.index(node):] + [node]
+            raise Invalid("dependency cycle: " + " -> ".join(cycle))
         spec = modules[ready]
         filename = ready + ".json"  # Never a user-supplied path.
         data, sha = read(root / filename)
