@@ -98,14 +98,43 @@ func _choose_manifest(arguments: PackedStringArray) -> bool:
 	if file == null or file.get_length() > MAX_SELECTION_BYTES:
 		_failure = "Cannot read composition, or its JSON exceeds 16 KiB."
 		return false
+	var source := file.get_buffer(mini(file.get_length(), MAX_SELECTION_BYTES + 1)).get_string_from_utf8()
 	var decoded := JSON.new()
-	if decoded.parse(file.get_buffer(mini(file.get_length(), MAX_SELECTION_BYTES + 1)).get_string_from_utf8()) != OK or not decoded.data is Dictionary:
+	if decoded.parse(source) != OK or not decoded.data is Dictionary:
 		_failure = "Composition is not a valid JSON object."
+		return false
+	if _selection_field_count(source) != decoded.data.size():
+		_failure = "Composition contains duplicate fields."
 		return false
 	_manifest = decoded.data
 	_selection_path = path
 	_custom_selection = true
 	return true
+
+
+# JSON.parse collapses equivalent keys. Count top-level separators only so
+# malformed nested values still get their usual slot-specific diagnostics.
+func _selection_field_count(source: String) -> int:
+	var fields := 0
+	var depth := 0
+	var quoted := false
+	var escaped := false
+	for character in source:
+		if escaped:
+			escaped = false
+		elif quoted and character == "\\":
+			escaped = true
+		elif character == '"':
+			quoted = not quoted
+		elif quoted:
+			continue
+		elif character == "{":
+			depth += 1
+		elif character == "}":
+			depth -= 1
+		elif depth == 1 and character == ":":
+			fields += 1
+	return fields
 
 
 func _check_custom_selection() -> bool:
