@@ -147,6 +147,7 @@ class CompositionRuntimeTest(unittest.TestCase):
             ("{", "not a valid JSON object"),
             (json.dumps({**self.base, "script": "new.gd"}), "unknown field"),
             (json.dumps({**self.base, "routes": "none"}), "shipped provider ID"),
+            (json.dumps({**self.base, "routes": 'a\\":b'}), "shipped provider ID"),
             (json.dumps({**self.base, "routes": "simple_fog"}), "incompatible provider"),
             (json.dumps({key: val for key, val in self.base.items() if key != "fog"}), "missing the 'fog'"),
         )
@@ -154,6 +155,18 @@ class CompositionRuntimeTest(unittest.TestCase):
             with self.subTest(message=message):
                 self.selection.write_text(data, encoding="utf-8")
                 self.check_rejected(self.smoke("--composition", self.selection), message)
+
+    def test_duplicate_selection_fields_never_start_play_or_preview(self):
+        canal = {**self.base, "schema": 2, "terrain": "canal_crossings", "relay_site": "east_relay"}
+        for first, selection, options in (
+            ('"routes":"external"', self.base, ()),
+            (r'"relay\u005fsite":"lower_relay"', canal, ("--draft-preview",)),
+        ):
+            with self.subTest(first=first):
+                raw = "{" + first + "," + json.dumps(selection)[1:]
+                self.selection.write_text(raw, encoding="utf-8")
+                self.check_rejected(self.smoke("--composition", self.selection, *options),
+                                    "duplicate")
 
     def test_runtime_accepts_only_known_versioned_relay_sites(self):
         canal = {**self.base, "terrain": "canal_crossings"}
