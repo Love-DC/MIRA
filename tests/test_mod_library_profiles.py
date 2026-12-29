@@ -5,8 +5,8 @@ import sys
 import tempfile
 import unittest
 
-from mods.library_profiles import plan_library_selection
-from mods.profile import DependencyNotSelected, DependencyVersionMismatch
+from mods.library_profiles import plan_library_selection, review_library_preset
+from mods.profile import DependencyNotSelected, DependencyVersionMismatch, Invalid
 
 
 class ModLibraryProfilesTests(unittest.TestCase):
@@ -14,6 +14,23 @@ class ModLibraryProfilesTests(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-m", *map(str, args)], text=True, capture_output=True)
         self.assertEqual(proc.returncode, 0 if ok else 1, proc.stderr)
         return proc.stdout
+
+    def test_review_checks_enabled_limit_before_requesting_missing_packages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Path(tmp) / "absent"
+            preset = Path(tmp) / "preset.json"
+            pins = {f"studio.mod{i}": {"version": 1, "sha256": f"{i:064x}", "enabled": True}
+                    for i in range(33)}
+            preset.write_text(json.dumps({"schema": 1, "pins": pins}))
+            with self.assertRaisesRegex(Invalid, "too many enabled modules"):
+                review_library_preset(library, preset)
+
+            pins["studio.mod32"]["enabled"] = False
+            preset.write_text(json.dumps({"schema": 1, "pins": pins}))
+            review = review_library_preset(library, preset)
+            self.assertIsNone(review["plan"])
+            self.assertEqual([entry["id"] for entry in review["missing"]], sorted(pins))
+            self.assertFalse(library.exists())
 
     def test_creator_import_and_reuse_exact_profiles(self):
         with tempfile.TemporaryDirectory() as tmp:

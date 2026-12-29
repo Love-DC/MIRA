@@ -37,6 +37,7 @@ def _validated_pins(selected):
         profile.need(profile.identity(mod_id) and profile.version(pin["version"])
                      and isinstance(digest, str) and profile.DIGEST.fullmatch(digest)
                      and type(pin["enabled"]) is bool, "invalid pin")
+    profile.check_enabled_count(sum(pin["enabled"] for pin in pins.values()))
     return pins
 
 

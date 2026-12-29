@@ -7,12 +7,22 @@ import re
 import stat
 
 MAX = 65_536
+MAX_ENABLED = 32
 IDENT = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
 class Invalid(ValueError):
     pass
+
+
+class TooManyEnabled(Invalid):
+    """The preset cannot be planned even if every package is available."""
+
+
+def check_enabled_count(count):
+    if count > MAX_ENABLED:
+        raise TooManyEnabled(f"too many enabled modules: {count} (maximum {MAX_ENABLED})")
 
 
 class DependencyNotSelected(Invalid):
@@ -107,7 +117,7 @@ def plan(root):
     need(isinstance(states, dict) and all(k in modules and type(v) is bool for k, v in states.items()),
          "unknown module or non-boolean profile state")
     enabled = {k for k, v in states.items() if v}
-    need(len(enabled) <= 32, "too many enabled modules")
+    check_enabled_count(len(enabled))
     edges = {}
     for name in sorted(enabled):
         spec = modules[name]
