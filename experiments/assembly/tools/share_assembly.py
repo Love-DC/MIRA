@@ -60,14 +60,7 @@ def _read_regular(path, limit):
 
 
 def _json(payload):
-    def unique(pairs):
-        values = {}
-        for key, value in pairs:
-            if key in values:
-                raise ValueError("duplicate JSON field in Assembly work")
-            values[key] = value
-        return values
-    return json.loads(payload.decode("utf-8"), object_pairs_hook=unique)
+    return json.loads(payload.decode("utf-8"), object_pairs_hook=compose_demo._unique_fields)
 
 
 def _validate(members, *, check_components=True):
